@@ -1,0 +1,8 @@
+{
+  "name": "Last Remix Tauri File Manager",
+  "description": "Cross-platform desktop file manager with cryptographic integrity checks, duplicate detection for drives/USB, AES-256 folder encryption, smart auto-organize, tagging, drag-and-drop, and storage analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

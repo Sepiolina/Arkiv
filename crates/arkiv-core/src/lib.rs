@@ -1,0 +1,53 @@
+pub mod archive;
+pub mod compare;
+pub mod config;
+pub mod error;
+pub mod organize;
+pub mod query;
+pub mod scan;
+pub mod store;
+pub mod tags;
+pub mod thumbs;
+pub mod verify;
+pub mod volume;
+pub mod walk;
+
+pub use archive::{
+    create_archive_from_dir, create_archive_from_files, create_new_archive, extract_archive,
+    extract_existing_archive,
+};
+pub use compare::{compare_directories, CompareItem, CompareResult, CompareSummary, DiffStatus};
+pub use config::{
+    default_app_data_dir, determine_data_dir, get_app_config, get_app_home_dir,
+    get_exempted_scan_paths, get_storage_info, is_path_exempted, set_app_config, Config,
+    StorageInfo,
+};
+pub use error::ArkivError;
+pub use organize::{
+    apply_organization, batch_rename_files, list_operation_batches, move_files_to,
+    plan_organization, rename_file, trash_selected_files, undo_operation_batch, BatchInfo,
+    BatchMoveRecord, BatchRenameResult, OpLogEntry, OrganizeMode, PlanItem, PlanStatus,
+    RenameItem, Report,
+};
+pub use query::{
+    add_scanned_files_to_catalog, browse_files, calculate_stats, determine_kind, find_duplicates,
+    get_catalog_files, open_file_externally, open_path_with_system, resolve_thumb_url,
+    reveal_file_in_explorer, search_files, DupGroup, DupPage, FilePage, FileRow, Filters, Kind,
+    KindStat, Stats,
+};
+pub use scan::{
+    cancel_scan_job, compute_sha256, finish_scan_job, scan_root_into_catalog, start_scan_job,
+    FileRecord, Progress, ScanIndex, ScanOptions, ScanStats, ScanSummary, Scanner,
+};
+pub use tags::{
+    create_new_tag, delete_existing_tag, list_all_tags, tag_file_ids, untag_file_ids,
+    update_existing_tag, Tag,
+};
+pub use thumbs::{
+    generate_thumbnail, is_supported_image, ThumbnailConfig, ThumbnailError, ThumbnailResult,
+};
+pub use verify::{verify_root_files, VerifyReport};
+pub use volume::{
+    add_new_root, delete_root, detect_system_drives, get_configured_roots, list_detected_drives,
+    register_drive, scan_and_refresh_drives, unregister_drive, DriveInfo, Root,
+};

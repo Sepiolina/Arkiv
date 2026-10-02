@@ -1,0 +1,104 @@
+import React from "react";
+import { Command, Keyboard, X } from "lucide-react";
+
+interface ShortcutsModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+interface ShortcutItem {
+  keys: string[];
+  description: string;
+  category: "Navigation" | "Actions" | "General";
+}
+
+const SHORTCUTS: ShortcutItem[] = [
+  { keys: ["1"], description: "Jump to Browse", category: "Navigation" },
+  { keys: ["2"], description: "Jump to Search", category: "Navigation" },
+  { keys: ["3"], description: "Jump to Duplicates", category: "Navigation" },
+  { keys: ["4"], description: "Jump to Folder Compare", category: "Navigation" },
+  { keys: ["5"], description: "Jump to Statistics", category: "Navigation" },
+  { keys: ["6"], description: "Jump to Settings & System", category: "Navigation" },
+  { keys: ["["], description: "Toggle Sidebar Collapse / Expand", category: "Navigation" },
+  { keys: ["Shift", "Click"], description: "Range select multiple files", category: "Actions" },
+  { keys: ["Ctrl/⌘", "A"], description: "Select all files in current view", category: "Actions" },
+  { keys: ["Right", "Click"], description: "Context menu (Delete, Rename, Move, Details)", category: "Actions" },
+  { keys: ["Del"], description: "Delete selected items (with confirmation)", category: "Actions" },
+  { keys: ["F2"], description: "Rename / Batch Rename selected items", category: "Actions" },
+  { keys: ["/"], description: "Focus search / filter", category: "Actions" },
+  { keys: ["t"], description: "Toggle Dark / Light Theme", category: "General" },
+  { keys: ["?"], description: "Show Keyboard Shortcuts", category: "General" },
+  { keys: ["Esc"], description: "Close modal or clear selection", category: "General" },
+];
+
+export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose }) => {
+  if (!open) return null;
+
+  const categories: Array<ShortcutItem["category"]> = ["Navigation", "Actions", "General"];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/90">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-neutral-800 border border-neutral-700 flex items-center justify-center text-emerald-400">
+              <Keyboard className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-neutral-100">Keyboard Shortcuts</h3>
+              <p className="text-[11px] text-neutral-400">Quick keys for catalog management</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
+          {categories.map((cat) => {
+            const items = SHORTCUTS.filter((s) => s.category === cat);
+            return (
+              <div key={cat} className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                  {cat}
+                </div>
+                <div className="space-y-1.5">
+                  {items.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-2 rounded-lg bg-neutral-950/60 border border-neutral-800/80"
+                    >
+                      <span className="text-neutral-300 font-medium">{item.description}</span>
+                      <div className="flex items-center gap-1">
+                        {item.keys.map((k) => (
+                          <kbd
+                            key={k}
+                            className="px-2 py-0.5 rounded bg-neutral-800 border border-neutral-700 text-neutral-200 font-mono text-[11px] min-w-[20px] text-center shadow-xs"
+                          >
+                            {k}
+                          </kbd>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

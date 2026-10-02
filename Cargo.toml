@@ -1,0 +1,13 @@
+[workspace]
+members = [
+    "crates/arkiv-core",
+    "crates/arkiv-cli",
+    "src-tauri",
+]
+resolver = "2"
+
+[profile.release]
+# Thin LTO: nearly the same speed/size as full LTO but far less RAM and build time.
+lto = "thin"
+opt-level = 3
+strip = true

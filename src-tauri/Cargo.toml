@@ -1,0 +1,20 @@
+[package]
+name = "arkiv"
+version = "0.2.0"
+edition = "2021"
+description = "Arkiv - portable file catalog, integrity checking and deduplication"
+build = "build.rs"
+
+[[bin]]
+name = "arkiv"
+path = "src/main.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+arkiv-core = { path = "../crates/arkiv-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

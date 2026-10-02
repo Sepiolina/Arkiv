@@ -1,0 +1,858 @@
+import React, { useEffect, useState } from "react";
+import {
+  Archive,
+  CheckCircle2,
+  Filter,
+  FolderInput,
+  LayoutGrid,
+  List,
+  Search as SearchIcon,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  createArchive,
+  createTag,
+  deleteTag,
+  listTags,
+  moveFiles,
+  openFile,
+  renameFile,
+  revealFile,
+  search,
+  tagFiles,
+  trashFiles,
+  untagFiles,
+  updateTag,
+  errorMessage,
+  notifyError,
+} from "../api";
+import { sortFileRows } from "../format";
+import { Confirm } from "../components/Confirm";
+import { ContextMenu } from "../components/ContextMenu";
+import { Empty } from "../components/Empty";
+import { FileDetailModal } from "../components/FileDetailModal";
+import { FileGrid } from "../components/FileGrid";
+import { FileTable } from "../components/FileTable";
+import { MoveModal } from "../components/MoveModal";
+import { RenameModal } from "../components/RenameModal";
+import { TagManagerModal } from "../components/TagManagerModal";
+import { TagPicker } from "../components/TagPicker";
+import { FileRow, Filters, Kind, SortKey, Tag as TagType } from "../types";
+
+export const Search: React.FC = () => {
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Filters>({
+    kind: null,
+    ext: null,
+    minSize: null,
+    maxSize: null,
+    modifiedAfter: null,
+    tagId: null,
+    tagIds: [],
+    tagMode: "any",
+    volumeId: null,
+  });
+
+  const [files, setFiles] = useState<FileRow[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [lastSelectedId, setLastSelectedId] = useState<number | null>(null);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [confirmMoveOpen, setConfirmMoveOpen] = useState(false);
+  const [pendingMoveDest, setPendingMoveDest] = useState("");
+  const [detailFile, setDetailFile] = useState<FileRow | null>(null);
+  const [tags, setTags] = useState<TagType[]>([]);
+  const [tagFilterPickerOpen, setTagFilterPickerOpen] = useState(false);
+  const [batchTagPickerOpen, setBatchTagPickerOpen] = useState(false);
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
+  const [batchMessage, setBatchMessage] = useState<string | null>(null);
+  const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
+
+  // Context Menu & Rename States
+  const [contextMenu, setContextMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    targetFile: FileRow | null;
+  }>({ open: false, x: 0, y: 0, targetFile: null });
+
+  const [renameModal, setRenameModal] = useState<{
+    open: boolean;
+    file: FileRow | null;
+  }>({ open: false, file: null });
+
+  useEffect(() => {
+    listTags().then(setTags);
+  }, []);
+
+  const executeSearch = async (reset = true) => {
+    if (reset) {
+      setLoading(true);
+    } else {
+      setIsLoadingMore(true);
+    }
+
+    try {
+      const res = await search(query, filters, sortKey, reset ? null : cursor);
+      if (reset) {
+        setFiles(sortFileRows(res.rows, sortKey, sortOrder));
+      } else {
+        setFiles((prev) => sortFileRows([...prev, ...res.rows], sortKey, sortOrder));
+      }
+      setCursor(res.cursor);
+    } catch (err) {
+      console.error("Search failed:", err);
+      notifyError(`Search failed: ${errorMessage(err)}`);
+    } finally {
+      setLoading(false);
+      setIsLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setLastSelectedId(null);
+    executeSearch(true);
+  }, [filters, sortKey]);
+
+  // Re-order in place when only the direction changes.
+  useEffect(() => {
+    setFiles((prev) => sortFileRows(prev, sortKey, sortOrder));
+  }, [sortOrder]);
+
+  const handleToggleSelect = (id: number, isShift?: boolean) => {
+    if (isShift && lastSelectedId !== null) {
+      const fromIndex = files.findIndex((f) => f.id === lastSelectedId);
+      const toIndex = files.findIndex((f) => f.id === id);
+
+      if (fromIndex !== -1 && toIndex !== -1) {
+        const start = Math.min(fromIndex, toIndex);
+        const end = Math.max(fromIndex, toIndex);
+        const rangeFiles = files.slice(start, end + 1);
+
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const f of rangeFiles) {
+            next.add(f.id);
+          }
+          return next;
+        });
+        return;
+      }
+    }
+
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+        if (lastSelectedId === id) {
+          setLastSelectedId(null);
+        }
+      } else {
+        next.add(id);
+        setLastSelectedId(id);
+      }
+      return next;
+    });
+  };
+
+  const handleAddTagToDetail = async (fileId: number, tagId: number) => {
+    try {
+      await tagFiles([fileId], tagId);
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId
+            ? { ...f, tagIds: Array.from(new Set([...(f.tagIds || []), tagId])) }
+            : f
+        )
+      );
+      setDetailFile((prev) =>
+        prev && prev.id === fileId
+          ? { ...prev, tagIds: Array.from(new Set([...(prev.tagIds || []), tagId])) }
+          : prev
+      );
+    } catch (err) {
+      console.error("Failed to add tag to file:", err);
+    }
+  };
+
+  const handleRemoveTagFromDetail = async (fileId: number, tagId: number) => {
+    try {
+      await untagFiles([fileId], tagId);
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileId
+            ? { ...f, tagIds: (f.tagIds || []).filter((id) => id !== tagId) }
+            : f
+        )
+      );
+      setDetailFile((prev) =>
+        prev && prev.id === fileId
+          ? { ...prev, tagIds: (prev.tagIds || []).filter((id) => id !== tagId) }
+          : prev
+      );
+    } catch (err) {
+      console.error("Failed to remove tag from file:", err);
+    }
+  };
+
+  const handleSelectAll = (select: boolean) => {
+    if (select) {
+      setSelectedIds(new Set(files.map((f) => f.id)));
+      if (files.length > 0) {
+        setLastSelectedId(files[0].id);
+      }
+    } else {
+      setSelectedIds(new Set());
+      setLastSelectedId(null);
+    }
+  };
+
+  // Keyboard shortcut listener for Ctrl+A and Escape
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      if (contextMenu.open) {
+        setContextMenu((prev) => ({ ...prev, open: false }));
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        handleSelectAll(true);
+      } else if (
+        (e.key === "Delete" || (e.key === "Backspace" && (e.metaKey || e.ctrlKey))) &&
+        selectedIds.size > 0 &&
+        !detailFile &&
+        !batchTagPickerOpen &&
+        !confirmTrashOpen &&
+        !confirmMoveOpen &&
+        !moveModalOpen &&
+        !renameModal.open
+      ) {
+        e.preventDefault();
+        setConfirmTrashOpen(true);
+      } else if (
+        e.key === "Escape" &&
+        selectedIds.size > 0 &&
+        !detailFile &&
+        !batchTagPickerOpen &&
+        !confirmTrashOpen &&
+        !confirmMoveOpen &&
+        !moveModalOpen &&
+        !renameModal.open
+      ) {
+        handleSelectAll(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    files,
+    selectedIds.size,
+    contextMenu.open,
+    detailFile,
+    batchTagPickerOpen,
+    confirmTrashOpen,
+    confirmMoveOpen,
+    moveModalOpen,
+    renameModal.open,
+  ]);
+
+  const handleContextMenu = (file: FileRow, e: React.MouseEvent) => {
+    setSelectedIds((prev) => {
+      if (prev.has(file.id)) {
+        return prev;
+      }
+      setLastSelectedId(file.id);
+      return new Set([file.id]);
+    });
+
+    setContextMenu({
+      open: true,
+      x: e.clientX,
+      y: e.clientY,
+      targetFile: file,
+    });
+  };
+
+  const handleConfirmRename = async (fileId: number, newName: string) => {
+    const updated = await renameFile(fileId, newName);
+    setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
+    if (detailFile && detailFile.id === fileId) {
+      setDetailFile(updated);
+    }
+    setBatchMessage(`Renamed to "${newName}"`);
+    setTimeout(() => setBatchMessage(null), 3500);
+  };
+
+  const handleRequestMove = async (destination: string) => {
+    setPendingMoveDest(destination);
+    setMoveModalOpen(false);
+    setConfirmMoveOpen(true);
+  };
+
+  const handleExecuteMove = async () => {
+    const ids = Array.from(selectedIds);
+    const destination = pendingMoveDest;
+    try {
+      const report = await moveFiles(ids, destination);
+      setConfirmMoveOpen(false);
+      setSelectedIds(new Set());
+      setLastSelectedId(null);
+      setBatchMessage(`Moved ${report.ok} item(s) to "${destination || "root"}"`);
+      setTimeout(() => setBatchMessage(null), 4000);
+      executeSearch(true);
+    } catch (err) {
+      console.error("Move failed:", err);
+    } finally {
+      setConfirmMoveOpen(false);
+      setPendingMoveDest("");
+    }
+  };
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortOrder("asc");
+    }
+  };
+
+  const handleTrashSelected = async () => {
+    const ids = Array.from(selectedIds);
+    try {
+      await trashFiles(ids);
+      setConfirmTrashOpen(false);
+      setSelectedIds(new Set());
+      setLastSelectedId(null);
+      setBatchMessage(`Moved ${ids.length} file(s) to safe trash`);
+      setTimeout(() => setBatchMessage(null), 4000);
+      executeSearch(true);
+    } catch (err) {
+      console.error("Trash failed:", err);
+      setConfirmTrashOpen(false);
+    }
+  };
+
+  const refreshTags = async () => {
+    const allTags = await listTags();
+    setTags(allTags);
+  };
+
+  const handleCreateTagDirectly = async (
+    name: string,
+    category: string | null,
+    color: string | null
+  ) => {
+    const created = await createTag(name, category, color);
+    await refreshTags();
+    return created;
+  };
+
+  const handleUpdateTag = async (
+    id: number,
+    name: string,
+    category: string | null,
+    color: string | null
+  ) => {
+    const updated = await updateTag(id, name, category, color);
+    await refreshTags();
+    return updated;
+  };
+
+  const handleDeleteTag = async (id: number) => {
+    await deleteTag(id);
+    await refreshTags();
+  };
+
+  const handleBatchTag = async (tagId: number) => {
+    const ids = Array.from(selectedIds);
+    await tagFiles(ids, tagId);
+    const tag = tags.find((t) => t.id === tagId);
+    setBatchMessage(`Tagged ${ids.length} files with "${tag?.name || "Tag"}"`);
+    setTimeout(() => setBatchMessage(null), 3500);
+    refreshTags();
+  };
+
+  const handleBatchMultiTag = async (selectedTagsList: TagType[]) => {
+    const ids = Array.from(selectedIds);
+    for (const t of selectedTagsList) {
+      await tagFiles(ids, t.id);
+    }
+    const tagNames = selectedTagsList.map((t) => t.name).join(", ");
+    setBatchMessage(`Applied ${selectedTagsList.length} tags (${tagNames}) to ${ids.length} files`);
+    setTimeout(() => setBatchMessage(null), 3500);
+    refreshTags();
+  };
+
+  const handleRemoveFilterTag = (tagIdToRemove: number) => {
+    setFilters((prev) => {
+      const nextTagIds = (prev.tagIds || []).filter((id) => id !== tagIdToRemove);
+      return {
+        ...prev,
+        tagIds: nextTagIds,
+        tagId: nextTagIds[0] || null,
+      };
+    });
+  };
+
+  const handleClearAllFilterTags = () => {
+    setFilters((prev) => ({
+      ...prev,
+      tagIds: [],
+      tagId: null,
+    }));
+  };
+
+  const handleToggleTagMode = () => {
+    setFilters((prev) => ({
+      ...prev,
+      tagMode: prev.tagMode === "all" ? "any" : "all",
+    }));
+  };
+
+  const kinds: (Kind | "all")[] = ["all", "image", "video", "audio", "pdf", "doc", "archive", "code", "other"];
+
+  return (
+    <div id="page-search" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200">
+      {/* Top Search Bar */}
+      <div className="p-4 border-b border-neutral-800 bg-neutral-900/40 space-y-3 shrink-0">
+        <div className="flex items-center gap-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              executeSearch(true);
+            }}
+            className="flex-1 relative flex items-center"
+          >
+            <SearchIcon className="w-4 h-4 text-neutral-500 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search filenames, path, content..."
+              className="w-full pl-9 pr-8 py-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500 transition-colors"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  executeSearch(true);
+                }}
+                className="absolute right-2.5 text-neutral-500 hover:text-neutral-300"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </form>
+
+          {/* View Mode Toggle */}
+          <div className="flex items-center bg-neutral-800 rounded border border-neutral-700 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`p-1.5 rounded ${viewMode === "table" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
+              title="Table view"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`p-1.5 rounded ${viewMode === "grid" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
+              title="Grid view"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 text-neutral-400 mr-1">
+            <Filter className="w-3 h-3 text-neutral-500" />
+            <span>Kind:</span>
+          </div>
+          {kinds.map((k) => {
+            const isActive = (k === "all" && filters.kind === null) || filters.kind === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    kind: k === "all" ? null : (k as Kind),
+                  }))
+                }
+                className={`px-2 py-0.5 rounded text-[11px] font-medium uppercase tracking-wider transition-colors ${
+                  isActive
+                    ? "bg-emerald-950 border border-emerald-800 text-emerald-300"
+                    : "bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 text-neutral-400"
+                }`}
+              >
+                {k}
+              </button>
+            );
+          })}
+
+          {/* Categorized Multi-Tag filter controls */}
+          <div className="ml-auto relative flex flex-wrap items-center gap-1.5">
+            {/* Active Tag Chips */}
+            {(filters.tagIds || []).map((tid) => {
+              const tagObj = tags.find((t) => t.id === tid);
+              if (!tagObj) return null;
+              return (
+                <div
+                  key={tid}
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-800 text-xs text-emerald-300"
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: tagObj.color || "#10b981" }}
+                  />
+                  <span className="font-medium text-[11px] truncate max-w-[130px]">
+                    {tagObj.category ? `${tagObj.category} • ` : ""}
+                    {tagObj.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFilterTag(tid)}
+                    className="text-emerald-400 hover:text-emerald-100 p-0.5 cursor-pointer ml-0.5"
+                    title={`Remove ${tagObj.name} filter`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Mode Toggle (AND / OR) when 2+ tags selected */}
+            {(filters.tagIds || []).length > 1 && (
+              <button
+                type="button"
+                id="btn-toggle-tag-mode"
+                onClick={handleToggleTagMode}
+                className="px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider font-semibold border transition-colors cursor-pointer bg-neutral-800 hover:bg-neutral-750 border-neutral-700 text-amber-300 hover:text-amber-200"
+                title={`Currently matching ${filters.tagMode === "all" ? "ALL tags (AND)" : "ANY tag (OR)"}. Click to toggle.`}
+              >
+                {filters.tagMode === "all" ? "Match: ALL (AND)" : "Match: ANY (OR)"}
+              </button>
+            )}
+
+            {/* Clear All Tags */}
+            {(filters.tagIds || []).length > 0 && (
+              <button
+                type="button"
+                id="btn-clear-all-tag-filters"
+                onClick={handleClearAllFilterTags}
+                className="text-[11px] text-neutral-400 hover:text-neutral-200 px-1 py-0.5 cursor-pointer"
+                title="Clear all tag filters"
+              >
+                Clear tags
+              </button>
+            )}
+
+            {/* Filter by Tags button */}
+            <button
+              type="button"
+              id="btn-open-search-tag-filter"
+              onClick={() => setTagFilterPickerOpen((prev) => !prev)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer border ${
+                (filters.tagIds || []).length > 0
+                  ? "bg-neutral-800 border-neutral-700 text-neutral-200 hover:text-white"
+                  : "bg-neutral-800/80 hover:bg-neutral-800 border-neutral-700 text-neutral-300"
+              }`}
+            >
+              <TagIcon className="w-3 h-3 text-emerald-400" />
+              <span>
+                {(filters.tagIds || []).length > 0
+                  ? `Filter by Tags (${(filters.tagIds || []).length})`
+                  : "Filter by Tag..."}
+              </span>
+            </button>
+
+            {tagFilterPickerOpen && (
+              <div className="absolute right-0 top-full mt-2 z-50">
+                <TagPicker
+                  tags={tags}
+                  multiSelect={true}
+                  allowEmptyApply={true}
+                  selectedTagIds={filters.tagIds || []}
+                  onApplyMultiTags={(selectedTags) => {
+                    const ids = selectedTags.map((t) => t.id);
+                    setFilters((prev) => ({
+                      ...prev,
+                      tagIds: ids,
+                      tagId: ids[0] || null,
+                    }));
+                    setTagFilterPickerOpen(false);
+                  }}
+                  onCreateTag={handleCreateTagDirectly}
+                  onOpenManager={() => {
+                    setTagFilterPickerOpen(false);
+                    setTagManagerOpen(true);
+                  }}
+                  onClose={() => setTagFilterPickerOpen(false)}
+                  title="Filter by Tags"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Batch Actions Feedback */}
+      {batchMessage && (
+        <div className="h-8 px-4 bg-emerald-950/80 border-b border-emerald-800 flex items-center justify-between text-xs text-emerald-300 shrink-0 animate-in fade-in duration-150">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{batchMessage}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Actions Bar */}
+      {selectedIds.size > 0 && (
+        <div className="h-10 px-4 bg-emerald-950/40 border-b border-emerald-900/60 flex items-center justify-between text-xs text-emerald-200 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold tabular-nums">{selectedIds.size}</span> files selected
+            <button
+              type="button"
+              onClick={() => handleSelectAll(false)}
+              className="text-neutral-400 hover:text-neutral-200 ml-1 text-[11px] underline cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Batch Tagging */}
+            <div className="relative">
+              <button
+                type="button"
+                id="btn-open-search-batch-tag"
+                onClick={() => setBatchTagPickerOpen((prev) => !prev)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
+              >
+                <TagIcon className="w-3 h-3 text-emerald-400" />
+                <span>Tag Selected ({tags.length})</span>
+              </button>
+
+              {batchTagPickerOpen && (
+                <div className="absolute right-0 top-full mt-2 z-50">
+                  <TagPicker
+                    tags={tags}
+                    multiSelect={true}
+                    onSelectTag={(t) => {
+                      handleBatchTag(t.id);
+                      setBatchTagPickerOpen(false);
+                    }}
+                    onApplyMultiTags={(selectedTags) => {
+                      handleBatchMultiTag(selectedTags);
+                      setBatchTagPickerOpen(false);
+                    }}
+                    onCreateTag={handleCreateTagDirectly}
+                    onOpenManager={() => {
+                      setBatchTagPickerOpen(false);
+                      setTagManagerOpen(true);
+                    }}
+                    onClose={() => setBatchTagPickerOpen(false)}
+                    title={`Tag ${selectedIds.size} Selected Files`}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Move Button */}
+            <button
+              type="button"
+              id="btn-search-move-selected"
+              onClick={() => setMoveModalOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
+            >
+              <FolderInput className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Move</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-search-trash-selected"
+              onClick={() => setConfirmTrashOpen(true)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-red-950/80 hover:bg-red-900 border border-red-800 text-red-300 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Trash</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Results Container */}
+      <div className="flex-1 flex min-h-0 p-3 overflow-hidden">
+        {loading ? (
+          <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
+            Executing search...
+          </div>
+        ) : files.length === 0 ? (
+          <Empty
+            title="No matching files"
+            description="No files matched your query string and active filters."
+          />
+        ) : viewMode === "table" ? (
+          <FileTable
+            files={files}
+            tags={tags}
+            selectedIds={selectedIds}
+            onToggleSelect={handleToggleSelect}
+            onSelectAll={handleSelectAll}
+            onRowClick={(file) => setDetailFile(file)}
+            onContextMenu={handleContextMenu}
+            sortKey={sortKey}
+            sortOrder={sortOrder}
+            onSort={handleSort}
+            hasMore={cursor !== null}
+            onLoadMore={() => executeSearch(false)}
+            isLoadingMore={isLoadingMore}
+            onTrashSingle={(id) => {
+              setSelectedIds(new Set([id]));
+              setConfirmTrashOpen(true);
+            }}
+          />
+        ) : (
+          <FileGrid
+            files={files}
+            tags={tags}
+            selectedIds={selectedIds}
+            onToggleSelect={handleToggleSelect}
+            onRowClick={(file) => setDetailFile(file)}
+            onContextMenu={handleContextMenu}
+            hasMore={cursor !== null}
+            onLoadMore={() => executeSearch(false)}
+            isLoadingMore={isLoadingMore}
+          />
+        )}
+      </div>
+
+      {/* Confirm Bulk Deletion Modal */}
+      <Confirm
+        open={confirmTrashOpen}
+        title={selectedIds.size > 1 ? `Confirm Bulk Deletion (${selectedIds.size} files)` : "Confirm Deletion"}
+        description={`Are you sure you want to move ${selectedIds.size} selected file${
+          selectedIds.size > 1 ? "s" : ""
+        } to safe trash? This will remove the files from their current location. You can undo this anytime from Settings.`}
+        confirmLabel={selectedIds.size > 1 ? `Delete ${selectedIds.size} Files` : "Delete File"}
+        cancelLabel="Cancel"
+        isDestructive
+        iconType="destructive"
+        itemsCount={selectedIds.size}
+        itemsPreview={files
+          .filter((f) => selectedIds.has(f.id))
+          .map((f) => ({ name: f.name, size: f.size }))}
+        onConfirm={handleTrashSelected}
+        onCancel={() => setConfirmTrashOpen(false)}
+      />
+
+      {/* Confirm Bulk Move Modal */}
+      <Confirm
+        open={confirmMoveOpen}
+        title={selectedIds.size > 1 ? `Confirm Bulk Move (${selectedIds.size} files)` : "Confirm Move"}
+        description={`Are you sure you want to move ${selectedIds.size} selected file${
+          selectedIds.size > 1 ? "s" : ""
+        } to "${pendingMoveDest || "root"}"? This will update the catalog location for all selected files to prevent accidental data displacement.`}
+        confirmLabel={selectedIds.size > 1 ? `Move ${selectedIds.size} Files` : "Move File"}
+        cancelLabel="Cancel"
+        iconType="move"
+        destination={pendingMoveDest}
+        itemsCount={selectedIds.size}
+        itemsPreview={files
+          .filter((f) => selectedIds.has(f.id))
+          .map((f) => ({ name: f.name, size: f.size }))}
+        onConfirm={handleExecuteMove}
+        onCancel={() => {
+          setConfirmMoveOpen(false);
+          setPendingMoveDest("");
+        }}
+      />
+
+      {/* Tag Manager Modal */}
+      <TagManagerModal
+        isOpen={tagManagerOpen}
+        tags={tags}
+        onClose={() => setTagManagerOpen(false)}
+        onCreateTag={handleCreateTagDirectly}
+        onUpdateTag={handleUpdateTag}
+        onDeleteTag={handleDeleteTag}
+        onRefresh={refreshTags}
+      />
+
+      {/* File Detail Modal */}
+      <FileDetailModal
+        file={detailFile}
+        onClose={() => setDetailFile(null)}
+        tags={tags}
+        onAddTag={handleAddTagToDetail}
+        onRemoveTag={handleRemoveTagFromDetail}
+        onTrash={(fileId) => {
+          setSelectedIds(new Set([fileId]));
+          setDetailFile(null);
+          setConfirmTrashOpen(true);
+        }}
+      />
+
+      {/* Move Files Modal */}
+      <MoveModal
+        open={moveModalOpen}
+        onClose={() => setMoveModalOpen(false)}
+        selectedFiles={files.filter((f) => selectedIds.has(f.id))}
+        availableFolders={Array.from(
+          new Set(files.map((f) => f.parentPath).filter(Boolean))
+        )}
+        onConfirmMove={handleRequestMove}
+      />
+
+      {/* Right-click Context Menu */}
+      <ContextMenu
+        open={contextMenu.open}
+        position={{ x: contextMenu.x, y: contextMenu.y }}
+        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
+        targetFile={contextMenu.targetFile}
+        selectedCount={selectedIds.size}
+        onViewDetails={(file) => setDetailFile(file)}
+        onRename={(file) => setRenameModal({ open: true, file })}
+        onMove={() => setMoveModalOpen(true)}
+        onDelete={() => setConfirmTrashOpen(true)}
+        onTag={() => setBatchTagPickerOpen(true)}
+        onOpen={(file) => openFile(file.id)}
+        onReveal={(file) => revealFile(file.id)}
+      />
+
+      {/* Rename File Modal */}
+      <RenameModal
+        open={renameModal.open}
+        file={renameModal.file}
+        onClose={() => setRenameModal({ open: false, file: null })}
+        onConfirmRename={handleConfirmRename}
+      />
+    </div>
+  );
+};

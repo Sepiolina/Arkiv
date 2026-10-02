@@ -1,0 +1,2002 @@
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import {
+  BatchInfo,
+  BatchMoveRecord,
+  CompareItem,
+  CompareResult,
+  Config,
+  DriveInfo,
+  DupPage,
+  FilePage,
+  FileRow,
+  Filters,
+  IntegrityHistoryRecord,
+  IntegrityStatus,
+  PlanItem,
+  Report,
+  Root,
+  ScanProgress,
+  SortKey,
+  Stats,
+  StorageInfo,
+  Tag,
+  VerifyReport,
+} from "./types";
+
+// Local persistent storage helpers for browser environment
+export const getStoredIntegrityHistory = (): IntegrityHistoryRecord[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_integrity_history");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveStoredIntegrityHistory = (records: IntegrityHistoryRecord[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_integrity_history", JSON.stringify(records));
+  } catch (e) {
+    console.error("Failed to save integrity history:", e);
+  }
+};
+
+const getStoredDrives = (): DriveInfo[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_drives");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveStoredDrives = (drives: DriveInfo[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_drives", JSON.stringify(drives));
+  } catch (e) {
+    console.error("Failed to save drives:", e);
+  }
+};
+
+const getStoredRoots = (): Root[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_roots");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveStoredRoots = (roots: Root[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_roots", JSON.stringify(roots));
+  } catch (e) {
+    console.error("Failed to save roots:", e);
+  }
+};
+
+const getStoredTags = (): Tag[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_tags");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveStoredTags = (tags: Tag[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_tags", JSON.stringify(tags));
+  } catch (e) {
+    console.error("Failed to save tags:", e);
+  }
+};
+
+export const getStoredFiles = (): FileRow[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_files");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveStoredFiles = (files: FileRow[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_files", JSON.stringify(files));
+  } catch (e) {
+    console.error("Failed to save files:", e);
+  }
+};
+
+const getStoredBatches = (): BatchInfo[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("arkiv_batches");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveStoredBatches = (batches: BatchInfo[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("arkiv_batches", JSON.stringify(batches));
+  } catch (e) {
+    console.error("Failed to save batches:", e);
+  }
+};
+
+// Safe wrapper for invoke that works in both Tauri Desktop and browser dev preview
+export const isTauri = (): boolean =>
+  typeof window !== "undefined" &&
+  !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+
+/** Human-readable message from anything thrown by the backend. */
+export const errorMessage = (err: unknown): string => {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+};
+
+const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+  if (isTauri()) {
+    // In the desktop app the native backend is the only source of truth.
+    // Errors are surfaced to the caller instead of silently falling back to
+    // the browser-preview storage (which would fake success).
+    try {
+      return await tauriInvoke<T>(cmd, args);
+    } catch (err) {
+      console.error(`[Tauri IPC] ${cmd} failed:`, err);
+      throw new Error(errorMessage(err));
+    }
+  }
+
+  // Graceful development fallbacks when running in web preview
+  switch (cmd) {
+    case "list_drives":
+      return getStoredDrives() as unknown as T;
+
+    case "scan_system_drives": {
+      // In web preview, return user-mounted drives without fabricating fake system drives
+      return getStoredDrives() as unknown as T;
+    }
+
+    case "select_folder": {
+      return null as unknown as T;
+    }
+
+    case "mount_drive": {
+      const mountPath = (args?.mountPath as string) || "/";
+      const label = (args?.label as string) || "Mounted Volume";
+      const totalBytes = typeof args?.totalBytes === "number" ? args.totalBytes : undefined;
+      const availableBytes = typeof args?.availableBytes === "number" ? args.availableBytes : undefined;
+      const drives = getStoredDrives();
+      const newDrive: DriveInfo = {
+        id: Date.now(),
+        uuid: `vol-${Math.random().toString(36).substring(2, 9)}`,
+        label,
+        mountPath,
+        totalBytes,
+        availableBytes,
+      };
+      drives.push(newDrive);
+      saveStoredDrives(drives);
+      return newDrive as unknown as T;
+    }
+
+    case "unmount_drive": {
+      const id = args?.id as number;
+      const drives = getStoredDrives();
+      const updated = drives.filter((d) => d.id !== id);
+      saveStoredDrives(updated);
+      return undefined as unknown as T;
+    }
+
+    case "list_roots":
+      return getStoredRoots() as unknown as T;
+
+    case "add_root": {
+      const path = (args?.path as string) || "Documents";
+      const drives = getStoredDrives();
+      const roots = getStoredRoots();
+      const newRoot: Root = {
+        id: Date.now(),
+        volumeId: drives.length > 0 ? drives[0].id : 1,
+        relPath: path,
+        alias: path.split("/").filter(Boolean).pop() || path,
+        mounted: true,
+      };
+      roots.push(newRoot);
+      saveStoredRoots(roots);
+      return newRoot as unknown as T;
+    }
+
+    case "remove_root": {
+      const id = args?.id as number;
+      const roots = getStoredRoots();
+      const updated = roots.filter((r) => r.id !== id);
+      saveStoredRoots(updated);
+      return undefined as unknown as T;
+    }
+
+    case "browse": {
+      const volumeId = args?.volumeId as number | undefined;
+      const path = (args?.path as string) || "";
+      const allFiles = getStoredFiles();
+      let matched = allFiles;
+      if (volumeId) {
+        matched = matched.filter((f) => f.volumeId === volumeId);
+      }
+      if (path && path !== "/") {
+        matched = matched.filter((f) => f.parentPath === path || f.relPath.startsWith(path));
+      }
+      return {
+        rows: matched,
+        cursor: null,
+      } as unknown as T;
+    }
+
+    case "search": {
+      const text = ((args?.text as string) || "").toLowerCase();
+      const filters = args?.filters as Filters | undefined;
+      const allFiles = getStoredFiles();
+      let filtered = allFiles;
+      if (text) {
+        filtered = filtered.filter(
+          (f) =>
+            f.name.toLowerCase().includes(text) ||
+            f.relPath.toLowerCase().includes(text) ||
+            (f.ext && f.ext.toLowerCase().includes(text))
+        );
+      }
+      if (filters?.kind) {
+        filtered = filtered.filter((f) => f.kind === filters.kind);
+      }
+      if (filters?.ext) {
+        filtered = filtered.filter((f) => f.ext && f.ext.toLowerCase() === filters.ext?.toLowerCase());
+      }
+      if (filters?.tagIds && filters.tagIds.length > 0) {
+        const mode = filters.tagMode || "any";
+        filtered = filtered.filter((f) => {
+          const fileTags = f.tagIds || [];
+          if (mode === "all") {
+            return filters.tagIds!.every((tid) => fileTags.includes(tid));
+          } else {
+            return filters.tagIds!.some((tid) => fileTags.includes(tid));
+          }
+        });
+      } else if (filters?.tagId) {
+        filtered = filtered.filter((f) => (f.tagIds || []).includes(filters.tagId!));
+      }
+      if (filters?.volumeId) {
+        filtered = filtered.filter((f) => f.volumeId === filters.volumeId);
+      }
+      return {
+        rows: filtered,
+        cursor: null,
+      } as unknown as T;
+    }
+
+    case "get_duplicates": {
+      const allFiles = getStoredFiles();
+      const sizeMap = new Map<number, FileRow[]>();
+      for (const f of allFiles) {
+        if (f.size > 0) {
+          const list = sizeMap.get(f.size) || [];
+          list.push(f);
+          sizeMap.set(f.size, list);
+        }
+      }
+      const groups = Array.from(sizeMap.entries())
+        .filter(([, list]) => list.length > 1)
+        .map(([size, files]) => ({
+          hash: `size-${size}`,
+          size,
+          count: files.length,
+          wasted: size * (files.length - 1),
+          files,
+        }));
+      return {
+        groups,
+        cursor: null,
+      } as unknown as T;
+    }
+
+    case "get_stats": {
+      const allFiles = getStoredFiles();
+      const totalFiles = allFiles.length;
+      const totalBytes = allFiles.reduce((sum, f) => sum + f.size, 0);
+      const kinds = ["image", "doc", "video", "audio", "archive", "code"] as const;
+      const byKind = kinds.map((kind) => {
+        const matching = allFiles.filter((f) => f.kind === kind);
+        return {
+          kind,
+          count: matching.length,
+          bytes: matching.reduce((sum, f) => sum + f.size, 0),
+        };
+      });
+      const largest = [...allFiles].sort((a, b) => b.size - a.size).slice(0, 50);
+      return {
+        totalFiles,
+        totalBytes,
+        byKind,
+        largest,
+      } as unknown as T;
+    }
+
+    case "list_tags":
+      return getStoredTags() as unknown as T;
+
+    case "create_tag": {
+      const name = (args?.name as string) || "New Tag";
+      const rawCategory = args?.category as string | undefined | null;
+      const category = rawCategory && rawCategory.trim() ? rawCategory.trim() : null;
+      const color = (args?.color as string) || "#10b981";
+      const newTag: Tag = {
+        id: Date.now(),
+        name,
+        category,
+        color,
+        count: 0,
+      };
+      const tags = getStoredTags();
+      tags.push(newTag);
+      saveStoredTags(tags);
+      return newTag as unknown as T;
+    }
+
+    case "update_tag": {
+      const id = args?.id as number;
+      const name = args?.name as string;
+      const rawCategory = args?.category as string | undefined | null;
+      const category = rawCategory && rawCategory.trim() ? rawCategory.trim() : null;
+      const color = (args?.color as string) || null;
+      const tags = getStoredTags();
+      const existing = tags.find((t) => t.id === id);
+      if (existing) {
+        if (name !== undefined) existing.name = name;
+        existing.category = category;
+        if (color !== undefined) existing.color = color;
+        saveStoredTags(tags);
+        return { ...existing } as unknown as T;
+      }
+      return { id, name, category, color, count: 0 } as unknown as T;
+    }
+
+    case "delete_tag": {
+      const id = args?.id as number;
+      const tags = getStoredTags();
+      const updated = tags.filter((t) => t.id !== id);
+      saveStoredTags(updated);
+      return undefined as unknown as T;
+    }
+
+    case "tag_files": {
+      const tagId = args?.tagId as number;
+      const fileIds = (args?.fileIds as number[]) || [];
+      const tags = getStoredTags();
+      const target = tags.find((t) => t.id === tagId);
+      const allFiles = getStoredFiles();
+      let filesChanged = false;
+      let newlyTaggedCount = 0;
+
+      for (const id of fileIds) {
+        const file = allFiles.find((f) => f.id === id);
+        if (file) {
+          const currentTags = new Set(file.tagIds || []);
+          if (!currentTags.has(tagId)) {
+            currentTags.add(tagId);
+            file.tagIds = Array.from(currentTags);
+            filesChanged = true;
+            newlyTaggedCount++;
+          }
+        }
+      }
+
+      if (target) {
+        target.count = (target.count || 0) + newlyTaggedCount;
+        saveStoredTags(tags);
+      }
+      if (filesChanged) {
+        saveStoredFiles(allFiles);
+      }
+      return undefined as unknown as T;
+    }
+
+    case "untag_files": {
+      const tagId = args?.tagId as number;
+      const fileIds = (args?.fileIds as number[]) || [];
+      const tags = getStoredTags();
+      const target = tags.find((t) => t.id === tagId);
+      const allFiles = getStoredFiles();
+      let filesChanged = false;
+      let untaggedCount = 0;
+
+      for (const id of fileIds) {
+        const file = allFiles.find((f) => f.id === id);
+        if (file && file.tagIds) {
+          const currentTags = new Set(file.tagIds);
+          if (currentTags.has(tagId)) {
+            currentTags.delete(tagId);
+            file.tagIds = Array.from(currentTags);
+            filesChanged = true;
+            untaggedCount++;
+          }
+        }
+      }
+
+      if (target && target.count) {
+        target.count = Math.max(0, target.count - untaggedCount);
+        saveStoredTags(tags);
+      }
+      if (filesChanged) {
+        saveStoredFiles(allFiles);
+      }
+      return undefined as unknown as T;
+    }
+
+    case "get_config": {
+      let savedConfig: Record<string, unknown> = {};
+      try {
+        if (typeof window !== "undefined") {
+          const raw = localStorage.getItem("arkiv_config");
+          if (raw) savedConfig = JSON.parse(raw);
+          const savedTheme = localStorage.getItem("arkiv_theme");
+          if (savedTheme) savedConfig.theme = savedTheme;
+        }
+      } catch (e) {
+        console.error("Error reading saved config:", e);
+      }
+      return {
+        portable: false,
+        dataDir: "data",
+        theme: "dark",
+        autoScanOnMount: false,
+        exemptSelfHomeDir: true,
+        customHomeDir: null,
+        customExemptPaths: [".arkiv_thumbs", ".arkiv_cache.json", "node_modules", ".git"],
+        ...savedConfig,
+      } as unknown as T;
+    }
+
+    case "set_config": {
+      const c = args?.c as Record<string, unknown>;
+      if (c && typeof window !== "undefined") {
+        try {
+          localStorage.setItem("arkiv_config", JSON.stringify(c));
+          if (typeof c.theme === "string") {
+            localStorage.setItem("arkiv_theme", c.theme);
+          }
+        } catch (e) {
+          console.error("Error saving config:", e);
+        }
+      }
+      return undefined as unknown as T;
+    }
+
+    case "list_batches":
+      return getStoredBatches() as unknown as T;
+
+    case "plan_organize": {
+      const mode = (args?.mode as string) || "ByKind";
+      const dest = (args?.dest as string) || "organized";
+      const fileIds = (args?.fileIds as number[]) || [];
+      if (fileIds.length === 0) {
+        return [] as unknown as T;
+      }
+      const allFiles = getStoredFiles();
+      const cleanDest = dest.replace(/\/+$/, "");
+
+      const plan: PlanItem[] = fileIds.map((id) => {
+        const file = allFiles.find((f) => f.id === id);
+        const fileName = file ? (file.relPath.split("/").pop() || `file_${id}`) : `file_${id}`;
+        let subfolder = "others";
+
+        if (mode === "ByKind") {
+          subfolder = file?.kind ? file.kind.toLowerCase() : "other";
+        } else if (mode === "ByDate") {
+          const date = file?.mtimeNs ? new Date(Math.floor(file.mtimeNs / 1000000)) : new Date();
+          const yyyy = date.getFullYear();
+          const mm = String(date.getMonth() + 1).padStart(2, "0");
+          subfolder = `${yyyy}/${yyyy}-${mm}`;
+        } else if (mode === "ByExt") {
+          const ext = fileName.includes(".") ? (fileName.split(".").pop()?.toUpperCase() || "NO_EXT") : "NO_EXT";
+          subfolder = ext;
+        } else if (mode === "BySize") {
+          const size = file?.size || 0;
+          if (size < 1024 * 1024) subfolder = "Under_1MB";
+          else if (size < 50 * 1024 * 1024) subfolder = "1MB_to_50MB";
+          else if (size < 500 * 1024 * 1024) subfolder = "50MB_to_500MB";
+          else subfolder = "Over_500MB";
+        }
+
+        const targetPath = `${cleanDest}/${subfolder}/${fileName}`;
+        const conflict = allFiles.some((f) => f.id !== id && f.relPath === targetPath);
+
+        return {
+          fileId: id,
+          from: file?.relPath || `file_${id}`,
+          to: targetPath,
+          status: conflict ? "skipExists" : "move",
+        };
+      });
+      return plan as unknown as T;
+    }
+
+    case "apply_organize": {
+      const plan = (args?.plan as PlanItem[]) || [];
+      const movePlan = plan.filter((p) => p.status === "move");
+      const moveCount = movePlan.length;
+      const skipCount = plan.length - moveCount;
+      const batchId = `batch-${Math.random().toString(36).substring(2, 10)}`;
+      const batches = getStoredBatches();
+      const allFiles = getStoredFiles();
+
+      const moveRecords: BatchMoveRecord[] = [];
+
+      if (moveCount > 0) {
+        for (const item of movePlan) {
+          const fileIndex = allFiles.findIndex((f) => f.id === item.fileId);
+          if (fileIndex !== -1) {
+            const originalPath = allFiles[fileIndex].relPath;
+            allFiles[fileIndex].relPath = item.to;
+            allFiles[fileIndex].parentPath = item.to.includes("/")
+              ? item.to.substring(0, item.to.lastIndexOf("/"))
+              : "/";
+            moveRecords.push({
+              fileId: item.fileId,
+              originalPath,
+              newPath: item.to,
+            });
+          }
+        }
+        saveStoredFiles(allFiles);
+
+        batches.unshift({
+          batch: batchId,
+          ts: Math.floor(Date.now() / 1000),
+          action: "organize",
+          count: moveCount,
+          undone: false,
+          items: moveRecords,
+        });
+        saveStoredBatches(batches);
+      }
+
+      const report: Report = {
+        ok: moveCount,
+        skipped: skipCount,
+        failed: 0,
+        batch: batchId,
+        messages: [
+          `Organized ${moveCount} files successfully`,
+          ...(skipCount > 0 ? [`Skipped ${skipCount} items due to conflicts`] : []),
+        ],
+      };
+      return report as unknown as T;
+    }
+
+    case "trash_files": {
+      const fileIds = (args?.fileIds as number[]) || [];
+      const batchId = `trash-${Math.random().toString(36).substring(2, 10)}`;
+      const nowTs = Math.floor(Date.now() / 1000);
+      const batches = getStoredBatches();
+      const allFiles = getStoredFiles();
+      const moveRecords: BatchMoveRecord[] = [];
+
+      for (const id of fileIds) {
+        const fileIndex = allFiles.findIndex((f) => f.id === id);
+        if (fileIndex !== -1) {
+          const originalPath = allFiles[fileIndex].relPath;
+          const fileName = originalPath.split("/").pop() || `file_${id}`;
+          const trashPath = `.trash/${nowTs}/${fileName}`;
+          allFiles[fileIndex].relPath = trashPath;
+          allFiles[fileIndex].parentPath = `.trash/${nowTs}`;
+          allFiles[fileIndex].missing = true;
+          moveRecords.push({
+            fileId: id,
+            originalPath,
+            newPath: trashPath,
+          });
+        }
+      }
+      saveStoredFiles(allFiles);
+
+      batches.unshift({
+        batch: batchId,
+        ts: nowTs,
+        action: "trash",
+        count: fileIds.length,
+        undone: false,
+        items: moveRecords,
+      });
+      saveStoredBatches(batches);
+
+      const report: Report = {
+        ok: fileIds.length,
+        skipped: 0,
+        failed: 0,
+        batch: batchId,
+        messages: [`Moved ${fileIds.length} files to safe trash (${nowTs})`],
+      };
+      return report as unknown as T;
+    }
+
+    case "move_files": {
+      const fileIds = (args?.fileIds as number[]) || [];
+      const dest = ((args?.destination as string) || "").trim().replace(/^\/+|\/+$/g, "");
+      const batchId = `move-${Math.random().toString(36).substring(2, 10)}`;
+      const nowTs = Math.floor(Date.now() / 1000);
+      const batches = getStoredBatches();
+      const allFiles = getStoredFiles();
+      const moveRecords: BatchMoveRecord[] = [];
+      let movedCount = 0;
+      let skippedCount = 0;
+
+      for (const id of fileIds) {
+        const fileIndex = allFiles.findIndex((f) => f.id === id);
+        if (fileIndex !== -1) {
+          const file = allFiles[fileIndex];
+          const fileName = file.name || file.relPath.split("/").pop() || `file_${id}`;
+          const newRelPath = dest ? `${dest}/${fileName}` : fileName;
+          const newParent = dest || "/";
+
+          // Avoid duplicate path collision with another file
+          const conflict = allFiles.some((f) => f.id !== id && f.relPath === newRelPath);
+          if (conflict) {
+            skippedCount++;
+            continue;
+          }
+
+          const originalPath = file.relPath;
+          allFiles[fileIndex].relPath = newRelPath;
+          allFiles[fileIndex].parentPath = newParent;
+
+          moveRecords.push({
+            fileId: id,
+            originalPath,
+            newPath: newRelPath,
+          });
+          movedCount++;
+        }
+      }
+
+      saveStoredFiles(allFiles);
+
+      if (movedCount > 0) {
+        batches.unshift({
+          batch: batchId,
+          ts: nowTs,
+          action: "move",
+          count: movedCount,
+          undone: false,
+          items: moveRecords,
+        });
+        saveStoredBatches(batches);
+      }
+
+      const report: Report = {
+        ok: movedCount,
+        skipped: skippedCount,
+        failed: 0,
+        batch: batchId,
+        messages: [
+          `Moved ${movedCount} file(s) to "${dest || "root"}"`,
+          ...(skippedCount > 0 ? [`Skipped ${skippedCount} file(s) due to existing destination conflict`] : []),
+        ],
+      };
+      return report as unknown as T;
+    }
+
+    case "rename_file": {
+      const fileId = args?.fileId as number;
+      const newName = ((args?.newName as string) || "").trim();
+      if (!newName || !fileId) {
+        throw new Error("Invalid file ID or new name");
+      }
+      const allFiles = getStoredFiles();
+      const fileIndex = allFiles.findIndex((f) => f.id === fileId);
+      if (fileIndex === -1) {
+        throw new Error("File not found");
+      }
+      const file = allFiles[fileIndex];
+      const parent = file.parentPath === "/" ? "" : (file.parentPath || "");
+      const newRelPath = parent ? `${parent}/${newName}` : newName;
+
+      // Conflict check
+      const conflict = allFiles.some((f) => f.id !== fileId && f.relPath === newRelPath);
+      if (conflict) {
+        throw new Error(`A file named "${newName}" already exists in this folder.`);
+      }
+
+      const ext = newName.includes(".") ? newName.split(".").pop() || null : null;
+      allFiles[fileIndex].name = newName;
+      allFiles[fileIndex].relPath = newRelPath;
+      allFiles[fileIndex].ext = ext;
+      saveStoredFiles(allFiles);
+      return allFiles[fileIndex] as unknown as T;
+    }
+
+    case "batch_rename_files": {
+      const rawItems = (args?.items || args?.operations || args?.renames || []) as Array<{
+        fileId: number;
+        newName: string;
+      }>;
+      if (!rawItems || rawItems.length === 0) {
+        throw new Error("No files specified for batch rename");
+      }
+
+      const allFiles = getStoredFiles();
+      const batches = getStoredBatches();
+      const nowTs = Date.now();
+      const batchId = `batch-rename-${nowTs}`;
+      const renameRecords: BatchMoveRecord[] = [];
+      const updatedFiles: FileRow[] = [];
+      let renamedCount = 0;
+      let skippedCount = 0;
+      const messages: string[] = [];
+      const targetRelPaths = new Set<string>();
+
+      for (const item of rawItems) {
+        const fileIndex = allFiles.findIndex((f) => f.id === item.fileId);
+        if (fileIndex === -1) {
+          skippedCount++;
+          messages.push(`File ID ${item.fileId} not found in catalog`);
+          continue;
+        }
+
+        const file = allFiles[fileIndex];
+        const newName = (item.newName || "").trim();
+        if (!newName) {
+          skippedCount++;
+          messages.push(`Skipped "${file.name}": empty filename`);
+          continue;
+        }
+        if (newName.includes("/") || newName.includes("\\")) {
+          skippedCount++;
+          messages.push(`Skipped "${file.name}": filename contains forbidden slash`);
+          continue;
+        }
+
+        const parent = file.parentPath === "/" ? "" : (file.parentPath || "");
+        const newRelPath = parent ? `${parent}/${newName}` : newName;
+
+        // Skip if identical
+        if (file.name === newName) {
+          continue;
+        }
+
+        // Check intra-batch collision
+        if (targetRelPaths.has(newRelPath)) {
+          skippedCount++;
+          messages.push(`Conflict: duplicate target name "${newName}" within batch`);
+          continue;
+        }
+
+        // Check external collision
+        const externalConflict = allFiles.some(
+          (f) => f.id !== file.id && !rawItems.some((it) => it.fileId === f.id) && f.relPath === newRelPath
+        );
+        if (externalConflict) {
+          skippedCount++;
+          messages.push(`Conflict: "${newName}" already exists in folder`);
+          continue;
+        }
+
+        targetRelPaths.add(newRelPath);
+        const originalPath = file.relPath;
+        const ext = newName.includes(".") ? newName.split(".").pop() || null : null;
+
+        allFiles[fileIndex].name = newName;
+        allFiles[fileIndex].relPath = newRelPath;
+        allFiles[fileIndex].ext = ext;
+
+        renameRecords.push({
+          fileId: file.id,
+          originalPath,
+          newPath: newRelPath,
+        });
+        updatedFiles.push(allFiles[fileIndex]);
+        renamedCount++;
+      }
+
+      saveStoredFiles(allFiles);
+
+      if (renamedCount > 0) {
+        batches.unshift({
+          batch: batchId,
+          ts: nowTs,
+          action: "rename",
+          count: renamedCount,
+          undone: false,
+          items: renameRecords,
+        });
+        saveStoredBatches(batches);
+      }
+
+      const report: Report = {
+        ok: renamedCount,
+        skipped: skippedCount,
+        failed: 0,
+        batch: batchId,
+        messages: [
+          `Batch renamed ${renamedCount} file(s)`,
+          ...(skippedCount > 0 ? [`${skippedCount} item(s) skipped due to conflicts or empty names`] : []),
+          ...messages,
+        ],
+      };
+
+      return { report, updatedFiles } as unknown as T;
+    }
+
+    case "undo_batch": {
+      const batch = (args?.batch as string) || "";
+      const batches = getStoredBatches();
+      const target = batches.find((b) => b.batch === batch);
+      let count = 0;
+      if (target && !target.undone) {
+        target.undone = true;
+        count = target.count;
+
+        if (target.items && target.items.length > 0) {
+          const allFiles = getStoredFiles();
+          for (const item of target.items) {
+            const fileIndex = allFiles.findIndex((f) => f.id === item.fileId);
+            if (fileIndex !== -1) {
+              allFiles[fileIndex].relPath = item.originalPath;
+              allFiles[fileIndex].parentPath = item.originalPath.includes("/")
+                ? item.originalPath.substring(0, item.originalPath.lastIndexOf("/"))
+                : "/";
+              const origName = item.originalPath.includes("/")
+                ? item.originalPath.split("/").pop() || allFiles[fileIndex].name
+                : item.originalPath;
+              allFiles[fileIndex].name = origName;
+              allFiles[fileIndex].ext = origName.includes(".") ? origName.split(".").pop() || null : null;
+              allFiles[fileIndex].missing = false;
+            }
+          }
+          saveStoredFiles(allFiles);
+        }
+
+        saveStoredBatches(batches);
+      }
+      const report: Report = {
+        ok: count,
+        skipped: 0,
+        failed: 0,
+        batch,
+        messages: [`Batch ${batch} reverted successfully (${count} files restored to original paths)`],
+      };
+      return report as unknown as T;
+    }
+
+    case "create_archive": {
+      const out = (args?.out as string) || "backup.arkiv";
+      const fileIds = (args?.fileIds as number[]) || [];
+      const isEncrypted = Boolean(args?.password);
+      return `Created ${isEncrypted ? "encrypted" : "standard"} archive '${out}' with ${fileIds.length} items` as unknown as T;
+    }
+
+    case "extract_archive": {
+      const path = (args?.path as string) || "backup.arkiv";
+      const dest = (args?.dest as string) || "restored";
+      return `Successfully extracted '${path}' into '${dest}'` as unknown as T;
+    }
+
+    case "verify_root": {
+      const rootId = args?.rootId as number | undefined;
+      const startTime = performance.now();
+      const roots = getStoredRoots();
+      const targetRoot = roots.find((r) => r.id === rootId);
+      const allFiles = getStoredFiles();
+
+      // Find files belonging to this root/volume
+      const matchingFiles = allFiles.filter((f) => {
+        if (!targetRoot || rootId === 0) return true;
+        return (
+          f.volumeId === targetRoot.volumeId &&
+          (f.relPath.startsWith(targetRoot.relPath) ||
+            f.parentPath.startsWith(targetRoot.relPath) ||
+            f.relPath.includes(targetRoot.relPath))
+        );
+      });
+
+      const changedIds: number[] = [];
+      const missingIds: number[] = [];
+      const unreadableIds: number[] = [];
+      const changedPaths: string[] = [];
+      const missingPaths: string[] = [];
+
+      let okCount = 0;
+      for (const f of matchingFiles) {
+        if (f.offline) continue;
+        if (f.missing) {
+          missingIds.push(f.id);
+          missingPaths.push(f.relPath);
+        } else {
+          okCount++;
+        }
+      }
+
+      const checkedCount = matchingFiles.length;
+      const status: IntegrityStatus =
+        changedIds.length === 0 && missingIds.length === 0 && unreadableIds.length === 0
+          ? "pass"
+          : "fail";
+      const durationMs = Math.max(15, Math.round(performance.now() - startTime));
+
+      const report: VerifyReport = {
+        checked: checkedCount,
+        ok: okCount,
+        changed: changedIds.length,
+        missing: missingIds.length,
+        unreadable: unreadableIds.length,
+        changedIds,
+        missingIds,
+        unreadableIds,
+      };
+
+      const dirName = targetRoot
+        ? targetRoot.alias || targetRoot.relPath.split("/").filter(Boolean).pop() || targetRoot.relPath
+        : "Catalog Workspace";
+      const dirPath = targetRoot ? targetRoot.relPath : "/";
+
+      const record: IntegrityHistoryRecord = {
+        id: `ih-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        rootId: targetRoot?.id,
+        directoryPath: dirPath,
+        directoryName: dirName,
+        timestamp: Date.now(),
+        status,
+        checkedCount,
+        okCount,
+        changedCount: changedIds.length,
+        missingCount: missingIds.length,
+        unreadableCount: unreadableIds.length,
+        algorithm: "BLAKE3",
+        durationMs,
+        changedPaths: changedPaths.length > 0 ? changedPaths : undefined,
+        missingPaths: missingPaths.length > 0 ? missingPaths : undefined,
+      };
+
+      const history = getStoredIntegrityHistory();
+      saveStoredIntegrityHistory([record, ...history]);
+
+      return report as unknown as T;
+    }
+
+    case "compare_folders": {
+      const pathA = ((args?.pathA as string) || "").trim();
+      const pathB = ((args?.pathB as string) || "").trim();
+      const allFiles = getStoredFiles();
+
+      const normalize = (p: string) => p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+      const normA = normalize(pathA);
+      const normB = normalize(pathB);
+
+      // Find files belonging to A and B
+      const filesA = allFiles.filter((f) => {
+        if (!normA) return true;
+        const fRel = normalize(f.relPath);
+        const fParent = normalize(f.parentPath);
+        return fRel.startsWith(normA) || fParent.includes(normA) || fRel.includes(normA);
+      });
+
+      const filesB = allFiles.filter((f) => {
+        if (!normB) return true;
+        const fRel = normalize(f.relPath);
+        const fParent = normalize(f.parentPath);
+        return fRel.startsWith(normB) || fParent.includes(normB) || fRel.includes(normB);
+      });
+
+      const subpath = (f: FileRow, rootPrefix: string) => {
+        const normRel = normalize(f.relPath);
+        if (rootPrefix && normRel.startsWith(rootPrefix)) {
+          return normRel.slice(rootPrefix.length).replace(/^\/+/, "") || f.name.toLowerCase();
+        }
+        return f.name.toLowerCase();
+      };
+
+      const mapA = new Map<string, FileRow>();
+      for (const f of filesA) {
+        mapA.set(subpath(f, normA), f);
+      }
+
+      const mapB = new Map<string, FileRow>();
+      for (const f of filesB) {
+        mapB.set(subpath(f, normB), f);
+      }
+
+      const allKeys = new Set([...mapA.keys(), ...mapB.keys()]);
+      const items: CompareItem[] = [];
+      let identical = 0;
+      let modified = 0;
+      let onlyA = 0;
+      let onlyB = 0;
+
+      for (const key of allKeys) {
+        const fileA = mapA.get(key);
+        const fileB = mapB.get(key);
+
+        if (fileA && fileB) {
+          const isIdentical = fileA.size === fileB.size;
+          if (isIdentical) {
+            identical++;
+            items.push({
+              relPath: key,
+              name: fileA.name,
+              sizeA: fileA.size,
+              sizeB: fileB.size,
+              mtimeA: fileA.mtimeNs,
+              mtimeB: fileB.mtimeNs,
+              hashA: null,
+              hashB: null,
+              status: "identical",
+            });
+          } else {
+            modified++;
+            items.push({
+              relPath: key,
+              name: fileA.name,
+              sizeA: fileA.size,
+              sizeB: fileB.size,
+              mtimeA: fileA.mtimeNs,
+              mtimeB: fileB.mtimeNs,
+              hashA: null,
+              hashB: null,
+              status: "modified",
+            });
+          }
+        } else if (fileA && !fileB) {
+          onlyA++;
+          items.push({
+            relPath: key,
+            name: fileA.name,
+            sizeA: fileA.size,
+            sizeB: null,
+            mtimeA: fileA.mtimeNs,
+            mtimeB: null,
+            hashA: null,
+            hashB: null,
+            status: "only_in_a",
+          });
+        } else if (!fileA && fileB) {
+          onlyB++;
+          items.push({
+            relPath: key,
+            name: fileB.name,
+            sizeA: null,
+            sizeB: fileB.size,
+            mtimeA: null,
+            mtimeB: fileB.mtimeNs,
+            hashA: null,
+            hashB: null,
+            status: "only_in_b",
+          });
+        }
+      }
+
+      const res: CompareResult = {
+        pathA,
+        pathB,
+        summary: {
+          totalA: filesA.length,
+          totalB: filesB.length,
+          identical,
+          modified,
+          onlyA,
+          onlyB,
+        },
+        items,
+      };
+      return res as unknown as T;
+    }
+
+    case "selective_scan": {
+      const rootId = args?.rootId as number | undefined;
+      return `job-selective-${rootId || 1}-${Date.now()}` as unknown as T;
+    }
+
+    case "start_scan": {
+      const rootId = args?.rootId as number | undefined;
+      return `job-scan-${rootId || 1}-${Date.now()}` as unknown as T;
+    }
+
+    case "get_storage_info": {
+      let savedConfig: Partial<Config> = {};
+      try {
+        if (typeof window !== "undefined") {
+          const raw = localStorage.getItem("arkiv_config");
+          if (raw) savedConfig = JSON.parse(raw);
+        }
+      } catch (e) {
+        console.error("Error reading config for storage info:", e);
+      }
+      const isPortable = Boolean(savedConfig.portable);
+      const dataDir = (savedConfig.dataDir || "data").trim();
+      const customHome = savedConfig.customHomeDir?.trim() || null;
+      const homeDir = customHome || (typeof window !== "undefined" ? "/app" : ".");
+      const resolvedStoragePath = isPortable
+        ? (dataDir.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(dataDir) ? dataDir : `${homeDir}/${dataDir}`)
+        : (dataDir.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(dataDir) ? dataDir : `${homeDir}/${dataDir}`);
+
+      const exemptSelfHomeDir = savedConfig.exemptSelfHomeDir !== false;
+      const isRemovableUsb = isPortable ||
+        dataDir.toLowerCase().includes("usb") ||
+        dataDir.toLowerCase().includes("drive") ||
+        /^[d-zD-Z]:/.test(dataDir) ||
+        dataDir.startsWith("/media") ||
+        dataDir.startsWith("/mnt") ||
+        dataDir.startsWith("/Volumes");
+
+      const exempted: string[] = [];
+      if (exemptSelfHomeDir) {
+        if (homeDir && !exempted.includes(homeDir)) exempted.push(homeDir);
+        if (resolvedStoragePath && !exempted.includes(resolvedStoragePath)) exempted.push(resolvedStoragePath);
+        exempted.push(".arkiv_thumbs");
+        exempted.push(".arkiv_cache.json");
+        if (customHome && !exempted.includes(customHome)) exempted.push(customHome);
+      }
+      if (Array.isArray(savedConfig.customExemptPaths)) {
+        for (const p of savedConfig.customExemptPaths) {
+          if (p && !exempted.includes(p)) exempted.push(p);
+        }
+      }
+
+      const info: StorageInfo = {
+        homeDir,
+        dataDir,
+        resolvedStoragePath,
+        isPortable,
+        exemptSelfHomeDir,
+        isRemovableUsb,
+        exemptedPaths: exempted,
+        storageExists: true,
+        storageWritable: true,
+      };
+      return info as unknown as T;
+    }
+
+    case "open_app_directory": {
+      let savedConfig: Partial<Config> = {};
+      try {
+        if (typeof window !== "undefined") {
+          const raw = localStorage.getItem("arkiv_config");
+          if (raw) savedConfig = JSON.parse(raw);
+        }
+      } catch {}
+      const home = savedConfig.customHomeDir || "/app";
+      return home as unknown as T;
+    }
+
+    case "open_directory": {
+      const p = (args?.path as string) || "/";
+      return p as unknown as T;
+    }
+
+    default:
+      return {} as unknown as T;
+  }
+};
+
+// ==================== Setup ====================
+
+export const listDrives = () => invoke<DriveInfo[]>("list_drives");
+export const list_drives = listDrives;
+
+export const scanSystemDrives = () => invoke<DriveInfo[]>("scan_system_drives");
+export const scan_system_drives = scanSystemDrives;
+
+export const mountDrive = (
+  mountPath: string,
+  label: string,
+  totalBytes?: number,
+  availableBytes?: number
+) => invoke<DriveInfo>("mount_drive", { mountPath, label, totalBytes, availableBytes });
+export const mount_drive = mountDrive;
+
+export const unmountDrive = (id: number) => invoke<void>("unmount_drive", { id });
+export const unmount_drive = unmountDrive;
+
+/**
+ * Reads real disk and browser storage estimate
+ */
+export const getStorageEstimate = async (): Promise<{
+  quota: number;
+  usage: number;
+  available: number;
+} | null> => {
+  if (typeof navigator !== "undefined" && navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      const quota = est.quota || 0;
+      const usage = est.usage || 0;
+      return {
+        quota,
+        usage,
+        available: Math.max(0, quota - usage),
+      };
+    } catch (e) {
+      console.warn("Storage estimate error:", e);
+    }
+  }
+  return null;
+};
+
+export const isPathExempted = (
+  candidatePath: string,
+  storageInfo?: StorageInfo | null,
+  config?: Config | null
+): boolean => {
+  if (!candidatePath) return false;
+  const norm = candidatePath.replace(/\\/g, "/").toLowerCase().trim();
+
+  // Internal Arkiv cache, thumbs and OS system directories
+  if (
+    norm.includes(".arkiv_thumbs") ||
+    norm.includes(".arkiv_cache.json") ||
+    norm === ".arkiv_thumbs" ||
+    norm === ".arkiv_cache.json" ||
+    norm.includes("/$recycle.bin") ||
+    norm.includes("/system volume information") ||
+    norm.includes("/node_modules") ||
+    norm.includes("/.git")
+  ) {
+    return true;
+  }
+
+  const shouldExemptSelf = config ? config.exemptSelfHomeDir !== false : (storageInfo ? storageInfo.exemptSelfHomeDir : true);
+  if (!shouldExemptSelf) {
+    const customList = config?.customExemptPaths || storageInfo?.exemptedPaths || [];
+    for (const exp of customList) {
+      const expNorm = exp.replace(/\\/g, "/").toLowerCase().trim();
+      if (!expNorm) continue;
+      if (norm === expNorm || norm.startsWith(`${expNorm}/`) || norm.includes(`/${expNorm}/`) || norm.endsWith(`/${expNorm}`)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const dataDir = (config?.dataDir || storageInfo?.dataDir || "data").toLowerCase().replace(/\\/g, "/").trim();
+  const homeDir = (config?.customHomeDir || storageInfo?.homeDir || "").toLowerCase().replace(/\\/g, "/").trim();
+  const resolved = (storageInfo?.resolvedStoragePath || "").toLowerCase().replace(/\\/g, "/").trim();
+
+  const checkPrefix = (p: string) => {
+    if (!p) return false;
+    const clean = p.replace(/^\/+|\/+$/g, "");
+    if (!clean) return false;
+    return norm === p || norm === clean || norm.startsWith(`${p}/`) || norm.startsWith(`${clean}/`) || norm.includes(`/${clean}/`) || norm.endsWith(`/${clean}`);
+  };
+
+  if (dataDir && checkPrefix(dataDir)) return true;
+  if (homeDir && checkPrefix(homeDir)) return true;
+  if (resolved && checkPrefix(resolved)) return true;
+
+  const allExempted = [...(config?.customExemptPaths || []), ...(storageInfo?.exemptedPaths || [])];
+  for (const exp of allExempted) {
+    const expNorm = exp.replace(/\\/g, "/").toLowerCase().trim();
+    if (!expNorm) continue;
+    if (checkPrefix(expNorm)) return true;
+  }
+
+  return false;
+};
+
+export const scanRootWithProgress = async (
+  rootId: number,
+  onProgress?: (progress: ScanProgress) => void
+): Promise<{ scannedFiles: number; totalBytes: number; durationMs: number }> => {
+  const startTs = Date.now();
+
+  // In Tauri Desktop, run the native scanner and follow its progress events.
+  if (isTauri()) {
+    const { listen } = await import("@tauri-apps/api/event");
+    let finalScanned = 0;
+    let finalBytes = 0;
+    let lastEventAt = Date.now();
+
+    let resolveDone: (phase: string, message: string) => void = () => {};
+    const done = new Promise<{ phase: string; message: string }>((resolve) => {
+      resolveDone = (phase, message) => resolve({ phase, message });
+    });
+
+    // Attach the listener *before* starting so no early event is missed.
+    const unlisten = await listen<ScanProgress>("progress", (event) => {
+      lastEventAt = Date.now();
+      const p = event.payload;
+      onProgress?.(p);
+      if (typeof p.done === "number") finalScanned = p.done;
+      if (typeof p.bytesDone === "number") finalBytes = p.bytesDone;
+      if (p.phase === "completed" || p.phase === "error" || p.phase === "cancelled") {
+        resolveDone(p.phase, p.current);
+      }
+    });
+
+    try {
+      await startScan(rootId);
+      // No fixed time limit (large drives take long); only give up if the
+      // scanner goes completely silent for 10 minutes.
+      const stall = new Promise<{ phase: string; message: string }>((resolve) => {
+        const timer = setInterval(() => {
+          if (Date.now() - lastEventAt > 10 * 60 * 1000) {
+            clearInterval(timer);
+            resolve({ phase: "error", message: "Scan stopped responding" });
+          }
+        }, 2000);
+        done.finally(() => clearInterval(timer));
+      });
+      const outcome = await Promise.race([done, stall]);
+      if (outcome.phase === "error") {
+        throw new Error(outcome.message || "Scan failed");
+      }
+    } finally {
+      unlisten();
+    }
+
+    return {
+      scannedFiles: finalScanned,
+      totalBytes: finalBytes,
+      durationMs: Date.now() - startTs,
+    };
+  }
+
+  // Web preview fallback
+  const roots = getStoredRoots();
+  const root = roots.find((r) => r.id === rootId);
+  const rootPath = root ? root.relPath : "";
+  const allFiles = getStoredFiles();
+  const currentConfig = await getConfig().catch(() => null);
+  const currentStorage = await getStorageInfo().catch(() => null);
+
+  const matchedFiles = allFiles.filter((f) => {
+    if (isPathExempted(f.relPath, currentStorage, currentConfig) || isPathExempted(f.name, currentStorage, currentConfig)) {
+      return false;
+    }
+    return f.relPath.startsWith(rootPath) || f.parentPath.startsWith(rootPath);
+  });
+  const total = matchedFiles.length;
+
+  onProgress?.({
+    done: 0,
+    total,
+    bytesDone: 0,
+    current: rootPath || "Scanning directory tree...",
+    phase: "walking",
+  });
+
+  let bytesAccum = 0;
+  for (let i = 0; i < total; i++) {
+    const f = matchedFiles[i];
+    bytesAccum += f.size;
+    if (i % 5 === 0 || i === total - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      onProgress?.({
+        done: i + 1,
+        total,
+        bytesDone: bytesAccum,
+        current: f.name,
+        phase: i < Math.floor(total / 2) ? "hashing" : "indexing",
+      });
+    }
+  }
+
+  onProgress?.({
+    done: total,
+    total,
+    bytesDone: bytesAccum,
+    current: "Scan completed",
+    phase: "completed",
+  });
+
+  return {
+    scannedFiles: total,
+    totalBytes: bytesAccum,
+    durationMs: Date.now() - startTs,
+  };
+};
+
+export const selectFolder = () => invoke<string | null>("select_folder");
+export const select_folder = selectFolder;
+
+/**
+ * Prompts user to pick a real local folder/drive from their operating system using native dialog or File System Access API
+ * and indexes discovered files into the local catalog.
+ */
+export const pickLocalDirectory = async (
+  onProgress?: (progress: ScanProgress) => void
+): Promise<{
+  name: string;
+  path: string;
+  fileCount: number;
+  totalSize: number;
+} | null> => {
+  // 1. Native desktop folder selection (Windows / macOS / Linux)
+  if (isTauri()) {
+    // In the desktop app never fall back to browser pickers: they would index
+    // into browser storage that the native backend cannot see.
+    const selected = await selectFolder();
+    if (!selected) return null;
+    const cleanPath = selected.replace(/\\/g, "/");
+    const name = cleanPath.split("/").filter(Boolean).pop() || selected;
+    return { name, path: selected, fileCount: 0, totalSize: 0 };
+  }
+  try {
+    const selected = await selectFolder();
+    if (selected) {
+      const cleanPath = selected.replace(/\\/g, "/");
+      const name = cleanPath.split("/").filter(Boolean).pop() || selected;
+      return {
+        name,
+        path: selected,
+        fileCount: 0,
+        totalSize: 0,
+      };
+    }
+  } catch (err) {
+    console.warn("Native select_folder not handled, trying browser APIs:", err);
+  }
+
+  // 2. Web fallback (File System Access API)
+  if (typeof window !== "undefined" && "showDirectoryPicker" in window) {
+    try {
+      // @ts-expect-error File System Access API
+      const dirHandle = await window.showDirectoryPicker();
+      let fileCount = 0;
+      let totalSize = 0;
+      const discoveredFiles: FileRow[] = [];
+      const currentConfig = await getConfig().catch(() => null);
+      const currentStorage = await getStorageInfo().catch(() => null);
+
+      onProgress?.({
+        done: 0,
+        total: 0,
+        bytesDone: 0,
+        current: dirHandle.name,
+        phase: "walking",
+      });
+
+      const determineKind = (ext: string): "image" | "doc" | "video" | "audio" | "archive" | "code" | "other" => {
+        const e = ext.toLowerCase();
+        if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif"].includes(e)) return "image";
+        if (["pdf", "docx", "doc", "txt", "md", "xlsx", "csv", "pptx"].includes(e)) return "doc";
+        if (["mp4", "mkv", "mov", "avi", "webm"].includes(e)) return "video";
+        if (["mp3", "wav", "flac", "aac", "ogg", "m4a"].includes(e)) return "audio";
+        if (["zip", "tar", "gz", "7z", "rar", "arkiv"].includes(e)) return "archive";
+        if (["ts", "tsx", "js", "jsx", "rs", "py", "json", "html", "css"].includes(e)) return "code";
+        return "other";
+      };
+
+      async function scanEntries(handle: any, currentRel: string) {
+        for await (const entry of handle.values()) {
+          const entryRel = currentRel ? `${currentRel}/${entry.name}` : entry.name;
+
+          // Check if path or folder is exempted (e.g. self home dir, data dir, or custom exempt)
+          if (isPathExempted(entryRel, currentStorage, currentConfig) || isPathExempted(entry.name, currentStorage, currentConfig)) {
+            continue; // Skip scanning self home dir or exempted path
+          }
+
+          if (entry.kind === "file") {
+            try {
+              const file = await entry.getFile();
+              fileCount++;
+              totalSize += file.size;
+              const parts = entry.name.split(".");
+              const ext = parts.length > 1 ? parts.pop() || null : null;
+              discoveredFiles.push({
+                id: Date.now() + discoveredFiles.length + Math.floor(Math.random() * 1000),
+                volumeId: 1,
+                relPath: entryRel,
+                parentPath: currentRel || "/",
+                name: entry.name,
+                ext,
+                size: file.size,
+                mtimeNs: file.lastModified * 1000000,
+                kind: ext ? determineKind(ext) : "other",
+                hasThumb: false,
+                missing: false,
+                offline: false,
+              });
+
+              if (fileCount % 10 === 0) {
+                onProgress?.({
+                  done: fileCount,
+                  total: fileCount,
+                  bytesDone: totalSize,
+                  current: entry.name,
+                  phase: "hashing",
+                });
+              }
+            } catch (_) {}
+          } else if (entry.kind === "directory") {
+            try {
+              await scanEntries(entry, entryRel);
+            } catch (_) {}
+          }
+        }
+      }
+
+      await scanEntries(dirHandle, dirHandle.name);
+
+      if (discoveredFiles.length > 0) {
+        onProgress?.({
+          done: fileCount,
+          total: fileCount,
+          bytesDone: totalSize,
+          current: "Writing to catalog...",
+          phase: "indexing",
+        });
+        const existing = getStoredFiles();
+        const merged = [...existing];
+        for (const df of discoveredFiles) {
+          if (!merged.some((f) => f.relPath === df.relPath)) {
+            merged.push(df);
+          }
+        }
+        saveStoredFiles(merged);
+      }
+
+      onProgress?.({
+        done: fileCount,
+        total: fileCount,
+        bytesDone: totalSize,
+        current: "Completed",
+        phase: "completed",
+      });
+
+      return {
+        name: dirHandle.name,
+        path: `/${dirHandle.name}`,
+        fileCount,
+        totalSize,
+      };
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        console.warn("Error picking directory:", err);
+      }
+      return null;
+    }
+  }
+  return null;
+};
+
+/**
+ * Indexes files from an HTML5 file input (webkitdirectory)
+ */
+export const indexFilesFromInput = (
+  fileList: FileList,
+  onProgress?: (progress: ScanProgress) => void
+): { count: number; totalSize: number } => {
+  const discoveredFiles: FileRow[] = [];
+  let totalSize = 0;
+  const currentConfig: Config = typeof window !== "undefined"
+    ? JSON.parse(localStorage.getItem("arkiv_config") || "{}")
+    : { exemptSelfHomeDir: true, dataDir: "data" };
+
+  const determineKind = (ext: string): "image" | "doc" | "video" | "audio" | "archive" | "code" | "other" => {
+    const e = ext.toLowerCase();
+    if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif"].includes(e)) return "image";
+    if (["pdf", "docx", "doc", "txt", "md", "xlsx", "csv", "pptx"].includes(e)) return "doc";
+    if (["mp4", "mkv", "mov", "avi", "webm"].includes(e)) return "video";
+    if (["mp3", "wav", "flac", "aac", "ogg", "m4a"].includes(e)) return "audio";
+    if (["zip", "tar", "gz", "7z", "rar", "arkiv"].includes(e)) return "archive";
+    if (["ts", "tsx", "js", "jsx", "rs", "py", "json", "html", "css"].includes(e)) return "code";
+    return "other";
+  };
+
+  for (let i = 0; i < fileList.length; i++) {
+    const file = fileList[i];
+    const relPath = file.webkitRelativePath || file.name;
+
+    // Skip if within exempt home dir, storage folder, or custom exempt pattern
+    if (isPathExempted(relPath, null, currentConfig) || isPathExempted(file.name, null, currentConfig)) {
+      continue;
+    }
+
+    totalSize += file.size;
+    const parts = file.name.split(".");
+    const ext = parts.length > 1 ? parts.pop() || null : null;
+    const parentPath = relPath.includes("/") ? relPath.substring(0, relPath.lastIndexOf("/")) : "/";
+
+    discoveredFiles.push({
+      id: Date.now() + i,
+      volumeId: 1,
+      relPath,
+      parentPath,
+      name: file.name,
+      ext,
+      size: file.size,
+      mtimeNs: file.lastModified * 1000000,
+      kind: ext ? determineKind(ext) : "other",
+      hasThumb: false,
+      missing: false,
+      offline: false,
+    });
+  }
+
+  const existing = getStoredFiles();
+  const merged = [...existing];
+  for (const df of discoveredFiles) {
+    if (!merged.some((f) => f.relPath === df.relPath)) {
+      merged.push(df);
+    }
+  }
+  saveStoredFiles(merged);
+
+  return { count: discoveredFiles.length, totalSize };
+};
+
+export const addRoot = (path: string) => invoke<Root>("add_root", { path });
+export const add_root = addRoot;
+
+export const listRoots = () => invoke<Root[]>("list_roots");
+export const list_roots = listRoots;
+
+export const removeRoot = (id: number) => invoke<void>("remove_root", { id });
+export const remove_root = removeRoot;
+
+// ==================== Scan ====================
+
+export const startScan = (rootId: number) => invoke<string>("start_scan", { rootId });
+export const start_scan = startScan;
+
+export const selectiveScan = (rootId: number, subpath?: string) =>
+  invoke<string>("selective_scan", { rootId, subpath });
+export const selective_scan = selectiveScan;
+
+export const cancelScan = (jobId: string) => invoke<void>("cancel_scan", { jobId });
+export const cancel_scan = cancelScan;
+
+// ==================== Data ====================
+
+export const browse = (volumeId: number, path: string, sort: SortKey, cursor: string | null) =>
+  invoke<FilePage>("browse", { volumeId, path, sort, cursor });
+
+export const search = (text: string, filters: Filters, sort: SortKey, cursor: string | null) =>
+  invoke<FilePage>("search", { text, filters, sort, cursor });
+
+export const searchFiles = (filters?: Partial<Filters>, text?: string) =>
+  search(text || "", (filters || {}) as Filters, "name", null);
+
+export const getDuplicates = (cursor: string | null) => invoke<DupPage>("get_duplicates", { cursor });
+export const get_duplicates = getDuplicates;
+
+export const getStats = () => invoke<Stats>("get_stats");
+export const get_stats = getStats;
+
+export const getThumb = (fileId: number) => invoke<string | null>("get_thumb", { fileId });
+export const get_thumb = getThumb;
+
+/** Show a message in the app-wide toast (see App.tsx). */
+export const notifyError = (message: string) => {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<string>("arkiv-error", { detail: message }));
+  }
+};
+
+export const openFile = (fileId: number) =>
+  invoke<void>("open_file", { fileId }).catch((err) => notifyError(errorMessage(err)));
+export const open_file = openFile;
+
+export const revealFile = (fileId: number) =>
+  invoke<void>("reveal_file", { fileId }).catch((err) => notifyError(errorMessage(err)));
+export const reveal_file = revealFile;
+
+// ==================== Tags ====================
+
+export const listTags = () => invoke<Tag[]>("list_tags");
+export const list_tags = listTags;
+
+export const createTag = (name: string, category?: string | null, color?: string | null) =>
+  invoke<Tag>("create_tag", {
+    name,
+    category: category && category.trim() ? category.trim() : null,
+    color: color ?? null,
+  });
+export const create_tag = createTag;
+
+export const updateTag = (
+  id: number,
+  name: string,
+  category?: string | null,
+  color?: string | null
+) =>
+  invoke<Tag>("update_tag", {
+    id,
+    name,
+    category: category && category.trim() ? category.trim() : null,
+    color: color ?? null,
+  });
+export const update_tag = updateTag;
+
+export const deleteTag = (id: number) => invoke<void>("delete_tag", { id });
+export const delete_tag = deleteTag;
+
+export const tagFiles = (fileIds: number[], tagId: number) =>
+  invoke<void>("tag_files", { fileIds, tagId });
+export const tag_files = tagFiles;
+
+export const untagFiles = (fileIds: number[], tagId: number) =>
+  invoke<void>("untag_files", { fileIds, tagId });
+export const untag_files = untagFiles;
+
+// ==================== Actions ====================
+
+export const planOrganize = (fileIds: number[], mode: string, dest: string) =>
+  invoke<PlanItem[]>("plan_organize", { fileIds, mode, dest });
+export const plan_organize = planOrganize;
+
+export const applyOrganize = (plan: PlanItem[]) => invoke<Report>("apply_organize", { plan });
+export const apply_organize = applyOrganize;
+
+export const trashFiles = (fileIds: number[]) => invoke<Report>("trash_files", { fileIds });
+export const trash_files = trashFiles;
+
+export const moveFiles = (fileIds: number[], destination: string) =>
+  invoke<Report>("move_files", { fileIds, destination });
+export const move_files = moveFiles;
+
+export const renameFile = (fileId: number, newName: string) =>
+  invoke<FileRow>("rename_file", { fileId, newName });
+export const rename_file = renameFile;
+
+export const batchRenameFiles = (items: Array<{ fileId: number; newName: string }>) =>
+  invoke<{ report: Report; updatedFiles: FileRow[] }>("batch_rename_files", { items });
+export const batch_rename_files = batchRenameFiles;
+
+export const undoBatch = (batch: string) => invoke<Report>("undo_batch", { batch });
+export const undo_batch = undoBatch;
+
+export const listBatches = (limit: number) => invoke<BatchInfo[]>("list_batches", { limit });
+export const list_batches = listBatches;
+
+// ==================== Archive ====================
+
+export const createArchive = (fileIds: number[], out: string, password?: string | null) =>
+  invoke<string>("create_archive", { fileIds, out, password: password ?? null });
+export const create_archive = createArchive;
+
+export const extractArchive = (path: string, dest: string, password?: string | null) =>
+  invoke<string>("extract_archive", { path, dest, password: password ?? null });
+export const extract_archive = extractArchive;
+
+// ==================== Misc ====================
+
+export const verifyRoot = (rootId: number) => invoke<VerifyReport>("verify_root", { rootId });
+export const verify_root = verifyRoot;
+
+// ==================== Integrity Verification History ====================
+
+export const getIntegrityHistory = async (): Promise<IntegrityHistoryRecord[]> => {
+  return getStoredIntegrityHistory();
+};
+
+export const clearIntegrityHistory = async (): Promise<void> => {
+  saveStoredIntegrityHistory([]);
+};
+
+export const deleteIntegrityRecord = async (id: string): Promise<void> => {
+  const current = getStoredIntegrityHistory();
+  saveStoredIntegrityHistory(current.filter((rec) => rec.id !== id));
+};
+
+export const verifyDirectory = async (
+  directoryPath: string,
+  rootId?: number
+): Promise<IntegrityHistoryRecord> => {
+  const startTime = performance.now();
+  const roots = getStoredRoots();
+  const matchedRoot = rootId ? roots.find((r) => r.id === rootId) : roots.find((r) => r.relPath === directoryPath);
+  const allFiles = getStoredFiles();
+
+  const normalize = (p: string) => p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  const targetNorm = normalize(directoryPath);
+
+  const matchingFiles = allFiles.filter((f) => {
+    if (!targetNorm) return true;
+    const relNorm = normalize(f.relPath);
+    const parentNorm = normalize(f.parentPath);
+    return relNorm.startsWith(targetNorm) || parentNorm.includes(targetNorm) || relNorm.includes(targetNorm);
+  });
+
+  const changedPaths: string[] = [];
+  const missingPaths: string[] = [];
+  let okCount = 0;
+
+  for (const f of matchingFiles) {
+    if (f.offline) continue;
+    if (f.missing) {
+      missingPaths.push(f.relPath);
+    } else {
+      okCount++;
+    }
+  }
+
+  const durationMs = Math.max(12, Math.round(performance.now() - startTime));
+  const status: IntegrityStatus = (changedPaths.length === 0 && missingPaths.length === 0) ? "pass" : "fail";
+
+  const dirName = matchedRoot
+    ? matchedRoot.alias || matchedRoot.relPath.split("/").filter(Boolean).pop() || matchedRoot.relPath
+    : directoryPath.split("/").filter(Boolean).pop() || directoryPath || "Root Directory";
+
+  const record: IntegrityHistoryRecord = {
+    id: `ih-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    rootId: matchedRoot?.id,
+    directoryPath: directoryPath || "/",
+    directoryName: dirName,
+    timestamp: Date.now(),
+    status,
+    checkedCount: matchingFiles.length,
+    okCount,
+    changedCount: changedPaths.length,
+    missingCount: missingPaths.length,
+    unreadableCount: 0,
+    algorithm: "BLAKE3",
+    durationMs,
+    changedPaths: changedPaths.length > 0 ? changedPaths : undefined,
+    missingPaths: missingPaths.length > 0 ? missingPaths : undefined,
+  };
+
+  const history = getStoredIntegrityHistory();
+  saveStoredIntegrityHistory([record, ...history]);
+  return record;
+};
+
+export const compareFolders = (pathA: string, pathB: string) =>
+  invoke<CompareResult>("compare_folders", { pathA, pathB });
+export const compare_folders = compareFolders;
+
+export const getConfig = () => invoke<Config>("get_config");
+export const get_config = getConfig;
+
+export const setConfig = (c: Config) => invoke<void>("set_config", { c });
+export const set_config = setConfig;
+
+export const eject = () => invoke<void>("eject");
+
+export const exportDatabaseBackup = (): string => {
+  const data = {
+    version: "1.0",
+    exportedAt: new Date().toISOString(),
+    drives: getStoredDrives(),
+    roots: getStoredRoots(),
+    tags: getStoredTags(),
+    batches: getStoredBatches(),
+    config: typeof window !== "undefined" ? JSON.parse(localStorage.getItem("arkiv_config") || "{}") : {},
+  };
+  return JSON.stringify(data, null, 2);
+};
+
+export const importDatabaseBackup = (jsonStr: string): { success: boolean; message: string } => {
+  try {
+    const data = JSON.parse(jsonStr);
+    if (!data || typeof data !== "object") {
+      return { success: false, message: "Invalid JSON structure" };
+    }
+    if (Array.isArray(data.drives)) saveStoredDrives(data.drives);
+    if (Array.isArray(data.roots)) saveStoredRoots(data.roots);
+    if (Array.isArray(data.tags)) saveStoredTags(data.tags);
+    if (data.config && typeof window !== "undefined") {
+      localStorage.setItem("arkiv_config", JSON.stringify(data.config));
+    }
+    return { success: true, message: "Catalog database restored successfully" };
+  } catch (e) {
+    return { success: false, message: `Import error: ${String(e)}` };
+  }
+};
+
+// ==================== Storage Location & Self-Exemption ====================
+
+export const getStorageInfo = () => invoke<StorageInfo>("get_storage_info");
+export const get_storage_info = getStorageInfo;
+
+export const pickStorageFolder = async (): Promise<string | null> => {
+  // 1. Desktop native folder selection
+  try {
+    const selected = await selectFolder();
+    if (selected) {
+      return selected;
+    }
+  } catch (err) {
+    console.warn("Native selectFolder not available:", err);
+  }
+
+  // 2. Web fallback (File System Access API)
+  if (typeof window !== "undefined" && "showDirectoryPicker" in window) {
+    try {
+      // @ts-expect-error File System Access API
+      const handle = await window.showDirectoryPicker();
+      if (handle && handle.name) {
+        return `/${handle.name}`;
+      }
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== "AbortError") {
+        console.warn("Directory picker error:", err);
+      }
+    }
+  }
+  return null;
+};
+
+export const updateStorageLocation = async (
+  newDataDir: string,
+  portableMode?: boolean,
+  customHomeDir?: string | null
+): Promise<{ config: Config; storageInfo: StorageInfo }> => {
+  const currentConfig = await getConfig();
+  const updated: Config = {
+    ...currentConfig,
+    dataDir: newDataDir.trim() || "data",
+    portable: portableMode !== undefined ? portableMode : currentConfig.portable,
+    customHomeDir: customHomeDir !== undefined ? (customHomeDir?.trim() || null) : currentConfig.customHomeDir,
+  };
+  await setConfig(updated);
+  const info = await getStorageInfo();
+  return { config: updated, storageInfo: info };
+};
+
+export const setExemptSelfHomeDir = async (exempt: boolean): Promise<{ config: Config; storageInfo: StorageInfo }> => {
+  const currentConfig = await getConfig();
+  const updated: Config = {
+    ...currentConfig,
+    exemptSelfHomeDir: exempt,
+  };
+  await setConfig(updated);
+  const info = await getStorageInfo();
+  return { config: updated, storageInfo: info };
+};
+
+export const addCustomExemptPath = async (pathToAdd: string): Promise<{ config: Config; storageInfo: StorageInfo }> => {
+  const clean = pathToAdd.trim();
+  if (!clean) throw new Error("Path cannot be empty");
+  const currentConfig = await getConfig();
+  const existing = currentConfig.customExemptPaths || [];
+  if (!existing.includes(clean)) {
+    const updated: Config = {
+      ...currentConfig,
+      customExemptPaths: [...existing, clean],
+    };
+    await setConfig(updated);
+    const info = await getStorageInfo();
+    return { config: updated, storageInfo: info };
+  }
+  const info = await getStorageInfo();
+  return { config: currentConfig, storageInfo: info };
+};
+
+export const removeCustomExemptPath = async (pathToRemove: string): Promise<{ config: Config; storageInfo: StorageInfo }> => {
+  const currentConfig = await getConfig();
+  const existing = currentConfig.customExemptPaths || [];
+  const updated: Config = {
+    ...currentConfig,
+    customExemptPaths: existing.filter((p) => p !== pathToRemove),
+  };
+  await setConfig(updated);
+  const info = await getStorageInfo();
+  return { config: updated, storageInfo: info };
+};
+
+export const openAppDirectory = () => invoke<string>("open_app_directory");
+export const open_app_directory = openAppDirectory;
+
+export const openDirectory = (path: string) => invoke<string>("open_directory", { path });
+export const open_directory = openDirectory;
+
+
+

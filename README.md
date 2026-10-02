@@ -1,0 +1,203 @@
+# Arkiv — Portable File Catalog & Deduplication
+
+Arkiv is a fast, cross-platform file cataloging, integrity verification, and deduplication tool. Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **Tailwind CSS**, Arkiv provides an offline-first desktop experience with SHA-256 cryptographic hashing, directory diffing, and tag categorization.
+
+---
+
+## Features
+
+- **Cryptographic File Verification**: Fast SHA-256 hashing with persistent catalog caching to skip re-hashing unmodified files.
+- **Deduplication Engine**: Identifies identical files across directories and external drives, grouping by hash and file size.
+- **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
+- **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
+- **Safe File Operations**: Organize (by kind / date / extension / size), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
+- **Persistent Catalog**: Everything (volumes, folders, file index, tags, history) is stored in one JSON catalog that survives restarts.
+- **Dual Runtime Support**:
+  - **Desktop App (Tauri v2)**: Direct native OS file system access with high-speed Rust backend.
+  - **Browser Mode**: Full fallback support using the HTML5 File System Access API (`window.showDirectoryPicker`).
+
+---
+
+## Project Structure
+
+```
+├── crates/
+│   ├── arkiv-core/          # Core engine: catalog store, scanning, hashing, duplicates,
+│   │                        # tags, organize/trash/undo, archives, verification
+│   └── arkiv-cli/           # Standalone command-line scanning utility
+├── src/                     # React frontend (Vite + Tailwind CSS)
+│   ├── components/          # UI components (FileGrid, TagManager, Modals, etc.)
+│   ├── pages/               # Views (Browse, Duplicates, Compare, Search, Stats, Settings)
+│   └── api.ts               # Unified API bridge (Tauri IPC + Browser FS fallback)
+├── src-tauri/               # Tauri v2 desktop application bundle & native commands
+│   ├── Cargo.toml           # Tauri Rust package & workspace manifest
+│   ├── tauri.conf.json      # Tauri app configuration (window size, bundle settings)
+│   ├── capabilities/        # Tauri v2 permission set for the main window
+│   └── src/                 # Tauri command layer (thin wrapper over arkiv-core)
+├── Cargo.toml               # Root Cargo workspace manifest (+ release profile)
+├── package.json             # NPM dependencies, scripts, and build tasks
+└── vite.config.ts           # Vite bundler configuration
+```
+
+---
+
+## Prerequisites (Windows)
+
+To build the native Windows `.exe` application:
+
+1. **Node.js**: Version 18 or higher ([nodejs.org](https://nodejs.org/)).
+2. **Rust & Cargo**: Installed via [rustup.rs](https://rustup.rs/) (stable channel, `x86_64-pc-windows-msvc`).
+3. **Microsoft C++ Build Tools**:
+   - Download the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+   - In the installer, check **Desktop development with C++** and ensure the **MSVC v143** compiler and **Windows 10/11 SDK** are selected.
+4. **WebView2 Runtime**: Pre-installed on Windows 10/11 (or downloadable from Microsoft).
+
+---
+
+## How to Build as `.exe`
+
+### 1. Build the Desktop GUI App (`Arkiv.exe` & Installer)
+
+From the project root directory in PowerShell or CMD:
+
+```powershell
+# 1. Install frontend dependencies and Tauri CLI
+npm install
+
+# 2. Build the production application
+npm run tauri:build
+```
+
+#### Output Binaries:
+After compilation completes, your binaries will be generated in:
+- **Standalone Executable**:
+  ```
+  target/release/arkiv.exe
+  ```
+- **Windows Installer (`.exe` setup wizard)**:
+  ```
+  target/release/bundle/nsis/Arkiv_0.2.0_x64-setup.exe
+  ```
+- **Windows MSI Package**:
+  ```
+  target/release/bundle/msi/Arkiv_0.2.0_x64_en-US.msi
+  ```
+
+---
+
+### 2. Build the Standalone CLI Executable (`arkiv-cli.exe`)
+
+If you want the headless command-line utility for scripts, automation, or scheduled integrity audits:
+
+```powershell
+# From the project root:
+cargo build --release -p arkiv-cli
+```
+
+#### Output Binary:
+```
+target/release/arkiv-cli.exe
+```
+
+#### CLI Usage Examples:
+```powershell
+# Scan a directory and show a summary report
+.\target\release\arkiv-cli.exe scan "D:\MyBackup"
+
+# Scan with custom cache file and generate image thumbnails
+.\target\release\arkiv-cli.exe scan "D:\Photos" --cache "D:\Photos\.cache.json" --thumbs
+
+# Output raw JSON for scripting
+.\target\release\arkiv-cli.exe scan "D:\Documents" --json
+```
+
+---
+
+> Because `src-tauri` is a member of the root Cargo workspace, all build output goes to the
+> workspace-level `target/` folder (not `src-tauri/target/`).
+
+---
+
+## Where Arkiv Stores Its Data
+
+| Mode | Location |
+| :--- | :--- |
+| Installed (default) | Windows: `%APPDATA%\Arkiv` · macOS: `~/Library/Application Support/Arkiv` · Linux: `~/.local/share/arkiv` |
+| Portable | A `data` folder next to the executable. Enabled from Settings, or by placing an empty `portable.txt` next to `arkiv.exe` (ideal for USB sticks). |
+| Custom | Any folder chosen in Settings › Storage. |
+
+Inside the data folder:
+
+- `arkiv_store.json` – the catalog (volumes, folders, file index, tags, undo history). Written atomically; if it is ever unreadable it is renamed to `arkiv_store.corrupt-<time>.json` instead of being discarded.
+- `arkiv_config.json` – settings.
+- `thumbs/` – cached image thumbnails.
+- `trash/` – fallback safe trash. Normally trashed files go to a hidden `.arkiv_trash` folder on the **same drive** (fast, no copying); it is skipped by scans. Restore from Settings › History.
+
+### Path conventions
+- **Move** destinations are relative to the file's volume (drive or registered folder), e.g. `Documents/Projects`.
+- **Organize** destinations are relative to the scanned root folder (e.g. `organized` → `<root>/organized/Images/...`). Absolute paths are used as-is.
+- **Create archive**: a relative output name is placed next to the selected files; `.arkiv` is added when no extension is given.
+
+---
+
+## Testing
+
+```bash
+cargo test --workspace     # Rust engine + CLI tests
+npm run lint               # TypeScript type check
+npm run build              # Frontend production build
+```
+
+---
+
+## Local Development
+
+### Run the Web Frontend (Browser Mode)
+```bash
+npm run dev
+```
+Open `http://localhost:3000` in Chrome/Edge to test with the Browser File System Access API.
+
+### Run the Native Desktop Application in Dev Mode
+```bash
+npm run tauri:dev
+```
+This automatically starts the Vite dev server and launches the native Tauri desktop window with hot reloading.
+
+---
+
+## Troubleshooting
+
+### Error: `Missing script: "tauri:build"`
+- Run `npm install` to ensure all dependencies from `package.json` are installed.
+- Ensure you have the `tauri:build` script in `package.json` (`"tauri:build": "tauri build"`).
+
+### Error: `Found version mismatched Tauri packages`
+- The `@tauri-apps/api` npm package and the `tauri` Rust crate must share the same major/minor version. Run `npm install @tauri-apps/api@latest` and `cargo update -p tauri`.
+
+### Error: `current package believes it's in a workspace when it's not`
+- This occurred when the root `Cargo.toml` did not have `src-tauri` in its workspace members.
+- The root `Cargo.toml` is configured with:
+  ```toml
+  [workspace]
+  members = [
+      "crates/arkiv-core",
+      "crates/arkiv-cli",
+      "src-tauri",
+  ]
+  resolver = "2"
+  ```
+  This allows Cargo and Tauri to recognize `src-tauri` as a first-class member of the root workspace.
+
+### Error: `link.exe not found` or MSVC linker errors
+- Install the **C++ build tools** via Visual Studio Installer with the **Desktop development with C++** workload.
+- Ensure your default Rust toolchain is set to MSVC:
+  ```powershell
+  rustup default stable-x86_64-pc-windows-msvc
+  ```
+
+---
+
+## License
+MIT
