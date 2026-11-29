@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ArkivError;
 use crate::store::{with_store, with_store_mut};
-use crate::walk::{is_within, path_key};
+use crate::walk::path_key;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -57,12 +57,12 @@ pub fn verify_root_files(root_id: i64) -> Result<VerifyReport, ArkivError> {
             .iter()
             .find(|r| r.id == root_id)
             .map(|r| path_key(Path::new(&r.rel_path)));
-        Ok(s.files
-            .iter()
-            .filter(|f| match &root_key {
-                None => true,
-                Some(rk) => f.root_id == root_id || is_within(&path_key(Path::new(&f.abs_path)), rk),
-            })
+        let rows = match &root_key {
+            None => s.files.all(),
+            Some(rk) => s.files.select("files.root_id = ?1 OR path_within(files.abs_path, ?2)", &[&root_id, rk]),
+        };
+        Ok(rows
+            .into_iter()
             .map(|f| (f.id, PathBuf::from(&f.abs_path), f.content_hash.clone(), f.size, f.mtime_ns))
             .collect())
     })?;
@@ -111,7 +111,7 @@ pub fn verify_root_files(root_id: i64) -> Result<VerifyReport, ArkivError> {
     if !baselines.is_empty() || !missing.is_empty() {
         with_store_mut(|s| {
             for (id, h) in &baselines {
-                if let Some(f) = s.files.get_mut(*id) {
+                if let Some(mut f) = s.files.get_mut(*id) {
                     f.content_hash = Some(h.clone());
                 }
             }

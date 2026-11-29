@@ -1,10 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use crate::store::{with_store, with_store_mut};
+use rusqlite::types::Value;
+use rusqlite::params_from_iter;
+
+use crate::persist::{kind_from, kind_str};
+use crate::store::{with_store, with_store_mut, Store};
+use crate::table::{file_from_row, FILE_COLS};
 use crate::thumbs::{generate_thumbnail, is_supported_image, ThumbnailConfig};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -20,7 +25,7 @@ pub enum Kind {
     Other,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileRow {
     pub id: i64,
@@ -81,15 +86,6 @@ pub const PAGE_SIZE: usize = 1000;
 
 fn parse_cursor(c: Option<&str>) -> usize {
     c.and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0)
-}
-
-/// Takes one page of already-sorted references and clones only that page.
-fn paginate(refs: &[&FileRow], cursor: Option<&str>, online: &HashMap<i64, bool>) -> (Vec<FileRow>, Option<String>) {
-    let start = parse_cursor(cursor).min(refs.len());
-    let end = (start + PAGE_SIZE).min(refs.len());
-    let rows = refs[start..end].iter().map(|f| decorate((*f).clone(), online)).collect();
-    let next = if end < refs.len() { Some(end.to_string()) } else { None };
-    (rows, next)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -167,26 +163,28 @@ pub fn determine_kind(ext: &str) -> Kind {
 
 /// Snapshot of the catalog (used by the CLI and diagnostics).
 pub fn get_catalog_files() -> Vec<FileRow> {
-    with_store(|s| s.files.to_vec())
+    with_store(|s| s.files.all())
 }
 
 /// Kept for API compatibility: inserts/updates rows keyed by absolute path.
 pub fn add_scanned_files_to_catalog(new_files: Vec<FileRow>) {
     with_store_mut(|s| {
-        let mut index: HashMap<String, usize> = s
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.abs_path.clone(), i))
-            .collect();
+        // One pass over the catalog finds the rows these paths already have.
+        let wanted: std::collections::HashSet<&str> = new_files.iter().map(|f| f.abs_path.as_str()).collect();
+        let mut existing: HashMap<String, (i64, Vec<i64>)> = HashMap::new();
+        s.files.for_each(|f| {
+            if wanted.contains(f.abs_path.as_str()) {
+                existing.entry(f.abs_path.clone()).or_insert((f.id, f.tag_ids.clone()));
+            }
+        });
+        drop(wanted);
         for mut nf in new_files {
-            if let Some(&i) = index.get(&nf.abs_path) {
-                nf.id = s.files[i].id;
-                nf.tag_ids = std::mem::take(&mut s.files.at_mut(i).tag_ids);
-                s.files.replace_at(i, nf);
+            if let Some((id, tags)) = existing.get(&nf.abs_path).cloned() {
+                nf.id = id;
+                nf.tag_ids = tags;
+                s.files.replace(nf);
             } else {
                 nf.id = s.alloc_file_id();
-                index.insert(nf.abs_path.clone(), s.files.len());
                 s.files.push(nf);
             }
         }
@@ -269,6 +267,97 @@ pub fn sort_rows(rows: &mut Vec<FileRow>, sort: &str) {
     *rows = sorted;
 }
 
+/// SQL `ORDER BY` with the same order as [`sort_refs`]: the sort key, then
+/// Unicode-lowercased name, then absolute path (`desc` reverses these three),
+/// then id.
+fn order_by(sort: &str) -> String {
+    let (key, desc) = parse_sort(sort);
+    let d = if desc { " DESC" } else { "" };
+    let primary = match key {
+        "size" => Some("files.size".to_string()),
+        "mtime" | "modified" => Some("files.mtime_ns".to_string()),
+        // Same rank as `Kind as u8`; unknown/none last.
+        "kind" => Some(
+            "CASE files.kind WHEN 'image' THEN 0 WHEN 'video' THEN 1 WHEN 'audio' THEN 2 WHEN 'pdf' THEN 3 \
+             WHEN 'doc' THEN 4 WHEN 'archive' THEN 5 WHEN 'code' THEN 6 WHEN 'other' THEN 7 ELSE 255 END"
+                .to_string(),
+        ),
+        "ext" => Some("ulower(ifnull(files.ext, ''))".to_string()),
+        _ => None,
+    };
+    let mut parts = Vec::new();
+    if let Some(p) = primary {
+        parts.push(format!("{}{}", p, d));
+    }
+    parts.push(format!("ulower(files.name){}", d));
+    parts.push(format!("files.abs_path{}", d));
+    // Full ties keep insertion (id) order in both directions, as the stable
+    // in-memory sort did; it also makes OFFSET paging deterministic.
+    parts.push("files.id".to_string());
+    parts.join(", ")
+}
+
+/// One page of rows matching `cond` plus the totals over all pages.
+fn query_page(
+    s: &Store,
+    cond: &str,
+    args: &[Value],
+    sort: &str,
+    cursor: Option<&str>,
+    online: &HashMap<i64, bool>,
+) -> (Vec<FileRow>, Option<String>, u64, u64) {
+    let conn = s.files.conn();
+    let start = parse_cursor(cursor);
+    // Text matching is the one expensive filter: then a single pass with
+    // window aggregates (totals over every match before LIMIT) evaluates it
+    // once instead of twice. For cheap conditions that would force every row
+    // to be materialized, so the totals come from their own (index-only)
+    // query and the page read can stop after LIMIT rows of an index.
+    let single_pass = cond.contains("contains_ci(");
+    let totals_cols = if single_pass { ", count(*) OVER (), ifnull(sum(files.size) OVER (), 0)" } else { ", 0, 0" };
+    let sql = format!(
+        "SELECT {}{} FROM files WHERE {} ORDER BY {} LIMIT {} OFFSET {}",
+        FILE_COLS,
+        totals_cols,
+        cond,
+        order_by(sort),
+        PAGE_SIZE,
+        start
+    );
+    let mut totals: Option<(i64, i64)> = None;
+    let rows: Vec<FileRow> = conn
+        .prepare_cached(&sql)
+        .and_then(|mut st| {
+            st.query_map(params_from_iter(args.iter()), |r| {
+                Ok((file_from_row(r)?, r.get::<_, i64>(16)?, r.get::<_, i64>(17)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_else(|e| {
+            eprintln!("[arkiv] query failed: {}", e);
+            Vec::new()
+        })
+        .into_iter()
+        .map(|(f, n, b)| {
+            if single_pass {
+                totals.get_or_insert((n, b));
+            }
+            decorate(f, online)
+        })
+        .collect();
+    let (total, total_bytes) = match totals {
+        Some(t) => t,
+        // Cheap condition, or past the last page: totals from their own query.
+        None => conn
+            .prepare_cached(&format!("SELECT count(*), ifnull(sum(files.size), 0) FROM files WHERE {}", cond))
+            .and_then(|mut st| st.query_row(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?))))
+            .unwrap_or((0, 0)),
+    };
+    let end = start + rows.len();
+    let next = if end < total as usize { Some(end.to_string()) } else { None };
+    (rows, next, total as u64, total_bytes as u64)
+}
+
 /// Files directly inside `path` (volume-relative) plus a summary of its
 /// immediate sub-folders. `volume_id` may also be a root id (older frontends).
 pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>) -> FilePage {
@@ -277,41 +366,81 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>
     let online = online_volumes();
 
     with_store(|s| {
-        let mut allowed: HashSet<i64> = HashSet::new();
-        if volume_id != 0 {
-            if s.drives.iter().any(|d| d.id == volume_id) {
-                allowed.insert(volume_id);
-            } else if let Some(r) = s.roots.iter().find(|r| r.id == volume_id) {
-                allowed.insert(r.volume_id);
-            }
-        }
+        // Which volume to show (0 = all).
+        let vol: Option<i64> = if volume_id == 0 {
+            None
+        } else if s.drives.iter().any(|d| d.id == volume_id) {
+            Some(volume_id)
+        } else if let Some(r) = s.roots.iter().find(|r| r.id == volume_id) {
+            Some(r.volume_id)
+        } else {
+            return FilePage { rows: Vec::new(), cursor: None, total: 0, total_bytes: 0, folders: Some(Vec::new()) };
+        };
+        let vol_cond = match vol {
+            Some(v) => format!("files.volume_id = {} AND ", v),
+            None => String::new(),
+        };
 
-        let mut here: Vec<&FileRow> = Vec::new();
+        // Files here: parent_path equals the folder, with or without stray
+        // slashes (written so the (volume_id, parent_path) index is used).
+        let n = Value::Text(norm_path.clone());
+        let variants = vec![
+            n.clone(),
+            Value::Text(format!("/{}", norm_path)),
+            Value::Text(format!("{}/", norm_path)),
+            Value::Text(format!("/{}/", norm_path)),
+        ];
+        let here_cond = format!("{}files.parent_path IN (?1, ?2, ?3, ?4)", vol_cond);
+        let (rows, next, total, total_bytes) = query_page(s, &here_cond, &variants, sort, cursor, &online);
+
+        // Sub-folders: aggregate per distinct parent below this folder, then
+        // fold into first path segments (as many rows as folders, not files).
         let mut folders: HashMap<String, (u64, u64)> = HashMap::new();
-        let mut total_bytes = 0u64;
-
-        for f in s.files.iter() {
-            if volume_id != 0 && !allowed.contains(&f.volume_id) {
-                continue;
-            }
-            let parent = f.parent_path.trim_matches('/');
-            if parent == norm_path {
-                total_bytes += f.size;
-                here.push(f);
-            } else if norm_path.is_empty() || parent.starts_with(&prefix) {
+        let (sub_cond, sub_args): (String, Vec<Value>) = if norm_path.is_empty() {
+            (format!("{}1", vol_cond), Vec::new())
+        } else {
+            // Index range: strings starting with "a/b/" lie in ["a/b/", "a/b0").
+            let hi = format!("{}0", norm_path);
+            (
+                format!(
+                    "{}((files.parent_path >= ?1 AND files.parent_path < ?2) OR (files.parent_path >= ?3 AND files.parent_path < ?4))",
+                    vol_cond
+                ),
+                vec![
+                    Value::Text(prefix.clone()),
+                    Value::Text(hi.clone()),
+                    Value::Text(format!("/{}", prefix)),
+                    Value::Text(format!("/{}", hi)),
+                ],
+            )
+        };
+        let sql = format!(
+            "SELECT files.parent_path, count(*), ifnull(sum(files.size), 0) FROM files WHERE {} GROUP BY files.parent_path",
+            sub_cond
+        );
+        let res = s.files.conn().prepare_cached(&sql).and_then(|mut st| {
+            let mut q = st.query(params_from_iter(sub_args.iter()))?;
+            while let Some(r) = q.next()? {
+                let raw: String = r.get(0)?;
+                let count = r.get::<_, i64>(1)? as u64;
+                let bytes = r.get::<_, i64>(2)? as u64;
+                let parent = raw.trim_matches('/');
+                if parent == norm_path || !(norm_path.is_empty() || parent.starts_with(&prefix)) {
+                    continue;
+                }
                 let rest = if norm_path.is_empty() { parent } else { &parent[prefix.len()..] };
                 let first = rest.split('/').next().unwrap_or("");
                 if !first.is_empty() {
                     let e = folders.entry(first.to_string()).or_insert((0, 0));
-                    e.0 += 1;
-                    e.1 += f.size;
+                    e.0 += count;
+                    e.1 += bytes;
                 }
             }
+            Ok(())
+        });
+        if let Err(e) = res {
+            eprintln!("[arkiv] folder summary failed: {}", e);
         }
-
-        sort_refs(&mut here, sort);
-        let total = here.len() as u64;
-        let (rows, next) = paginate(&here, cursor, &online);
 
         let mut folder_list: Vec<FolderEntry> = folders
             .into_iter()
@@ -328,82 +457,84 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>
     })
 }
 
-pub fn search_files(text: &str, filters: &Filters, sort: &str, cursor: Option<&str>) -> FilePage {
+/// SQL condition (and its parameters) equivalent to the search filters.
+fn search_condition(text: &str, filters: &Filters) -> (String, Vec<Value>) {
+    let mut conds: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    let arg = |v: Value, args: &mut Vec<Value>| {
+        args.push(v);
+        format!("?{}", args.len())
+    };
+
     let q = text.trim().to_lowercase();
-    let ext = filters.ext.as_ref().map(|e| e.trim().trim_start_matches('.').to_lowercase());
+    if !q.is_empty() {
+        let p = arg(Value::Text(q), &mut args);
+        conds.push(format!("(contains_ci(files.name, {p}) OR contains_ci(files.rel_path, {p}))"));
+    }
+    if let Some(k) = filters.kind {
+        let p = arg(Value::Text(kind_str(Some(k)).unwrap_or("other").into()), &mut args);
+        conds.push(format!("files.kind = {p}"));
+    }
+    if let Some(e) = filters.ext.as_ref().map(|e| e.trim().trim_start_matches('.').to_lowercase()) {
+        if !e.is_empty() {
+            let p = arg(Value::Text(e), &mut args);
+            conds.push(format!("ulower(files.ext) = {p}"));
+        }
+    }
+    if let Some(min) = filters.min_size {
+        let p = arg(Value::Integer(min.min(i64::MAX as u64) as i64), &mut args);
+        conds.push(format!("files.size >= {p}"));
+    }
+    if let Some(max) = filters.max_size {
+        let p = arg(Value::Integer(max.min(i64::MAX as u64) as i64), &mut args);
+        conds.push(format!("files.size <= {p}"));
+    }
+    if let Some(after) = filters.modified_after.map(|ms| ms.saturating_mul(1_000_000)) {
+        let p = arg(Value::Integer(after), &mut args);
+        conds.push(format!("files.mtime_ns >= {p}"));
+    }
+    if let Some(v) = filters.volume_id {
+        let p = arg(Value::Integer(v), &mut args);
+        conds.push(format!("files.volume_id = {p}"));
+    }
+    if filters.untagged.unwrap_or(false) {
+        conds.push("NOT EXISTS (SELECT 1 FROM file_tags t WHERE t.file_id = files.id)".into());
+    }
     let mut tag_ids: Vec<i64> = filters.tag_ids.clone().unwrap_or_default();
     if tag_ids.is_empty() {
         if let Some(t) = filters.tag_id {
             tag_ids.push(t);
         }
     }
-    let all_mode = filters.tag_mode.as_deref() == Some("all");
-    let untagged_only = filters.untagged.unwrap_or(false);
-    let modified_after_ns = filters.modified_after.map(|ms| ms.saturating_mul(1_000_000));
-    let online = online_volumes();
+    if !tag_ids.is_empty() {
+        tag_ids.sort_unstable();
+        tag_ids.dedup();
+        let list = tag_ids.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(",");
+        if filters.tag_mode.as_deref() == Some("all") {
+            conds.push(format!(
+                "(SELECT count(DISTINCT t.tag_id) FROM file_tags t WHERE t.file_id = files.id AND t.tag_id IN ({})) = {}",
+                list,
+                tag_ids.len()
+            ));
+        } else {
+            conds.push(format!(
+                "EXISTS (SELECT 1 FROM file_tags t WHERE t.file_id = files.id AND t.tag_id IN ({}))",
+                list
+            ));
+        }
+    }
+    if conds.is_empty() {
+        ("1".into(), args)
+    } else {
+        (conds.join(" AND "), args)
+    }
+}
 
+pub fn search_files(text: &str, filters: &Filters, sort: &str, cursor: Option<&str>) -> FilePage {
+    let online = online_volumes();
+    let (cond, args) = search_condition(text, filters);
     with_store(|s| {
-        let mut refs: Vec<&FileRow> = s.files
-            .iter()
-            .filter(|f| {
-                if !q.is_empty()
-                    && !f.name.to_lowercase().contains(&q)
-                    && !f.rel_path.to_lowercase().contains(&q)
-                {
-                    return false;
-                }
-                if let Some(k) = filters.kind {
-                    if f.kind != Some(k) {
-                        return false;
-                    }
-                }
-                if let Some(ref e) = ext {
-                    if !e.is_empty()
-                        && f.ext.as_deref().map(|x| x.to_lowercase()) != Some(e.clone())
-                    {
-                        return false;
-                    }
-                }
-                if let Some(min) = filters.min_size {
-                    if f.size < min {
-                        return false;
-                    }
-                }
-                if let Some(max) = filters.max_size {
-                    if f.size > max {
-                        return false;
-                    }
-                }
-                if let Some(after) = modified_after_ns {
-                    if f.mtime_ns < after {
-                        return false;
-                    }
-                }
-                if let Some(v) = filters.volume_id {
-                    if f.volume_id != v {
-                        return false;
-                    }
-                }
-                if untagged_only && !f.tag_ids.is_empty() {
-                    return false;
-                }
-                if !tag_ids.is_empty() {
-                    let ok = if all_mode {
-                        tag_ids.iter().all(|t| f.tag_ids.contains(t))
-                    } else {
-                        tag_ids.iter().any(|t| f.tag_ids.contains(t))
-                    };
-                    if !ok {
-                        return false;
-                    }
-                }
-                true
-            })
-            .collect();
-        sort_refs(&mut refs, sort);
-        let total = refs.len() as u64;
-        let total_bytes = refs.iter().map(|f| f.size).sum();
-        let (rows, next) = paginate(&refs, cursor, &online);
+        let (rows, next, total, total_bytes) = query_page(s, &cond, &args, sort, cursor, &online);
         FilePage { rows, cursor: next, total, total_bytes, folders: None }
     })
 }
@@ -447,26 +578,41 @@ struct DupCandidate {
 pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
     let online = online_volumes();
 
-    let candidates: Vec<DupCandidate> = with_store(|s| {
-        let mut by_size: HashMap<u64, Vec<&FileRow>> = HashMap::new();
-        for f in &s.files {
-            if f.size > 0 && !f.missing && online.get(&f.volume_id).copied().unwrap_or(false) {
-                by_size.entry(f.size).or_default().push(f);
-            }
-        }
-        by_size
-            .into_values()
-            .filter(|v| v.len() > 1)
-            .flatten()
-            .map(|f| DupCandidate {
-                id: f.id,
-                abs: PathBuf::from(&f.abs_path),
-                size: f.size,
-                mtime: f.mtime_ns,
-                hash: f.content_hash.clone(),
-            })
-            .collect()
-    });
+    // Files on reachable volumes whose size is shared by at least one other
+    // such file (GROUP BY on the size index; only these are ever read).
+    let online_ids: Vec<String> =
+        online.iter().filter(|(_, on)| **on).map(|(id, _)| id.to_string()).collect();
+    let candidates: Vec<DupCandidate> = if online_ids.is_empty() {
+        Vec::new()
+    } else {
+        let vols = online_ids.join(",");
+        let base = format!("files.size > 0 AND files.missing = 0 AND files.volume_id IN ({})", vols);
+        let sql = format!(
+            "SELECT files.id, files.abs_path, files.size, files.mtime_ns, files.content_hash FROM files
+             WHERE {base} AND files.size IN (SELECT files.size FROM files WHERE {base} GROUP BY files.size HAVING count(*) > 1)"
+        );
+        with_store(|s| {
+            s.files
+                .conn()
+                .prepare(&sql)
+                .and_then(|mut st| {
+                    st.query_map([], |r| {
+                        Ok(DupCandidate {
+                            id: r.get(0)?,
+                            abs: PathBuf::from(r.get::<_, String>(1)?),
+                            size: r.get::<_, i64>(2)? as u64,
+                            mtime: r.get(3)?,
+                            hash: r.get(4)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap_or_else(|e| {
+                    eprintln!("[arkiv] duplicate search failed: {}", e);
+                    Vec::new()
+                })
+        })
+    };
 
     // Group by size, then narrow with partial hashes, then full hashes.
     let mut by_size: HashMap<u64, Vec<DupCandidate>> = HashMap::new();
@@ -534,7 +680,7 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
                 // Only cache if the file did not change meanwhile.
                 let unchanged = s.files.get(*id).map(|f| f.size == *size && f.mtime_ns == *mtime);
                 if unchanged == Some(true) {
-                    if let Some(f) = s.files.get_mut(*id) {
+                    if let Some(mut f) = s.files.get_mut(*id) {
                         f.content_hash = Some(h.clone());
                     }
                 }
@@ -543,14 +689,15 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
     }
 
     let mut groups: Vec<DupGroup> = with_store(|s| {
-        let idx: HashMap<i64, &FileRow> = s.files.iter().map(|f| (f.id, f)).collect();
+        let wanted: Vec<i64> = by_hash.values().filter(|ids| ids.len() > 1).flatten().copied().collect();
+        let idx: HashMap<i64, FileRow> = s.files.get_many(&wanted).into_iter().map(|f| (f.id, f)).collect();
         by_hash
             .into_iter()
             .filter(|(_, ids)| ids.len() > 1)
             .map(|((size, hash), ids)| {
                 let mut files: Vec<FileRow> = ids
                     .iter()
-                    .filter_map(|id| idx.get(id).map(|f| decorate((*f).clone(), &online)))
+                    .filter_map(|id| idx.get(id).map(|f| decorate(f.clone(), &online)))
                     .collect();
                 files.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
                 let count = files.len() as u32;
@@ -573,9 +720,7 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
 pub fn calculate_stats() -> Stats {
     let online = online_volumes();
     with_store(|s| {
-        let files: Vec<&FileRow> = s.files.iter().filter(|f| !f.missing).collect();
-        let total_files = files.len() as u64;
-        let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+        let conn = s.files.conn();
 
         let kinds = [
             Kind::Image,
@@ -588,11 +733,24 @@ pub fn calculate_stats() -> Stats {
             Kind::Other,
         ];
         let mut acc: HashMap<Kind, (u64, u64)> = HashMap::new();
-        for f in &files {
-            let e = acc.entry(f.kind.unwrap_or(Kind::Other)).or_insert((0, 0));
-            e.0 += 1;
-            e.1 += f.size;
+        let res = conn
+            .prepare_cached("SELECT kind, count(*), ifnull(sum(size), 0) FROM files WHERE missing = 0 GROUP BY kind")
+            .and_then(|mut st| {
+                let mut q = st.query([])?;
+                while let Some(r) = q.next()? {
+                    let k = r.get::<_, Option<String>>(0)?.and_then(|k| kind_from(&k)).unwrap_or(Kind::Other);
+                    let e = acc.entry(k).or_insert((0, 0));
+                    e.0 += r.get::<_, i64>(1)? as u64;
+                    e.1 += r.get::<_, i64>(2)? as u64;
+                }
+                Ok(())
+            });
+        if let Err(e) = res {
+            eprintln!("[arkiv] stats failed: {}", e);
         }
+        // Totals come from the same index-only pass (files_stats).
+        let total_files: u64 = acc.values().map(|v| v.0).sum();
+        let total_bytes: u64 = acc.values().map(|v| v.1).sum();
         let by_kind = kinds
             .iter()
             .map(|k| {
@@ -601,15 +759,15 @@ pub fn calculate_stats() -> Stats {
             })
             .collect();
 
-        // Partial selection: O(n) instead of sorting/cloning the whole catalog.
-        let mut refs: Vec<&FileRow> = files;
-        const TOP: usize = 50;
-        if refs.len() > TOP {
-            refs.select_nth_unstable_by(TOP - 1, |a, b| b.size.cmp(&a.size));
-            refs.truncate(TOP);
-        }
-        refs.sort_by(|a, b| b.size.cmp(&a.size));
-        let largest = refs.into_iter().map(|f| decorate(f.clone(), &online)).collect();
+        // Uses the size index: no full sort.
+        let largest = s
+            .files
+            // `+` keeps the planner on the size index (walk largest first,
+            // stop after 50) instead of filtering by `missing` and sorting all.
+            .select("+files.missing = 0 ORDER BY files.size DESC LIMIT 50", &[])
+            .into_iter()
+            .map(|f| decorate(f, &online))
+            .collect();
 
         Stats { total_files, total_bytes, by_kind, largest }
     })
@@ -848,5 +1006,127 @@ mod tests {
         let rows = search_files("", &f, "name", None).rows;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, 2);
+    }
+
+    /// Reference: the in-memory filter + sort the SQL queries replaced.
+    fn reference(all: &[FileRow], keep: impl Fn(&FileRow) -> bool, sort: &str) -> Vec<i64> {
+        let mut refs: Vec<&FileRow> = all.iter().filter(|f| keep(f)).collect();
+        sort_refs(&mut refs, sort);
+        refs.iter().map(|f| f.id).collect()
+    }
+
+    fn all_pages(text: &str, filters: &Filters, sort: &str) -> (Vec<i64>, u64, u64) {
+        let mut ids = Vec::new();
+        let mut cursor: Option<String> = None;
+        let first = search_files(text, filters, sort, None);
+        let (total, bytes) = (first.total, first.total_bytes);
+        let mut page = first;
+        loop {
+            ids.extend(page.rows.iter().map(|f| f.id));
+            match page.cursor.take() {
+                Some(c) => {
+                    cursor = Some(c);
+                    page = search_files(text, filters, sort, cursor.as_deref());
+                }
+                None => break,
+            }
+        }
+        let _ = cursor;
+        (ids, total, bytes)
+    }
+
+    #[test]
+    fn sql_queries_match_the_in_memory_reference() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        // Names with Unicode case pairs, ties on every sort key, missing kinds
+        // and extensions, several folders: 2,500 rows (more than two pages).
+        let names = ["Äpfel", "äpfel", "zebra", "Zebra", "ßtraße", "ÉCOLE", "école", "a", "B", "Ωmega", "ωmega", "日本"];
+        let exts = [Some("JPG"), Some("jpg"), Some("txt"), None, Some("Pdf")];
+        let kinds = [Some(Kind::Image), Some(Kind::Doc), None, Some(Kind::Other), Some(Kind::Pdf)];
+        let mut rows = Vec::new();
+        for i in 0..2500i64 {
+            let n = names[(i as usize * 7) % names.len()];
+            let ext = exts[(i as usize * 3) % exts.len()];
+            let name = match ext {
+                Some(e) => format!("{n}{}.{e}", i % 5),
+                None => format!("{n}{}", i % 5),
+            };
+            let folder = format!("Top{}/Sub{}", i % 4, i % 3);
+            rows.push(FileRow {
+                id: i + 1,
+                volume_id: 1 + (i % 2),
+                rel_path: format!("{folder}/{name}"),
+                parent_path: folder.clone(),
+                abs_path: format!("/v{}/{folder}/{name}", 1 + (i % 2)),
+                ext: ext.map(|e| e.to_string()),
+                kind: kinds[(i as usize) % kinds.len()],
+                size: ((i * 37) % 50) as u64,
+                mtime_ns: (i % 11) * 1_000,
+                tag_ids: match i % 4 {
+                    0 => vec![],
+                    1 => vec![1],
+                    2 => vec![2, 1],
+                    _ => vec![2],
+                },
+                name,
+                ..Default::default()
+            });
+        }
+        with_store_mut(|s| s.files.extend(rows.clone()));
+
+        for sort in ["name", "name:desc", "size", "size:asc", "mtime", "modified:asc", "kind", "kind:desc", "ext", "ext:desc", "bogus"] {
+            let (ids, total, bytes) = all_pages("", &Filters::default(), sort);
+            assert_eq!(ids, reference(&rows, |_| true, sort), "order differs for sort `{sort}`");
+            assert_eq!(total, rows.len() as u64);
+            assert_eq!(bytes, rows.iter().map(|f| f.size).sum::<u64>());
+        }
+
+        type Keep = Box<dyn Fn(&FileRow) -> bool>;
+        let cases: Vec<(&str, Filters, Keep)> = vec![
+            ("äpfel", Filters::default(), Box::new(|f| f.name.to_lowercase().contains("äpfel") || f.rel_path.to_lowercase().contains("äpfel"))),
+            ("ÉCOLE", Filters::default(), Box::new(|f| f.name.to_lowercase().contains("école"))),
+            ("sub1", Filters::default(), Box::new(|f| f.rel_path.to_lowercase().contains("sub1"))),
+            ("", Filters { ext: Some(".jpg".into()), ..Default::default() }, Box::new(|f| f.ext.as_deref().map(|e| e.to_lowercase()) == Some("jpg".into()))),
+            ("", Filters { kind: Some(Kind::Image), ..Default::default() }, Box::new(|f| f.kind == Some(Kind::Image))),
+            ("", Filters { min_size: Some(10), max_size: Some(20), ..Default::default() }, Box::new(|f| f.size >= 10 && f.size <= 20)),
+            ("", Filters { modified_after: Some(0), ..Default::default() }, Box::new(|f| f.mtime_ns >= 0)),
+            ("", Filters { volume_id: Some(2), ..Default::default() }, Box::new(|f| f.volume_id == 2)),
+            ("", Filters { untagged: Some(true), ..Default::default() }, Box::new(|f| f.tag_ids.is_empty())),
+            ("", Filters { tag_ids: Some(vec![1, 2]), ..Default::default() }, Box::new(|f| f.tag_ids.contains(&1) || f.tag_ids.contains(&2))),
+            ("", Filters { tag_ids: Some(vec![1, 2, 2]), tag_mode: Some("all".into()), ..Default::default() }, Box::new(|f| f.tag_ids.contains(&1) && f.tag_ids.contains(&2))),
+            ("", Filters { tag_id: Some(2), ..Default::default() }, Box::new(|f| f.tag_ids.contains(&2))),
+        ];
+        for (text, filters, keep) in cases {
+            for sort in ["name", "size", "kind"] {
+                let (ids, total, _) = all_pages(text, &filters, sort);
+                let want = reference(&rows, &keep, sort);
+                assert_eq!(total as usize, want.len(), "count differs for {text:?} {filters:?}");
+                assert_eq!(ids, want, "rows differ for {text:?} {filters:?} sort {sort}");
+            }
+        }
+
+        // Browse: files directly in a folder and the folder tiles below it.
+        with_store_mut(|s| s.drives.push(crate::volume::DriveInfo { id: 1, mount_path: Some("/v1".into()), ..Default::default() }));
+        // (Volume 1 holds the even ids, so its top folders are Top0 and Top2.)
+        let page = browse_files(1, "Top2", "name", None);
+        let want_here = reference(&rows, |f| f.volume_id == 1 && f.parent_path == "Top2", "name");
+        assert_eq!(page.rows.iter().map(|f| f.id).collect::<Vec<_>>(), want_here);
+        let folders = page.folders.unwrap();
+        let names: Vec<_> = folders.iter().map(|f| f.name.clone()).collect();
+        assert_eq!(names, vec!["Sub0", "Sub1", "Sub2"]);
+        for f in &folders {
+            let inside: Vec<&FileRow> =
+                rows.iter().filter(|r| r.volume_id == 1 && r.parent_path.starts_with(&format!("Top2/{}", f.name))).collect();
+            assert_eq!(f.file_count, inside.len() as u64);
+            assert_eq!(f.total_bytes, inside.iter().map(|r| r.size).sum::<u64>());
+            assert_eq!(f.path, format!("Top2/{}", f.name));
+            assert!(f.file_count > 0);
+        }
+        let root = browse_files(1, "", "name", None);
+        assert_eq!(root.total, 0);
+        let tops: Vec<_> = root.folders.clone().unwrap().iter().map(|f| f.name.clone()).collect();
+        assert_eq!(tops, vec!["Top0", "Top2"]);
+        assert_eq!(root.folders.unwrap().iter().map(|f| f.file_count).sum::<u64>(), rows.iter().filter(|r| r.volume_id == 1).count() as u64);
     }
 }

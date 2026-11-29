@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use arkiv_core::persist::{self, Db};
-use arkiv_core::store::{self, Store};
+use arkiv_core::store::{self, LegacyStore};
 use arkiv_core::{ArkivError, BatchInfo, FileRow, OpLogEntry};
 
 static GLOBAL: Mutex<()> = Mutex::new(());
@@ -45,7 +45,7 @@ fn add_files(names: &[&str]) {
 }
 
 fn names() -> Vec<String> {
-    store::with_store(|s| s.files.iter().map(|f| f.name.clone()).collect())
+    store::with_store(|s| s.files.all().into_iter().map(|f| f.name).collect())
 }
 
 const SECRET: &str = "very-secret-holiday-photos.jpg";
@@ -192,16 +192,15 @@ fn legacy_json_catalog_is_migrated_then_shredded_on_encryption() {
     let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
 
     // A catalog as the JSON-era app wrote it.
-    let mut legacy = Store::default();
-    legacy.next_file_id = 3;
+    let mut legacy = LegacyStore { next_file_id: 3, ..Default::default() };
     legacy.files.push(file(1, SECRET));
     legacy.files.push(file(2, "b.txt"));
-    legacy.files.at_mut(0).tag_ids = vec![7, 9];
+    legacy.files[0].tag_ids = vec![7, 9];
     fs::write(t.path().join("arkiv_store.json"), serde_json::to_vec(&legacy).unwrap()).unwrap();
 
     store::set_store_path_override(Some(db_path(t.path())));
     assert_eq!(names(), vec![SECRET, "b.txt"]);
-    assert_eq!(store::with_store(|s| s.files[0].tag_ids.clone()), vec![7, 9]);
+    assert_eq!(store::with_store(|s| s.files.get(1).unwrap().tag_ids), vec![7, 9]);
     store::with_store_mut(|s| assert_eq!(s.alloc_file_id(), 3));
 
     // The JSON is kept (renamed) as a backup, and reported as plaintext.
@@ -233,7 +232,7 @@ fn unreadable_catalog_is_kept_as_backup_not_overwritten() {
 fn tags_batches_and_undo_log_round_trip() {
     let t = tempfile::tempdir().unwrap();
     let _g = isolated(t.path());
-    store::with_store_mut(|s| {
+    let id = store::with_store_mut(|s| {
         let id = s.alloc_file_id();
         let mut f = file(id, "a.txt");
         f.tag_ids = vec![5, 2, 9];
@@ -257,12 +256,14 @@ fn tags_batches_and_undo_log_round_trip() {
             ts: 2,
             snapshot: Some(f),
         });
+        id
     });
-    store::flush();
-    store::reload_store();
+    // Reopen from disk (no flush needed: every mutation is committed).
+    store::set_store_path_override(Some(db_path(t.path())));
     store::with_store(|s| {
-        assert_eq!(s.files[0].tag_ids, vec![5, 2, 9], "tag order is preserved");
-        assert_eq!(s.files[0].content_hash.as_deref(), Some("abc"));
+        let f = s.files.get(id).unwrap();
+        assert_eq!(f.tag_ids, vec![5, 2, 9], "tag order is preserved");
+        assert_eq!(f.content_hash.as_deref(), Some("abc"));
         assert_eq!(s.next_tag_id, 10);
         assert_eq!(s.batches.len(), 1);
         assert_eq!(s.op_log[0].snapshot.as_ref().unwrap().name, "a.txt");
@@ -272,78 +273,91 @@ fn tags_batches_and_undo_log_round_trip() {
     store::with_store_mut(|s| {
         s.op_log.clear();
         s.batches.clear();
-        s.files.at_mut(0).tag_ids.clear();
+        s.files.get_mut(id).unwrap().tag_ids.clear();
     });
-    store::flush();
-    store::reload_store();
+    store::set_store_path_override(Some(db_path(t.path())));
     store::with_store(|s| {
-        assert!(s.op_log.is_empty() && s.batches.is_empty() && s.files[0].tag_ids.is_empty());
+        assert!(s.op_log.is_empty() && s.batches.is_empty() && s.files.get(id).unwrap().tag_ids.is_empty());
     });
+}
+
+#[test]
+fn a_mutation_is_durable_as_soon_as_it_returns() {
+    let t = tempfile::tempdir().unwrap();
+    let _g = isolated(t.path());
+    add_files(&["a.txt"]);
+    // Simulate the process dying right after the call: the catalog is closed
+    // without any flush and reopened from disk.
+    store::with_store_mut(|s| s.files.get_mut(1).unwrap().missing = true);
+    store::set_store_path_override(Some(db_path(t.path())));
+    assert!(store::with_store(|s| s.files.get(1).unwrap().missing));
 }
 
 #[test]
 fn only_changed_rows_are_written() {
     let t = tempfile::tempdir().unwrap();
-    let mut db = Db::open(&t.path().join("d.db"), None).unwrap();
-    let mut s = db.load().unwrap();
+    let mut s = Db::open(&t.path().join("d.db"), None).unwrap().load().unwrap();
+    s.begin();
     for i in 1..=1000 {
         s.files.push(file(i, &format!("f{i}.txt")));
     }
-    s.next_file_id = 1001;
-    let first = db.delta(&s);
-    assert_eq!(first.row_count(), 1000);
-    db.apply(&first).unwrap();
-    first.settle(&mut s);
+    s.commit().unwrap();
+    let w0 = s.files.write_count();
+    assert_eq!(w0, 1000);
 
-    // Nothing changed -> nothing to write.
-    assert!(db.delta(&s).is_empty());
+    // Touching a row without changing it writes nothing.
+    s.begin();
+    let _ = s.files.get_mut(500).unwrap();
+    s.files.update_ids(&[1, 2, 3], |_| {});
+    s.commit().unwrap();
+    assert_eq!(s.files.write_count(), w0);
 
-    // One edit -> one row.
-    s.files.at_mut(500).missing = true;
-    let d = db.delta(&s);
-    assert_eq!(d.row_count(), 1);
-    db.apply(&d).unwrap();
-    d.settle(&mut s);
-    assert!(db.delta(&s).is_empty());
-
-    // One deletion -> one row; one insertion -> one row (+ counter).
+    // One edit -> one row; one deletion + one insertion -> two rows.
+    s.begin();
+    s.files.get_mut(501).unwrap().missing = true;
     s.files.remove_ids(&[1].into());
     s.files.push(file(1001, "new.txt"));
-    s.next_file_id = 1002;
-    assert_eq!(db.delta(&s).row_count(), 2);
+    s.commit().unwrap();
+    assert_eq!(s.files.write_count(), w0 + 3);
 
-    // Reopen from disk: what was applied is what comes back.
-    db.save(&mut s).unwrap();
-    drop(db);
-    let mut db2 = Db::open(&t.path().join("d.db"), None).unwrap();
-    let back = db2.load().unwrap();
+    // Reopen from disk: what was committed is what comes back.
+    drop(s);
+    let back = Db::open(&t.path().join("d.db"), None).unwrap().load().unwrap();
     assert_eq!(back.files.len(), 1000);
-    assert!(back.files.iter().any(|f| f.id == 1001));
-    assert!(!back.files.iter().any(|f| f.id == 1));
-    assert!(back.files.iter().find(|f| f.id == 501).unwrap().missing);
-    assert!(db2.delta(&back).is_empty(), "a freshly loaded catalog has nothing pending");
+    assert!(back.files.contains(1001));
+    assert!(!back.files.contains(1));
+    assert!(back.files.get(501).unwrap().missing);
+    assert!(back.pending().is_empty(), "a freshly loaded catalog has nothing pending");
 }
 
 #[test]
-fn a_failed_write_is_retried_not_lost() {
+fn a_failed_commit_rolls_back_and_the_catalog_stays_usable() {
     let t = tempfile::tempdir().unwrap();
-    let mut db = Db::open(&t.path().join("d.db"), None).unwrap();
-    let mut s = db.load().unwrap();
+    let path = t.path().join("d.db");
+    let mut s = Db::open(&path, None).unwrap().load().unwrap();
     s.files.push(file(1, "a.txt"));
-    s.next_file_id = 2;
-    let d = db.delta(&s);
-    drop(d); // simulate a write that never happened
-    assert_eq!(db.delta(&s).row_count(), 1, "the row is still pending");
+    // A write lands, then the transaction is abandoned (e.g. a panic mid-way):
+    s.begin();
+    s.files.push(file(2, "b.txt"));
+    s.tags.push(arkiv_core::Tag { id: 4, name: "x".into(), category: None, color: None, count: None });
+    s.rollback();
+    assert!(s.files.get(2).is_none() && s.tags.is_empty());
+    // And the next mutation works normally.
+    s.begin();
+    s.files.push(file(3, "c.txt"));
+    s.commit().unwrap();
+    drop(s);
+    let back = Db::open(&path, None).unwrap().load().unwrap();
+    let ids: Vec<i64> = back.files.all().iter().map(|f| f.id).collect();
+    assert_eq!(ids, vec![1, 3]);
 }
 
 #[test]
-fn every_persisted_field_is_noticed_when_it_changes() {
+fn every_persisted_field_round_trips() {
     let t = tempfile::tempdir().unwrap();
-    let mut db = Db::open(&t.path().join("d.db"), None).unwrap();
-    let mut s = db.load().unwrap();
+    let path = t.path().join("d.db");
+    let mut s = Db::open(&path, None).unwrap().load().unwrap();
     s.files.push(file(1, "a.txt"));
-    s.next_file_id = 2;
-    db.save(&mut s).unwrap();
 
     type Edit = Box<dyn Fn(&mut FileRow)>;
     let edits: Vec<(&str, Edit)> = vec![
@@ -361,25 +375,52 @@ fn every_persisted_field_is_noticed_when_it_changes() {
         ("offline", Box::new(|f| f.offline = !f.offline)),
         ("abs_path", Box::new(|f| f.abs_path.push('x'))),
         ("content_hash", Box::new(|f| f.content_hash = Some("h".into()))),
-        ("tag_ids", Box::new(|f| f.tag_ids.push(3))),
+        ("tag_ids", Box::new(|f| f.tag_ids = vec![3, 1, 2])),
     ];
     for (field, edit) in edits {
-        let original = s.files[0].clone();
-        edit(s.files.at_mut(0));
-        let d = db.delta(&s);
-        assert_eq!(d.row_count(), 1, "change to `{field}` was not detected");
-        db.apply(&d).unwrap();
-    d.settle(&mut s);
-        assert!(db.delta(&s).is_empty(), "`{field}` not settled after write");
-        let _ = original;
+        let before = s.files.write_count();
+        edit(&mut s.files.get_mut(1).unwrap());
+        assert_eq!(s.files.write_count(), before + 1, "change to `{field}` was not written");
+        let expected = s.files.get(1).unwrap();
+        let reread = Db::open(&path, None).unwrap().load().unwrap().files.get(1).unwrap();
+        assert_eq!(reread, expected, "`{field}` did not round-trip");
     }
-    // Everything written is read back identically.
-    drop(db);
-    let mut db2 = Db::open(&t.path().join("d.db"), None).unwrap();
-    let back = db2.load().unwrap();
-    assert_eq!(back.files[0].tag_ids, vec![3]);
-    assert_eq!(back.files[0].content_hash.as_deref(), Some("h"));
-    assert!(db2.delta(&back).is_empty());
+    assert_eq!(s.files.get(1).unwrap().tag_ids, vec![3, 1, 2], "tag order is preserved");
+}
+
+#[test]
+fn schema_1_catalogs_are_upgraded_in_place() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("d.db");
+    {
+        let mut s = Db::open(&path, None).unwrap().load().unwrap();
+        s.files.push(file(1, "old.txt"));
+    }
+    // Make it look like a catalog written by the previous release.
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP INDEX files_volume_parent; DROP INDEX files_stats;
+             CREATE INDEX files_volume_parent ON files(volume_id, parent_path);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let s = Db::open(&path, None).unwrap().load().unwrap();
+    assert_eq!(s.files.get(1).unwrap().name, "old.txt");
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, persist::SCHEMA_VERSION);
+    let n: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND
+               ((name = 'files_volume_parent' AND sql LIKE '%size%') OR name = 'files_stats')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 2, "v2 covering indexes are in place");
 }
 
 fn log_entry(ts: i64) -> OpLogEntry {
@@ -398,53 +439,32 @@ fn log_entry(ts: i64) -> OpLogEntry {
 fn undo_log_is_pruned_row_by_row_and_reopens_in_order() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("d.db");
-    let mut db = Db::open(&path, None).unwrap();
-    let mut s = db.load().unwrap();
+    let mut s = Db::open(&path, None).unwrap().load().unwrap();
     for ts in 0..5 {
         s.op_log.push(log_entry(ts));
     }
-    assert_eq!(db.save(&mut s).unwrap(), 5);
+    assert_eq!(s.save().unwrap(), 5);
 
     // Pruning old history deletes exactly those rows; nothing is rewritten.
     s.op_log.retain(|e| e.ts != 0 && e.ts != 2);
-    assert_eq!(db.delta(&s).row_count(), 2);
-    db.save(&mut s).unwrap();
+    assert_eq!(s.pending().row_count(), 2);
+    s.save().unwrap();
     s.op_log.push(log_entry(9));
-    assert_eq!(db.delta(&s).row_count(), 1);
-    db.save(&mut s).unwrap();
-    assert!(db.delta(&s).is_empty());
+    assert_eq!(s.pending().row_count(), 1);
+    s.save().unwrap();
+    assert!(s.pending().is_empty());
 
-    drop(db);
-    let mut db2 = Db::open(&path, None).unwrap();
-    let mut back = db2.load().unwrap();
+    drop(s);
+    let mut back = Db::open(&path, None).unwrap().load().unwrap();
     let order: Vec<i64> = back.op_log.iter().map(|e| e.ts).collect();
     assert_eq!(order, vec![1, 3, 4, 9]);
-    assert!(db2.delta(&back).is_empty());
+    assert!(back.pending().is_empty());
     // New entries after a reopen continue the sequence (no key collisions).
     back.op_log.push(log_entry(10));
-    db2.save(&mut back).unwrap();
-    drop(db2);
+    back.save().unwrap();
+    drop(back);
     let order: Vec<i64> = Db::open(&path, None).unwrap().load().unwrap().op_log.iter().map(|e| e.ts).collect();
     assert_eq!(order, vec![1, 3, 4, 9, 10]);
-}
-
-#[test]
-fn an_edit_made_while_a_write_is_in_flight_is_not_lost() {
-    let t = tempfile::tempdir().unwrap();
-    let path = t.path().join("d.db");
-    let mut db = Db::open(&path, None).unwrap();
-    let mut s = db.load().unwrap();
-    s.files.push(file(1, "a.txt"));
-    let d = db.delta(&s);
-    // The background saver released the store lock; the UI edits the row again.
-    s.files.get_mut(1).unwrap().size = 777;
-    db.apply(&d).unwrap();
-    d.settle(&mut s);
-    assert_eq!(db.delta(&s).row_count(), 1, "the later edit is still pending");
-    db.save(&mut s).unwrap();
-    drop(db);
-    let back = Db::open(&path, None).unwrap().load().unwrap();
-    assert_eq!(back.files.get(1).unwrap().size, 777);
 }
 
 #[test]
@@ -459,15 +479,19 @@ fn rescanning_an_unchanged_folder_writes_nothing() {
     let root = arkiv_core::add_new_root(&data.to_string_lossy()).unwrap();
     let job = arkiv_core::start_scan_job(root.id);
     arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
-    store::flush();
     store::with_store(|s| assert_eq!(s.files.len(), 20));
-    let pending = |s: &Store| s.files.has_changes();
-    store::with_store(|s| assert!(!pending(s)));
+    let writes = || store::with_store(|s| s.files.write_count());
+    let w0 = writes();
 
     arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
-    store::with_store(|s| assert!(!pending(s), "an unchanged rescan must not rewrite rows"));
+    assert_eq!(writes(), w0, "an unchanged rescan must not rewrite rows");
 
     fs::write(data.join("sub/f3.txt"), "changed content").unwrap();
-    arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
-    store::with_store(|s| assert_eq!(s.files.pending().upserts.len(), 1));
+    let s3 = arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
+    assert_eq!(writes(), w0 + 1);
+    assert_eq!(s3.updated, 1);
+
+    fs::remove_file(data.join("sub/f4.txt")).unwrap();
+    let s4 = arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
+    assert_eq!(s4.missing, 1);
 }

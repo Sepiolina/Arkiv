@@ -326,10 +326,11 @@ pub fn validate_file_name(name: &str) -> Result<String, String> {
     Ok(n.to_string())
 }
 
-/// Update a catalog row after its file moved to `new_abs`.
-fn relocate_row(s: &mut Store, idx: usize, new_abs: &Path) {
+/// Update a catalog row after its file moved to `new_abs`. Returns the
+/// updated row (None if the id is not in the catalog).
+fn relocate_row(s: &mut Store, id: i64, new_abs: &Path) -> Option<FileRow> {
     let vol = s.volume_for_path(new_abs).cloned();
-    let f = s.files.at_mut(idx);
+    let mut f = s.files.get_mut(id)?;
     f.abs_path = new_abs.to_string_lossy().to_string();
     f.name = new_abs
         .file_name()
@@ -348,6 +349,7 @@ fn relocate_row(s: &mut Store, idx: usize, new_abs: &Path) {
         f.parent_path = parent_of_rel(&f.rel_path);
     }
     f.missing = false;
+    Some(f.clone())
 }
 
 /// Resolve a user-entered destination folder. Absolute paths are used as-is;
@@ -585,9 +587,8 @@ fn execute_moves(moves: Vec<(i64, PathBuf)>, action: &str, prefix: &str) -> (Rep
         let mut updated = Vec::new();
         let ts = now_ms();
         for (id, from, to) in &done {
-            if let Some(idx) = s.file_index(*id) {
-                relocate_row(s, idx, to);
-                updated.push(s.files[idx].clone());
+            if let Some(row) = relocate_row(s, *id, to) {
+                updated.push(row);
             }
             entries.push(OpLogEntry {
                 batch: batch.clone(),
@@ -664,7 +665,7 @@ pub fn rename_file(file_id: i64, new_name: &str) -> Result<FileRow, String> {
         .ok_or_else(|| format!("File #{} is not in the catalog", file_id))?;
     let to = from.parent().unwrap_or(Path::new("")).join(&name);
     if from.file_name().map(|n| n.to_string_lossy() == name).unwrap_or(false) {
-        return with_store(|s| s.files.get(file_id).cloned())
+        return with_store(|s| s.files.get(file_id))
             .ok_or_else(|| "File vanished".to_string());
     }
     // Case-only rename on case-insensitive filesystems: go through a temp name.
@@ -699,9 +700,8 @@ fn record_completed(done: Vec<(i64, PathBuf, PathBuf)>, action: &str, prefix: &s
         let mut entries = Vec::new();
         let mut updated = Vec::new();
         for (id, from, to) in &done {
-            if let Some(idx) = s.file_index(*id) {
-                relocate_row(s, idx, to);
-                updated.push(s.files[idx].clone());
+            if let Some(row) = relocate_row(s, *id, to) {
+                updated.push(row);
             }
             entries.push(OpLogEntry {
                 batch: batch.clone(),
@@ -943,10 +943,10 @@ pub fn undo_operation_batch(batch: &str) -> Report {
                 if s.files.contains(snap.id) {
                     snap.id = s.alloc_file_id();
                 }
-                let idx = s.files.push(snap);
-                relocate_row(s, idx, &original);
-            } else if let Some(idx) = s.file_index(e.file_id) {
-                relocate_row(s, idx, &original);
+                let id = s.files.push(snap);
+                relocate_row(s, id, &original);
+            } else {
+                relocate_row(s, e.file_id, &original);
             }
         }
         if report.failed == 0 {
@@ -1054,7 +1054,7 @@ mod tests {
         let undo = undo_operation_batch(&rep.batch);
         assert_eq!(undo.ok, 1, "{:?}", undo.messages);
         assert_eq!(fs::read_to_string(vol.join("a.txt")).unwrap(), "content of a.txt");
-        let row = with_store(|s| s.files.iter().find(|f| f.id == ids[0]).cloned()).unwrap();
+        let row = with_store(|s| s.files.get(ids[0])).unwrap();
         assert_eq!(row.tag_ids, vec![1], "tags survive trash + undo");
         assert!(list_operation_batches(10)[0].undone);
         // second undo is a no-op
@@ -1076,7 +1076,7 @@ mod tests {
         assert_eq!(rep.ok, 2, "{:?}", rep.messages);
         assert!(vol.join("organized/Images/p.jpg").exists());
         assert!(vol.join("organized/PDFs/d.pdf").exists());
-        let row = with_store(|s| s.files.iter().find(|f| f.id == ids[0]).cloned()).unwrap();
+        let row = with_store(|s| s.files.get(ids[0])).unwrap();
         assert_eq!(row.rel_path, "organized/Images/p.jpg");
         assert_eq!(row.parent_path, "organized/Images");
 

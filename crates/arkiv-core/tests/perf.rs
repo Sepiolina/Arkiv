@@ -13,6 +13,7 @@ fn large_catalog_operations_stay_fast() {
     store::set_store_path_override(Some(t.path().join("catalog.db")));
     const N: i64 = 300_000;
 
+    let time0 = Instant::now();
     store::with_store_mut(|s| {
         s.drives.push(DriveInfo { id: 1, mount_path: Some("/".into()), ..Default::default() });
         for i in 0..N {
@@ -36,9 +37,8 @@ fn large_catalog_operations_stay_fast() {
 
     let encrypted = std::env::var("ARKIV_PERF_ENCRYPT").is_ok();
     let pass = "perf-test-passphrase";
-    let time0 = Instant::now();
     store::flush();
-    println!("{:<34} {:>8.1} ms  (300k rows, first write)", "initial full write", time0.elapsed().as_secs_f64() * 1000.0);
+    println!("{:<34} {:>8.1} ms  (300k rows, insert + first write)", "initial full write", time0.elapsed().as_secs_f64() * 1000.0);
     if encrypted {
         let t0 = Instant::now();
         store::set_passphrase(None, Some(pass)).unwrap();
@@ -78,7 +78,7 @@ fn large_catalog_operations_stay_fast() {
         std::fs::metadata(t.path().join("catalog.db")).unwrap().len() as usize
     });
     time("save: 1 file changed (delta)", &mut || {
-        store::with_store_mut(|s| s.files.at_mut(1234).missing = true);
+        store::with_store_mut(|s| s.files.get_mut(1235).unwrap().missing = true);
         store::flush();
         1
     });
@@ -138,6 +138,57 @@ fn large_catalog_operations_stay_fast() {
     });
     println!("database size on disk: {:.1} MB", std::fs::metadata(t.path().join("catalog.db")).unwrap().len() as f64 / 1e6);
 
+    // Memory and open time of a fresh process opening this catalog.
+    store::flush();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["cold_start_memory", "--exact", "--ignored", "--nocapture"])
+        .env("ARKIV_PERF_DB", t.path().join("catalog.db"))
+        .envs(if encrypted { vec![("ARKIV_PERF_PASS", pass)] } else { vec![] })
+        .output()
+        .unwrap();
+    for line in String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.starts_with("MEMORY")) {
+        println!("{}", line);
+    }
+
     // Interactive operations must feel instant even with 300k files.
     assert!(worst < 1500, "slowest interactive op took {} ms", worst);
+}
+
+/// Run by `large_catalog_operations_stay_fast` in a child process.
+#[test]
+#[ignore]
+fn cold_start_memory() {
+    let Ok(db) = std::env::var("ARKIV_PERF_DB") else { return };
+    let rss_kb = || -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VmRSS:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+            })
+            .unwrap_or(0)
+    };
+    let before = rss_kb();
+    let t0 = Instant::now();
+    store::set_store_path_override(Some(db.into()));
+    if let Ok(p) = std::env::var("ARKIV_PERF_PASS") {
+        store::unlock(&p).unwrap();
+    }
+    let n = store::with_store(|s| s.files.len());
+    let open_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let t1 = Instant::now();
+    let hits = search_files("file_12", &Filters::default(), "name", None).total;
+    let rows = browse_files(1, "Projects/p42/src/m3", "name", None).rows.len();
+    let first_query_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    let after = rss_kb();
+    println!(
+        "MEMORY fresh process: {} files | open {:.0} ms | first search+browse {:.0} ms ({} hits, {} rows) | resident +{:.1} MB",
+        n,
+        open_ms,
+        first_query_ms,
+        hits,
+        rows,
+        after.saturating_sub(before) as f64 / 1024.0
+    );
 }

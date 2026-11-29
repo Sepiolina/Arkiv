@@ -1,6 +1,6 @@
 # Proposal: catalog storage
 
-**Status:** option B was chosen. **Phase 1 is implemented** (SQLCipher-backed catalog, encrypted at rest, incremental writes; `docs/STATE.md` §2e). **Phase 2, step 1 is implemented** (change tracking at the mutation sites, so a save is O(changed rows); O(1) id lookups; `docs/STATE.md` §2f). Still open: step 2, SQL-side queries and dropping the in-memory working set. The measurements below are of the original JSON catalog.
+**Status:** option B was chosen and is **fully implemented**: phase 1 (SQLCipher catalog, `docs/STATE.md` §2e), phase 2 step 1 (change tracking, §2f) and phase 2 step 2 (file index only in SQLite, SQL-side queries, a transaction per mutation, §2g). The measurements directly below are of the original JSON catalog; current numbers are in `docs/STATE.md`.
 
 ## Phase 2, step 2: when and how
 

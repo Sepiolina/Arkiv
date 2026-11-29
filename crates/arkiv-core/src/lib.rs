@@ -45,7 +45,7 @@ pub use tags::{
     create_new_tag, delete_existing_tag, list_all_tags, tag_file_ids, untag_file_ids,
     update_existing_tag, Tag,
 };
-pub use table::{FileChanges, FileTable, OpLog, OpLogChanges};
+pub use table::{FileTable, OpLog, OpLogChanges, RowMut};
 pub use thumbs::{
     generate_thumbnail, is_supported_image, ThumbnailConfig, ThumbnailError, ThumbnailResult,
 };

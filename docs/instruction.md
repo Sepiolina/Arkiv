@@ -97,7 +97,7 @@
 - **Desktop (Tauri):** the Rust catalog (`arkiv_catalog.db`, SQLite, optionally encrypted with a passphrase) in the data folder is the source of truth (see README › Where Arkiv Stores Its Data). The `localStorage` keys below are **browser-preview mode only**; only `arkiv_theme` and `arkiv_sidebar_collapsed` are also used on desktop.
 - **Locked catalog:** if the catalog is encrypted, the UI mounts only after `CatalogGate` sees it unlocked. Never call catalog commands before that; the core ignores them while locked.
 - **Content hash:** always BLAKE3 (`compute_file_blake3` in `arkiv-core`).
-- **Catalog writes:** the in-memory `Store` is the working set; `Store.files` (`FileTable`) and `Store.op_log` (`OpLog`) record every change, and the background saver writes only those rows (`crates/arkiv-core/src/table.rs`, `persist.rs`). Mutate them only through their methods (see `docs/Skill.md`).
+- **Catalog access:** the file index lives only in SQLite (`FileTable`, `crates/arkiv-core/src/table.rs`); drives, roots, tags, batches and the undo log are kept in memory. Every `with_store_mut` is one transaction, committed when it returns. See `docs/Skill.md` › Catalog Access.
 - **Versions:** `package.json`, `tauri.conf.json`, `src-tauri/Cargo.toml` and both crates must match (enforced by `src/project.test.ts`).
 
 ### Browser-preview storage keys

@@ -98,6 +98,33 @@
 
   Encrypted: save after 1 change 1.6 ms, cold start ~580 ms. Browse/search/stats are unchanged (still linear in-memory scans, 17–140 ms). Run: `cargo test --release -p arkiv-core --test perf -- --ignored --nocapture` (the load now includes the bulk-tag and scan-merge steps).
 
+## 2g. Catalog phase 2, step 2: SQL-side catalog, no in-memory file index (November 2026)
+
+- **The file index lives only in SQLite.** `FileTable` (`crates/arkiv-core/src/table.rs`) owns the connection and every method is SQL. Rows come back as owned `FileRow`s; `get_mut` returns a guard that writes the row back on drop, only if it changed. Drives, roots, tags, batches and the undo log (small) stay in memory.
+- **Every mutation is a transaction.** `with_store_mut` begins a transaction, runs the closure, writes the small-table changes and commits. A mutation is durable when it returns (no 400 ms window, no background saver; `flush()` is now a no-op kept for compatibility) and atomic as a whole. Any write error rolls everything back and re-reads the small tables, so memory and disk never disagree; a transaction left open by a panic is rolled back on the next access.
+- **Queries are SQL**, with exact parity to the in-memory code (a test compares 2,500 rows across every sort key and filter against the old implementation): browse (files via the `(volume_id, parent_path, size)` index, folder tiles via an index-only `GROUP BY parent_path`), search (filters as SQL; text via a Rust `contains_ci` SQL function so Unicode case folding matches `to_lowercase`; sort via `ulower`; a final `id` tie-break makes `OFFSET` paging deterministic), duplicates (`GROUP BY size HAVING count > 1`), stats (index-only `GROUP BY kind`, size index for the largest files), tag counts (`GROUP BY tag_id`), tag/untag/delete-tag (direct `file_tags` statements).
+- **Scans** read only the rows under the scanned folder and merge in chunks of 2,000 (one transaction each), so the catalog stays available to the UI during a first scan of a whole drive. Unchanged files are still not written.
+- **Schema v2** (automatic, in place): covering index `files_volume_parent(volume_id, parent_path, size)` and `files_stats(missing, kind, size)`.
+- **Measured, 320,000 files (release, same load test; step 1 → step 2):**
+
+| | Step 1 | Step 2 |
+| :--- | ---: | ---: |
+| **Resident memory after opening** (fresh process) | **136 MB** | **38 MB** |
+| **Open catalog** (fresh process, plain) | **293 ms** | **4 ms** |
+| Open catalog (encrypted, incl. key derivation) | 738 ms | 148 ms |
+| Change 1 file, durable on disk | 1.7 ms (+ up to 400 ms delay) | 0.4 ms |
+| Tag 1,000 files, durable | 58 ms | 1.7 ms |
+| Tag 10,000 files, durable | 207 ms | 20 ms |
+| Add 20,000 new files, durable | 341 ms | 132 ms |
+| Browse volume root / deep folder | 20 / 43 ms | 22 / 25 ms |
+| Search all, sorted by size | 162 ms | 84 ms |
+| Stats | 19 ms | 23 ms |
+| Text search (substring, page 1) | 26 ms | 87 ms |
+| Database file | 60 MB | 68 MB |
+
+  Encrypted: text search ~170 ms (the 68 MB catalog exceeds the 32 MB page cache, so a full scan re-decrypts pages; `cache_size` in `persist.rs` trades memory for speed). Text search is the one read that got slower: it now reads names from disk instead of RAM. If it matters later, an FTS5 trigram index would make it indexed, at the cost of a larger file and SQLite's (slightly different) case folding.
+- **Still in memory:** the undo log (bounded by the 500-batch history; snapshot rows of trashed files) and the SQLite page cache (≤ 32 MB).
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
@@ -105,4 +132,4 @@
 - [x] **Extended Multi-Tier Auto-Organize:** Added `BySize` tiered organization alongside `ByKind`, `ByDate`, and `ByExt`, backed by full file path tracking and batch undo restoration.
 - [ ] **Advanced Rule-based Auto-Organize Chains:** User-configurable custom regex and metadata rule chains. *(Deferred: refine existing features first.)*
 - [x] **Catalog phase 2, step 1:** dirty-row tracking at the mutation sites, O(1) id lookups (§2f).
-- [ ] **Catalog phase 2, step 2:** SQL-side queries for browse/search/duplicates and dropping the in-memory copy (removes the RAM cost). Only worth it for multi-million-file catalogs; see `docs/storage-proposal.md`.
+- [x] **Catalog phase 2, step 2:** SQL-side queries and no in-memory file index (§2g).

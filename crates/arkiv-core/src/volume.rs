@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -333,25 +334,23 @@ pub fn register_drive(
 /// Recompute volume ids / relative paths of every file and root after the
 /// set of volumes changed.
 fn rehome_files(s: &mut Store) {
-    let assignments: Vec<(usize, i64, String)> = s
-        .files
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| {
-            let vol = s.volume_for_path(Path::new(&f.abs_path))?;
+    // One streaming pass (rows are not all held in memory); only rows whose
+    // volume or relative path actually changes are written.
+    let mut assignments: Vec<(i64, i64, String)> = Vec::new();
+    s.files.for_each(|f| {
+        if let Some(vol) = s.volume_for_path(Path::new(&f.abs_path)) {
             let rel = s.volume_relative(vol, Path::new(&f.abs_path));
             if vol.id != f.volume_id || rel != f.rel_path {
-                Some((i, vol.id, rel))
-            } else {
-                None
+                assignments.push((f.id, vol.id, rel));
             }
-        })
-        .collect();
-    for (i, vid, rel) in assignments {
-        let f = s.files.at_mut(i);
-        f.volume_id = vid;
-        f.parent_path = crate::store::parent_of_rel(&rel);
-        f.rel_path = rel;
+        }
+    });
+    for (id, vid, rel) in assignments {
+        if let Some(mut f) = s.files.get_mut(id) {
+            f.volume_id = vid;
+            f.parent_path = crate::store::parent_of_rel(&rel);
+            f.rel_path = rel;
+        }
     }
     let root_vols: Vec<(usize, i64)> = s
         .roots
@@ -369,7 +368,8 @@ pub fn unregister_drive(id: i64) {
     with_store_mut(|s| {
         s.drives.retain(|d| d.id != id);
         s.roots.retain(|r| r.volume_id != id);
-        s.files.retain(|f| f.volume_id != id);
+        let ids: HashSet<i64> = s.files.ids_where("files.volume_id = ?1", &[&id]).into_iter().collect();
+        s.files.remove_ids(&ids);
         rehome_files(s);
     });
 }
@@ -445,13 +445,17 @@ pub fn delete_root(id: i64) {
             .iter()
             .map(|r| path_key(Path::new(&r.rel_path)))
             .collect();
-        s.files.retain(|f| {
-            let fk = path_key(Path::new(&f.abs_path));
-            if !is_within(&fk, &root_key) {
-                return true;
-            }
-            other_roots.iter().any(|ok| is_within(&fk, ok))
-        });
+        let drop_ids: HashSet<i64> = s
+            .files
+            .select("path_within(files.abs_path, ?1)", &[&root_key])
+            .into_iter()
+            .filter(|f| {
+                let fk = path_key(Path::new(&f.abs_path));
+                !other_roots.iter().any(|ok| is_within(&fk, ok))
+            })
+            .map(|f| f.id)
+            .collect();
+        s.files.remove_ids(&drop_ids);
     });
 }
 

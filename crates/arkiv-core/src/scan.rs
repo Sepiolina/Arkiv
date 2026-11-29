@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::query::{determine_kind, FileRow};
-use crate::store::{parent_of_rel, with_store_mut};
+use crate::store::{parent_of_rel, with_store, with_store_mut};
 use crate::walk::{canonical, is_within, path_key, walk_files, ExemptSet};
 use crate::verify::compute_file_blake3;
 use crate::thumbs::{generate_thumbnail, is_supported_image, ThumbnailConfig};
@@ -267,65 +267,79 @@ pub fn scan_root_into_catalog(
         ..Default::default()
     };
 
-    with_store_mut(|s| {
-        let mut index: HashMap<String, usize> = s
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (path_key(Path::new(&f.abs_path)), i))
-            .collect();
-        // Ids of catalog rows found by this scan.
-        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    // Rows already cataloged under the scanned folder, keyed like the walk.
+    // Only this subtree is read from the catalog, never the whole index.
+    let existing: HashMap<String, FileRow> = with_store(|s| {
+        s.files
+            .select("path_within(files.abs_path, ?1)", &[&target_key])
+            .into_iter()
+            .map(|f| (path_key(Path::new(&f.abs_path)), f))
+            .collect()
+    });
+    // Ids of catalog rows found by this scan.
+    let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
 
-        for sc in found {
-            let key = path_key(&sc.abs);
-            let vol = s.volume_for_path(&sc.abs).cloned();
-            let (volume_id, rel) = match &vol {
-                Some(v) => (v.id, s.volume_relative(v, &sc.abs)),
-                None => (root.volume_id, crate::store::relative_to(&mount, &sc.abs)),
-            };
-            let ext = Path::new(&sc.name).extension().map(|e| e.to_string_lossy().to_string());
-            let kind = ext.as_deref().map(determine_kind);
-            let abs = sc.abs.to_string_lossy().to_string();
-            let parent = parent_of_rel(&rel);
+    // Merge in chunks, one transaction each, so other work (and the UI) gets
+    // the catalog between chunks even during a first scan of a whole drive.
+    const MERGE_CHUNK: usize = 2000;
+    let mut found = found.into_iter();
+    loop {
+        let chunk: Vec<_> = found.by_ref().take(MERGE_CHUNK).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        with_store_mut(|s| {
+            for sc in chunk {
+                let key = path_key(&sc.abs);
+                let vol = s.volume_for_path(&sc.abs).cloned();
+                let (volume_id, rel) = match &vol {
+                    Some(v) => (v.id, s.volume_relative(v, &sc.abs)),
+                    None => (root.volume_id, crate::store::relative_to(&mount, &sc.abs)),
+                };
+                let ext = Path::new(&sc.name).extension().map(|e| e.to_string_lossy().to_string());
+                let kind = ext.as_deref().map(determine_kind);
+                let abs = sc.abs.to_string_lossy().to_string();
+                let parent = parent_of_rel(&rel);
 
-            if let Some(&i) = index.get(&key) {
-                let cur = &s.files[i];
-                seen.insert(cur.id);
-                let content_changed = cur.size != sc.size || cur.mtime_ns != sc.mtime_ns;
-                let unchanged = !content_changed
-                    && !cur.missing
-                    && cur.name == sc.name
-                    && cur.ext == ext
-                    && cur.kind == kind
-                    && cur.volume_id == volume_id
-                    && cur.root_id == root.id
-                    && cur.parent_path == parent
-                    && cur.rel_path == rel
-                    && cur.abs_path == abs;
-                if unchanged {
-                    // Untouched rows are not rewritten on the next save.
-                    continue;
+                if let Some(cur) = existing.get(&key) {
+                    seen.insert(cur.id);
+                    let content_changed = cur.size != sc.size || cur.mtime_ns != sc.mtime_ns;
+                    let unchanged = !content_changed
+                        && !cur.missing
+                        && cur.name == sc.name
+                        && cur.ext == ext
+                        && cur.kind == kind
+                        && cur.volume_id == volume_id
+                        && cur.root_id == root.id
+                        && cur.parent_path == parent
+                        && cur.rel_path == rel
+                        && cur.abs_path == abs;
+                    if unchanged {
+                        // Untouched rows are not written at all.
+                        continue;
+                    }
+                    if let Some(mut f) = s.files.get_mut(cur.id) {
+                        if content_changed {
+                            f.content_hash = None;
+                            summary.updated += 1;
+                        }
+                        f.size = sc.size;
+                        f.mtime_ns = sc.mtime_ns;
+                        f.name = sc.name;
+                        f.ext = ext;
+                        f.kind = kind;
+                        f.volume_id = volume_id;
+                        f.parent_path = parent;
+                        f.rel_path = rel;
+                        f.abs_path = abs;
+                        f.root_id = root.id;
+                        f.missing = false;
+                        continue;
+                    }
+                    // The row was removed meanwhile (e.g. trashed): add it anew.
                 }
-                let f = s.files.at_mut(i);
-                if content_changed {
-                    f.content_hash = None;
-                    summary.updated += 1;
-                }
-                f.size = sc.size;
-                f.mtime_ns = sc.mtime_ns;
-                f.name = sc.name;
-                f.ext = ext;
-                f.kind = kind;
-                f.volume_id = volume_id;
-                f.parent_path = parent;
-                f.rel_path = rel;
-                f.abs_path = abs;
-                f.root_id = root.id;
-                f.missing = false;
-            } else {
                 let id = s.alloc_file_id();
-                let i = s.files.push(FileRow {
+                s.files.push(FileRow {
                     id,
                     volume_id,
                     parent_path: parent,
@@ -343,20 +357,19 @@ pub fn scan_root_into_catalog(
                     content_hash: None,
                     tag_ids: Vec::new(),
                 });
-                index.insert(key, i);
                 seen.insert(id);
                 summary.added += 1;
             }
-        }
+        });
+    }
 
-        // A cancelled walk is incomplete: do not flag unseen files as missing.
-        if !cancelled {
-            summary.missing += s.files.update_where(
-                |f| !f.missing && !seen.contains(&f.id) && is_within(&path_key(Path::new(&f.abs_path)), &target_key),
-                |f| f.missing = true,
-            ) as u64;
+    // A cancelled walk is incomplete: do not flag unseen files as missing.
+    if !cancelled {
+        let gone: Vec<i64> = existing.values().filter(|f| !f.missing && !seen.contains(&f.id)).map(|f| f.id).collect();
+        if !gone.is_empty() {
+            summary.missing += with_store_mut(|s| s.files.update_ids(&gone, |f| f.missing = true)) as u64;
         }
-    });
+    }
 
     progress(Progress {
         done: summary.files,
@@ -675,7 +688,7 @@ mod tests {
         let s1 = scan_root_into_catalog(root.id, None, &cancel, |_| {}).unwrap();
         assert_eq!((s1.files, s1.added), (2, 2));
 
-        let a = crate::store::with_store(|s| s.files.iter().find(|f| f.name == "a.jpg").cloned()).unwrap();
+        let a = crate::store::with_store(|s| s.files.all().into_iter().find(|f| f.name == "a.jpg")).unwrap();
         assert!(a.rel_path.ends_with("2024/a.jpg"));
         assert!(a.abs_path.ends_with("a.jpg"));
         let tag = crate::tags::create_new_tag("T".into(), None, None).unwrap();
@@ -684,7 +697,7 @@ mod tests {
         fs::remove_file(root_dir.join("b.txt")).unwrap();
         let s2 = scan_root_into_catalog(root.id, None, &cancel, |_| {}).unwrap();
         assert_eq!((s2.added, s2.missing), (0, 1));
-        let a2 = crate::store::with_store(|s| s.files.iter().find(|f| f.name == "a.jpg").cloned()).unwrap();
+        let a2 = crate::store::with_store(|s| s.files.all().into_iter().find(|f| f.name == "a.jpg")).unwrap();
         assert_eq!(a2.id, a.id, "ids are stable across rescans");
         assert_eq!(a2.tag_ids, vec![tag.id], "tags survive rescans");
 

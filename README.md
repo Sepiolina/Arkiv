@@ -12,7 +12,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by kind / date / extension / size), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
-- **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. Only changed rows are written (crash-safe transactions), and you can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
+- **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
 - **Dual Runtime Support**:
   - **Desktop App (Tauri v2)**: Direct native OS file system access with high-speed Rust backend.
   - **Browser Mode**: Full fallback support using the HTML5 File System Access API (`window.showDirectoryPicker`).
@@ -130,7 +130,7 @@ target/release/arkiv-cli.exe
 
 Inside the data folder:
 
-- `arkiv_catalog.db` – the catalog (volumes, folders, file index, tags, undo history) as a SQLite database, optionally encrypted. Changes are written in transactions; if the file is ever unreadable it is renamed to `arkiv_catalog.corrupt-<time>.db` instead of being discarded. (`-wal`/`-shm` files beside it are SQLite's journal and are encrypted too.)
+- `arkiv_catalog.db` – the catalog (volumes, folders, file index, tags, undo history) as a SQLite database, optionally encrypted. Each change is committed in a transaction as it happens; if the file is ever unreadable it is renamed to `arkiv_catalog.corrupt-<time>.db` instead of being discarded. Catalogs from earlier versions are upgraded in place on first start. (`-wal`/`-shm` files beside it are SQLite's journal and are encrypted too.)
 - `arkiv_store.migrated.json` – only present if you upgraded from an older version: the previous JSON catalog, kept after import. It is **unencrypted**, so enabling encryption securely deletes it.
 - `arkiv_config.json` – settings.
 - `thumbs/` – cached image thumbnails (not covered by catalog encryption).

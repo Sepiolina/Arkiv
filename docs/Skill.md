@@ -37,11 +37,12 @@
   ```
 - Support large tag volumes (thousands of tags) via virtualized or paginated lists, real-time search, and batch selection tools.
 
-### Catalog Mutations (Rust)
-- Change files and the undo log **only** through `FileTable` / `OpLog` methods (`get_mut`, `at_mut`, `push`, `retain`, `update_where`, `update_ids`, `remove_ids`). They record which rows changed; that record is what gets saved. There is deliberately no `DerefMut`, so a bypass does not compile.
-- Look rows up with `s.files.get(id)` / `s.files.index_of(id)` (O(1)), never `s.files.iter().find(|f| f.id == id)` inside a loop.
-- Do not change a row's `id` through `get_mut` / `at_mut`; use `replace_at`.
-- Prefer not touching rows that did not change (check first, then `get_mut`), so saves stay small.
+### Catalog Access (Rust)
+- The file index is **in SQLite only**. `s.files` (`FileTable`) methods run SQL: `get(id)` / `get_many(ids)` return owned rows; `select(cond, args)` / `ids_where(cond, args)` take a SQL condition on `files.*`; `for_each` streams every row without loading the catalog. Never collect the whole catalog (`all()`) outside tests and exports.
+- Change rows through `get_mut(id)` (a guard: bind it `mut`, it writes back on drop and only if something changed), `push`, `replace`, `update_ids`, `remove_ids`. Do not change a row's `id` through the guard.
+- Everything inside one `with_store_mut` closure is **one transaction**, committed when it returns and rolled back as a whole on any error. Keep closures short (chunk long merges, as `scan.rs` does) and never call `with_store` / `with_store_mut` from inside one (it would wait on itself).
+- Queries that touch many rows belong in SQL using the indexes (`files_volume_parent`, `files_size`, `files_hash`, `files_stats`, `file_tags_tag`). For case-insensitive text use the `contains_ci` / `ulower` SQL functions (Unicode-correct), not `LIKE` / `lower()`.
+- Keep `crates/arkiv-core/tests/perf.rs` (300k files, includes a fresh-process memory check) as the gate for catalog changes.
 
 ### Folder Comparison
 - Normalize paths before diffing (handle Windows backslashes `\` and Unix slashes `/`).

@@ -34,12 +34,16 @@ fn clean_name(name: &str) -> Result<String, String> {
 /// All tags with live usage counts.
 pub fn list_all_tags() -> Vec<Tag> {
     with_store(|s| {
-        let mut counts: HashMap<i64, i64> = HashMap::new();
-        for f in &s.files {
-            for t in &f.tag_ids {
-                *counts.entry(*t).or_insert(0) += 1;
-            }
-        }
+        // One indexed GROUP BY instead of visiting every file.
+        let counts: HashMap<i64, i64> = s
+            .files
+            .conn()
+            .prepare_cached("SELECT tag_id, count(*) FROM file_tags GROUP BY tag_id")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
+                    .collect::<rusqlite::Result<HashMap<_, _>>>()
+            })
+            .unwrap_or_default();
         let mut tags: Vec<Tag> = s
             .tags
             .iter()
@@ -95,7 +99,7 @@ pub fn update_existing_tag(
     let category = clean_opt(category);
     let color = clean_opt(color);
     with_store_mut(|s| {
-        let count = s.files.iter().filter(|f| f.tag_ids.contains(&id)).count() as i64;
+        let count = tag_usage(s, id);
         let tag = s
             .tags
             .iter_mut()
@@ -113,24 +117,31 @@ pub fn update_existing_tag(
 pub fn delete_existing_tag(id: i64) {
     with_store_mut(|s| {
         s.tags.retain(|t| t.id != id);
-        s.files.update_where(|f| f.tag_ids.contains(&id), |f| f.tag_ids.retain(|t| *t != id));
+        s.files.execute("DELETE FROM file_tags WHERE tag_id = ?1", &[&id]);
     });
 }
 
+fn tag_usage(s: &crate::store::Store, tag_id: i64) -> i64 {
+    s.files
+        .conn()
+        .prepare_cached("SELECT count(*) FROM file_tags WHERE tag_id = ?1")
+        .and_then(|mut st| st.query_row([tag_id], |r| r.get(0)))
+        .unwrap_or(0)
+}
+
+/// Adds the tag to these files (files that already carry it are unchanged;
+/// the tag goes last in each file's tag order). O(selected files).
 pub fn tag_file_ids(file_ids: &[i64], tag_id: i64) -> Result<(), String> {
     let ids: HashSet<i64> = file_ids.iter().copied().collect();
     with_store_mut(|s| {
         if !s.tags.iter().any(|t| t.id == tag_id) {
             return Err(format!("Tag #{} not found", tag_id));
         }
-        // O(selected files), not O(catalog); rows that already carry the tag
-        // are not touched (and so not rewritten on the next save).
         for id in &ids {
-            if s.files.get(*id).map(|f| !f.tag_ids.contains(&tag_id)).unwrap_or(false) {
-                if let Some(f) = s.files.get_mut(*id) {
-                    f.tag_ids.push(tag_id);
-                }
-            }
+            s.files.execute(
+                "INSERT OR IGNORE INTO file_tags(file_id, tag_id) SELECT id, ?2 FROM files WHERE id = ?1",
+                &[id, &tag_id],
+            );
         }
         Ok(())
     })
@@ -140,11 +151,7 @@ pub fn untag_file_ids(file_ids: &[i64], tag_id: i64) {
     let ids: HashSet<i64> = file_ids.iter().copied().collect();
     with_store_mut(|s| {
         for id in &ids {
-            if s.files.get(*id).map(|f| f.tag_ids.contains(&tag_id)).unwrap_or(false) {
-                if let Some(f) = s.files.get_mut(*id) {
-                    f.tag_ids.retain(|t| *t != tag_id);
-                }
-            }
+            s.files.execute("DELETE FROM file_tags WHERE file_id = ?1 AND tag_id = ?2", &[id, &tag_id]);
         }
     });
 }
@@ -183,7 +190,7 @@ mod tests {
 
         delete_existing_tag(tag.id);
         assert!(list_all_tags().is_empty());
-        assert!(with_store(|s| s.files.iter().all(|f| f.tag_ids.is_empty())));
+        assert!(with_store(|s| s.files.all().iter().all(|f| f.tag_ids.is_empty())));
         assert!(create_new_tag("  ".into(), None, None).is_err());
     }
 }

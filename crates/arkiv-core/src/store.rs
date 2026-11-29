@@ -1,12 +1,18 @@
 //! Single persistent application state.
 //!
-//! Drives, roots, the file index, tags and the undo log live in an encrypted
-//! SQLite database (`<data dir>/arkiv_catalog.db`, see [`crate::persist`]).
-//! The whole catalog is also held in memory as a [`Store`], which is what
-//! queries run against. Every mutation goes through [`with_store_mut`]; a
-//! background saver then writes **only the changed rows** in one transaction
-//! (so a crash can lose at most the last few hundred milliseconds, never
-//! corrupt the file), and [`flush`] persists immediately.
+//! The catalog is an (optionally encrypted) SQLite database,
+//! `<data dir>/arkiv_catalog.db` (see [`crate::persist`]).
+//!
+//! * The **file index lives only in the database** ([`FileTable`]); queries
+//!   run as SQL, so memory use does not grow with the number of files.
+//! * The small tables (drives, roots, tags, batches, undo log) are held in
+//!   memory in [`Store`] and written in the same transaction as file changes.
+//!
+//! Every [`with_store_mut`] runs inside one transaction that is committed when
+//! the closure returns: a mutation is atomic and durable as a whole, and a
+//! crash never loses a mutation that returned. If anything fails, the
+//! transaction is rolled back and the in-memory tables are re-read, so memory
+//! and disk never disagree.
 //!
 //! # Locking
 //!
@@ -15,37 +21,57 @@
 //! catalog and changes made through [`with_store_mut`] are discarded, so
 //! nothing can be leaked or damaged by a stray call.
 //!
-//! Lock order (outermost first): `WRITE_LOCK` → `OPEN_LOCK` → `DB` → `STORE`.
+//! All state sits behind one lock, `CATALOG`. Closures passed to
+//! [`with_store`] / [`with_store_mut`] must not call them again (they would
+//! wait on themselves).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::error::ArkivError;
 use crate::organize::BatchInfo;
-use crate::persist::{self, Db, Probe};
+use crate::persist::{self, Db, Delta, Probe, Small};
+use crate::query::FileRow;
 use crate::table::{FileTable, OpLog};
 use crate::tags::Tag;
 use crate::volume::{DriveInfo, Root};
 use crate::walk::{is_within, path_key};
 
-pub const STORE_VERSION: u32 = 2;
+pub const STORE_VERSION: u32 = 3;
 const STORE_FILE: &str = "arkiv_catalog.db";
 const LEGACY_JSON: &str = "arkiv_store.json";
 const LEGACY_MIGRATED: &str = "arkiv_store.migrated.json";
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+/// The open catalog: small tables in memory, files in the database.
+#[derive(Debug)]
 pub struct Store {
     pub version: u32,
     pub drives: Vec<DriveInfo>,
     pub roots: Vec<Root>,
     pub files: FileTable,
+    pub tags: Vec<Tag>,
+    pub op_log: OpLog,
+    pub batches: Vec<BatchInfo>,
+    pub next_file_id: i64,
+    pub next_tag_id: i64,
+    pub next_drive_id: i64,
+    pub next_root_id: i64,
+}
+
+/// The pre-SQLite catalog format (`arkiv_store.json`), used only for the
+/// one-time import.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LegacyStore {
+    pub version: u32,
+    pub drives: Vec<DriveInfo>,
+    pub roots: Vec<Root>,
+    pub files: Vec<FileRow>,
     pub tags: Vec<Tag>,
     pub op_log: OpLog,
     pub batches: Vec<BatchInfo>,
@@ -68,6 +94,108 @@ fn bump(counter: &mut i64, existing_max: i64) -> i64 {
 }
 
 impl Store {
+    pub(crate) fn from_parts(files: FileTable, small: Small) -> Store {
+        let [next_file_id, next_tag_id, next_drive_id, next_root_id] = small.counters;
+        Store {
+            version: STORE_VERSION,
+            drives: small.drives,
+            roots: small.roots,
+            files,
+            tags: small.tags,
+            op_log: small.op_log,
+            batches: small.batches,
+            next_file_id,
+            next_tag_id,
+            next_drive_id,
+            next_root_id,
+        }
+    }
+
+    /// Everything in the small tables was just read from disk.
+    pub(crate) fn absorb_loaded(&mut self) {
+        self.files.db_mut().reset_shadow();
+        let delta = self.files.db().delta(self);
+        self.files.db_mut().absorb(&delta);
+        self.op_log.settle(delta.oplog_changes());
+    }
+
+    /// An empty catalog that lives only in memory.
+    pub fn in_memory() -> Store {
+        Db::open_memory()
+            .and_then(|db| db.load())
+            .expect("an in-memory SQLite database can always be created")
+    }
+
+    /// Start a transaction (a leftover one, from a panic, is rolled back first).
+    pub fn begin(&mut self) {
+        if !self.files.conn().is_autocommit() {
+            self.rollback();
+        }
+        if let Err(e) = self.files.conn().execute_batch("BEGIN") {
+            eprintln!("[arkiv] could not start a catalog transaction: {}", e);
+        }
+    }
+
+    /// Write the small-table changes and commit. On any error everything since
+    /// [`Store::begin`] is rolled back and memory is re-read from disk.
+    /// Returns the number of small-table rows written.
+    pub fn commit(&mut self) -> Result<usize, ArkivError> {
+        let res = self.try_commit();
+        if res.is_err() {
+            self.rollback();
+        }
+        res
+    }
+
+    fn try_commit(&mut self) -> Result<usize, ArkivError> {
+        if let Some(e) = self.files.take_error() {
+            return Err(e);
+        }
+        let delta = self.files.db().delta(self);
+        self.files.db().write(&delta)?;
+        if !self.files.conn().is_autocommit() {
+            self.files.conn().execute_batch("COMMIT")?;
+        }
+        self.files.db_mut().absorb(&delta);
+        self.op_log.settle(delta.oplog_changes());
+        Ok(delta.row_count())
+    }
+
+    /// Undo everything since [`Store::begin`] and re-read the small tables.
+    pub fn rollback(&mut self) {
+        let _ = self.files.take_error();
+        if !self.files.conn().is_autocommit() {
+            let _ = self.files.conn().execute_batch("ROLLBACK");
+        }
+        match self.files.db().read_small() {
+            Ok(small) => {
+                let [a, b, c, d] = small.counters;
+                self.drives = small.drives;
+                self.roots = small.roots;
+                self.tags = small.tags;
+                self.batches = small.batches;
+                self.op_log = small.op_log;
+                self.next_file_id = a;
+                self.next_tag_id = b;
+                self.next_drive_id = c;
+                self.next_root_id = d;
+                self.absorb_loaded();
+            }
+            Err(e) => eprintln!("[arkiv] could not re-read the catalog after a rollback: {}", e),
+        }
+    }
+
+    /// `begin` + `commit` (tests, imports).
+    pub fn save(&mut self) -> Result<usize, ArkivError> {
+        self.begin();
+        self.commit()
+    }
+
+    /// Small-table changes not yet written (tests).
+    pub fn pending(&self) -> Delta {
+        self.files.db().delta(self)
+    }
+
     /// O(1): the tables track the highest id they have ever held.
     pub fn alloc_file_id(&mut self) -> i64 {
         let max = self.files.max_id().max(self.op_log.max_snapshot_id());
@@ -87,10 +215,6 @@ impl Store {
     pub fn alloc_root_id(&mut self) -> i64 {
         let max = self.roots.iter().map(|r| r.id).max().unwrap_or(0);
         bump(&mut self.next_root_id, max)
-    }
-
-    pub fn file_index(&self, id: i64) -> Option<usize> {
-        self.files.index_of(id)
     }
 
     pub fn drive(&self, id: i64) -> Option<&DriveInfo> {
@@ -144,19 +268,10 @@ pub fn parent_of_rel(rel: &str) -> String {
     }
 }
 
-static STORE: Mutex<Option<Store>> = Mutex::new(None);
-static DB: Mutex<Option<Db>> = Mutex::new(None);
-/// Set when the in-memory catalog has changes not yet written to disk.
-static DIRTY: AtomicBool = AtomicBool::new(false);
+static CATALOG: Mutex<Option<Store>> = Mutex::new(None);
 /// True while the catalog is encrypted and has not been unlocked.
 static LOCKED: AtomicBool = AtomicBool::new(false);
-/// Serialises writers (background saver vs. explicit flush).
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
-/// Serialises opening / unlocking / converting the database.
-static OPEN_LOCK: Mutex<()> = Mutex::new(());
 static OPEN_ERROR: Mutex<Option<String>> = Mutex::new(None);
-static SAVER: Once = Once::new();
-const SAVE_DELAY: Duration = Duration::from_millis(400);
 static STORE_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -173,19 +288,11 @@ pub fn store_path() -> PathBuf {
 
 /// Point the catalog at a different file (used by tests and the CLI).
 pub fn set_store_path_override(path: Option<PathBuf>) {
-    flush();
-    close_everything();
-    *lock(&STORE_PATH_OVERRIDE) = path;
-}
-
-fn close_everything() {
-    let _w = lock(&WRITE_LOCK);
-    let _o = lock(&OPEN_LOCK);
-    *lock(&DB) = None;
-    *lock(&STORE) = None;
+    let mut g = lock(&CATALOG);
+    *g = None;
     *lock(&OPEN_ERROR) = None;
     LOCKED.store(false, Ordering::SeqCst);
-    DIRTY.store(false, Ordering::SeqCst);
+    *lock(&STORE_PATH_OVERRIDE) = path;
 }
 
 fn timestamp() -> u64 {
@@ -204,34 +311,45 @@ fn back_up_unreadable(path: &Path, why: &str) {
     eprintln!("[arkiv] catalog at {} was unreadable ({}); kept as {}", path.display(), why, backup.display());
 }
 
-/// Import a legacy `arkiv_store.json` catalog. The JSON file is kept as
-/// `arkiv_store.migrated.json` until the user enables encryption (which
-/// shreds it) or deletes it.
-fn import_legacy_json(db: &mut Db, json: &Path) -> Option<Store> {
-    let bytes = fs::read(json).ok()?;
-    match serde_json::from_slice::<Store>(&bytes) {
-        Ok(mut s) => {
-            s.version = STORE_VERSION;
-            if db.write_all(&mut s).is_err() {
-                return None;
+/// Import a legacy `arkiv_store.json` catalog in one transaction. The JSON
+/// file is kept as `arkiv_store.migrated.json` until the user enables
+/// encryption (which shreds it) or deletes it.
+fn import_legacy_json(store: &mut Store, json: &Path) {
+    let Ok(bytes) = fs::read(json) else { return };
+    match serde_json::from_slice::<LegacyStore>(&bytes) {
+        Ok(l) => {
+            store.begin();
+            for f in l.files {
+                store.files.push(f);
             }
-            let migrated = json.with_file_name(LEGACY_MIGRATED);
-            let _ = fs::remove_file(&migrated);
-            let _ = fs::rename(json, &migrated);
-            Some(s)
+            store.drives = l.drives;
+            store.roots = l.roots;
+            store.tags = l.tags;
+            store.op_log = l.op_log;
+            store.batches = l.batches;
+            store.next_file_id = l.next_file_id;
+            store.next_tag_id = l.next_tag_id;
+            store.next_drive_id = l.next_drive_id;
+            store.next_root_id = l.next_root_id;
+            match store.commit() {
+                Ok(_) => {
+                    let migrated = json.with_file_name(LEGACY_MIGRATED);
+                    let _ = fs::remove_file(&migrated);
+                    let _ = fs::rename(json, &migrated);
+                }
+                Err(e) => eprintln!("[arkiv] importing {} failed: {}", json.display(), e),
+            }
         }
         Err(e) => {
-            let ts = timestamp();
-            let backup = json.with_file_name(format!("arkiv_store.corrupt-{}.json", ts));
+            let backup = json.with_file_name(format!("arkiv_store.corrupt-{}.json", timestamp()));
             let _ = fs::rename(json, &backup);
             eprintln!("[arkiv] legacy catalog {} could not be parsed ({}); kept as {}", json.display(), e, backup.display());
-            None
         }
     }
 }
 
 enum Opened {
-    Ready(Db, Store),
+    Ready(Store),
     NeedsPassphrase,
 }
 
@@ -240,8 +358,8 @@ enum Opened {
 fn open_without_passphrase(path: &Path) -> Result<Opened, ArkivError> {
     match persist::probe(path) {
         Probe::Encrypted => Ok(Opened::NeedsPassphrase),
-        Probe::Plain => match Db::open(path, None).and_then(|mut d| d.load().map(|s| (d, s))) {
-            Ok((d, s)) => Ok(Opened::Ready(d, s)),
+        Probe::Plain => match Db::open(path, None).and_then(|d| d.load()) {
+            Ok(s) => Ok(Opened::Ready(s)),
             Err(e) => {
                 back_up_unreadable(path, &e.to_string());
                 fresh(path)
@@ -259,166 +377,85 @@ fn open_without_passphrase(path: &Path) -> Result<Opened, ArkivError> {
 }
 
 fn fresh(path: &Path) -> Result<Opened, ArkivError> {
-    let mut db = Db::open(path, None)?;
+    let mut store = Db::open(path, None)?.load()?;
     let legacy = path.with_file_name(LEGACY_JSON);
     if legacy.exists() && legacy != path {
-        import_legacy_json(&mut db, &legacy);
+        import_legacy_json(&mut store, &legacy);
     }
-    // Always read back from the database so memory and the persisted
-    // fingerprints agree exactly.
-    let mut store = db.load()?;
-    store.version = STORE_VERSION;
-    Ok(Opened::Ready(db, store))
+    Ok(Opened::Ready(store))
 }
 
-fn install(db: Db, store: Store) {
-    *lock(&DB) = Some(db);
-    *lock(&STORE) = Some(store);
-    *lock(&OPEN_ERROR) = None;
-    LOCKED.store(false, Ordering::SeqCst);
-    DIRTY.store(false, Ordering::SeqCst);
-}
-
-/// Load the catalog if it is not loaded yet. Afterwards either `STORE` is set
-/// or `LOCKED` is true.
-fn ensure_open() {
-    let _o = lock(&OPEN_LOCK);
-    if lock(&STORE).is_some() || LOCKED.load(Ordering::SeqCst) {
+/// Open the catalog if it is not open yet. Afterwards either the slot is
+/// filled or `LOCKED` is true.
+fn ensure_open(slot: &mut Option<Store>) {
+    if slot.is_some() || LOCKED.load(Ordering::SeqCst) {
         return;
     }
     let path = store_path();
-
-    // Reload from a connection that is still open (same file, e.g. after a
-    // settings change) instead of making an unlocked user type the passphrase again.
-    {
-        let mut dg = lock(&DB);
-        if let Some(db) = dg.as_mut() {
-            if db.path == path {
-                if let Ok(s) = db.load() {
-                    *lock(&STORE) = Some(s);
-                    return;
-                }
-            }
-            *dg = None;
-        }
-    }
-
     match open_without_passphrase(&path) {
-        Ok(Opened::Ready(db, store)) => install(db, store),
-        Ok(Opened::NeedsPassphrase) => {
-            LOCKED.store(true, Ordering::SeqCst);
+        Ok(Opened::Ready(store)) => {
+            *slot = Some(store);
+            *lock(&OPEN_ERROR) = None;
         }
+        Ok(Opened::NeedsPassphrase) => LOCKED.store(true, Ordering::SeqCst),
         Err(e) => {
             // Keep the app usable (in memory only) and say why.
             eprintln!("[arkiv] could not open catalog {}: {}", path.display(), e);
             *lock(&OPEN_ERROR) = Some(e.to_string());
-            *lock(&STORE) = Some(Store { version: STORE_VERSION, ..Default::default() });
+            *slot = Some(Store::in_memory());
         }
     }
 }
 
-/// Persist pending changes, then drop the in-memory copy; it is re-read from
-/// the database on next access. If the catalog location changed the old
-/// database is closed too.
+/// Close the catalog if its location changed (e.g. a new data folder was
+/// chosen); it is reopened from the new location on next access. Changes are
+/// always committed already, so nothing needs writing first.
 pub fn reload_store() {
-    flush();
-    let _w = lock(&WRITE_LOCK);
-    let _o = lock(&OPEN_LOCK);
+    let mut g = lock(&CATALOG);
     let path = store_path();
-    let mut dg = lock(&DB);
-    if dg.as_ref().map(|d| d.path != path).unwrap_or(false) {
-        *dg = None;
+    let moved = g.as_ref().map(|s| s.files.db().path != path).unwrap_or(false);
+    if moved || g.is_none() {
+        *g = None;
         LOCKED.store(false, Ordering::SeqCst);
     }
-    drop(dg);
-    *lock(&STORE) = None;
 }
 
-/// Write pending changes to disk now. Finding the changed rows happens under
-/// the store lock (in memory); the database write happens outside it, so the
-/// UI never waits on I/O.
-pub fn flush() {
-    let _w = lock(&WRITE_LOCK);
-    if !DIRTY.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    let mut dg = lock(&DB);
-    let Some(db) = dg.as_mut() else {
-        eprintln!("[arkiv] catalog is not backed by a database; changes are in memory only");
-        return;
-    };
-    let delta = {
-        let sg = lock(&STORE);
-        match sg.as_ref() {
-            Some(s) => db.delta(s),
-            None => return,
-        }
-    };
-    match db.apply(&delta) {
-        // Forget only what was written; edits made meanwhile stay pending.
-        // (`WRITE_LOCK` is held, so the store cannot have been swapped out.)
-        Ok(()) => {
-            if let Some(s) = lock(&STORE).as_mut() {
-                delta.settle(s);
-            }
-        }
-        Err(e) => {
-            eprintln!("[arkiv] failed to save catalog: {}", e);
-            DIRTY.store(true, Ordering::SeqCst);
-        }
-    }
-}
+/// Kept for API compatibility: every mutation is committed when
+/// [`with_store_mut`] returns, so there is nothing left to write.
+pub fn flush() {}
 
-fn ensure_saver() {
-    SAVER.call_once(|| {
-        let _ = std::thread::Builder::new()
-            .name("arkiv-catalog-saver".into())
-            .spawn(|| loop {
-                std::thread::sleep(SAVE_DELAY);
-                if DIRTY.load(Ordering::SeqCst) {
-                    flush();
-                }
-            });
-    });
-}
-
+/// Read the catalog. While it is locked, `f` sees an empty catalog.
 pub fn with_store<R>(f: impl FnOnce(&Store) -> R) -> R {
-    let mut f = Some(f);
-    loop {
-        {
-            let g = lock(&STORE);
-            if let Some(s) = g.as_ref() {
-                return (f.take().expect("closure used once"))(s);
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    match g.as_mut() {
+        Some(s) => {
+            if !s.files.conn().is_autocommit() {
+                s.rollback(); // left over from a panicked mutation
             }
+            f(s)
         }
-        ensure_open();
-        if LOCKED.load(Ordering::SeqCst) {
-            return (f.take().expect("closure used once"))(&Store::default());
-        }
+        None => f(&Store::in_memory()),
     }
 }
 
-/// Mutate the store. Changes are written to disk shortly afterwards by a
-/// background saver (several quick edits are coalesced into one transaction);
-/// call [`flush`] to persist immediately. While the catalog is locked the
-/// closure runs on a throw-away empty store and nothing is kept.
+/// Change the catalog. `f` runs in one transaction that is committed when it
+/// returns (or rolled back, with memory re-read, if a write failed). While the
+/// catalog is locked the closure runs on a throw-away empty catalog and
+/// nothing is kept.
 pub fn with_store_mut<R>(f: impl FnOnce(&mut Store) -> R) -> R {
-    let mut f = Some(f);
-    loop {
-        {
-            let mut g = lock(&STORE);
-            if let Some(s) = g.as_mut() {
-                let res = (f.take().expect("closure used once"))(s);
-                drop(g);
-                DIRTY.store(true, Ordering::SeqCst);
-                ensure_saver();
-                return res;
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    match g.as_mut() {
+        Some(s) => {
+            s.begin();
+            let res = f(s);
+            if let Err(e) = s.commit() {
+                eprintln!("[arkiv] failed to save catalog changes (rolled back): {}", e);
             }
+            res
         }
-        ensure_open();
-        if LOCKED.load(Ordering::SeqCst) {
-            return (f.take().expect("closure used once"))(&mut Store::default());
-        }
+        None => f(&mut Store::in_memory()),
     }
 }
 
@@ -442,10 +479,12 @@ pub struct CatalogStatus {
 }
 
 pub fn catalog_status() -> CatalogStatus {
-    ensure_open();
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
     let path = store_path();
     let locked = LOCKED.load(Ordering::SeqCst);
-    let encrypted = locked || lock(&DB).as_ref().map(|d| d.encrypted()).unwrap_or(false);
+    let encrypted = locked || g.as_ref().map(|s| s.files.db().encrypted()).unwrap_or(false);
+    drop(g);
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     CatalogStatus {
         exists: path.exists(),
@@ -463,33 +502,30 @@ pub fn catalog_status() -> CatalogStatus {
 /// Unlock an encrypted catalog. On a wrong passphrase nothing changes.
 pub fn unlock(passphrase: &str) -> Result<(), ArkivError> {
     let passphrase = Zeroizing::new(passphrase.to_string());
-    let _o = lock(&OPEN_LOCK);
-    if lock(&STORE).is_some() {
+    let mut g = lock(&CATALOG);
+    if g.is_some() {
         return Ok(()); // already open
     }
     let path = store_path();
     if persist::probe(&path) != Probe::Encrypted {
         // Nothing to decrypt: open it the normal way.
-        drop(_o);
         LOCKED.store(false, Ordering::SeqCst);
-        ensure_open();
+        ensure_open(&mut g);
         return Ok(());
     }
-    let mut db = Db::open(&path, Some(passphrase.as_str()))?;
-    let store = db.load()?;
-    install(db, store);
+    let store = Db::open(&path, Some(passphrase.as_str()))?.load()?;
+    *g = Some(store);
+    *lock(&OPEN_ERROR) = None;
+    LOCKED.store(false, Ordering::SeqCst);
     Ok(())
 }
 
-/// Lock an encrypted catalog again: pending changes are written, then the
-/// in-memory copy and the passphrase are dropped.
+/// Lock an encrypted catalog again: the connection, and with it the key,
+/// is dropped.
 pub fn lock_catalog() -> Result<(), ArkivError> {
-    flush();
-    let _w = lock(&WRITE_LOCK);
-    let _o = lock(&OPEN_LOCK);
-    let mut dg = lock(&DB);
-    match dg.as_ref() {
-        Some(d) if d.encrypted() => {}
+    let mut g = lock(&CATALOG);
+    match g.as_ref() {
+        Some(s) if s.files.db().encrypted() => {}
         Some(_) => {
             return Err(ArkivError::InvalidOperation(
                 "The catalog is not encrypted. Set a passphrase first.".into(),
@@ -497,9 +533,7 @@ pub fn lock_catalog() -> Result<(), ArkivError> {
         }
         None => {}
     }
-    *dg = None;
-    drop(dg);
-    *lock(&STORE) = None;
+    *g = None;
     LOCKED.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -515,10 +549,6 @@ pub fn lock_catalog() -> Result<(), ArkivError> {
 /// switched on, leftover plaintext copies (legacy JSON catalog, backups) are
 /// shredded as well.
 pub fn set_passphrase(current: Option<&str>, new: Option<&str>) -> Result<(), ArkivError> {
-    ensure_open();
-    if LOCKED.load(Ordering::SeqCst) {
-        return Err(ArkivError::CatalogLocked);
-    }
     let current = current.map(|c| Zeroizing::new(c.to_string()));
     let new = new.map(|n| Zeroizing::new(n.to_string()));
     if let Some(n) = &new {
@@ -529,13 +559,18 @@ pub fn set_passphrase(current: Option<&str>, new: Option<&str>) -> Result<(), Ar
             )));
         }
     }
-    flush();
-    let _w = lock(&WRITE_LOCK);
-    let _o = lock(&OPEN_LOCK);
-    let mut dg = lock(&DB);
-    let db = dg
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err(ArkivError::CatalogLocked);
+    }
+    let store = g
         .as_mut()
         .ok_or_else(|| ArkivError::Other("The catalog is not backed by a database.".into()))?;
+    if store.files.db().path.as_os_str().is_empty() {
+        return Err(ArkivError::Other("The catalog is not backed by a database.".into()));
+    }
+    let db = store.files.db_mut();
 
     if db.encrypted() {
         let cur = current
@@ -580,12 +615,37 @@ mod tests {
 
     #[test]
     fn ids_never_go_backwards() {
-        let mut s = Store::default();
+        let mut s = Store::in_memory();
         s.next_file_id = 1;
-        let mut row = crate::query::FileRow::default();
-        row.id = 50;
-        s.files.push(row);
+        s.files.push(FileRow { id: 50, ..Default::default() });
         assert_eq!(s.alloc_file_id(), 51);
         assert_eq!(s.alloc_file_id(), 52);
+    }
+
+    #[test]
+    fn a_failed_write_rolls_back_files_and_small_tables_together() {
+        let mut s = Store::in_memory();
+        s.files.push(FileRow { id: 1, name: "kept".into(), ..Default::default() });
+        s.save().unwrap();
+
+        s.begin();
+        s.files.push(FileRow { id: 2, name: "new".into(), ..Default::default() });
+        s.tags.push(Tag { id: 9, name: "t".into(), category: None, color: None, count: None });
+        // Simulate a write error somewhere in the mutation.
+        s.files.execute("INSERT INTO no_such_table VALUES (1)", &[]);
+        assert!(s.commit().is_err());
+
+        assert!(s.files.get(1).is_some());
+        assert!(s.files.get(2).is_none(), "file write rolled back");
+        assert!(s.tags.is_empty(), "in-memory tables re-read after rollback");
+        assert!(s.pending().is_empty());
+    }
+
+    #[test]
+    fn sqlite_supports_ordered_group_concat() {
+        // FILE_COLS relies on `group_concat(... ORDER BY ...)` (SQLite 3.44+).
+        let mut s = Store::in_memory();
+        s.files.push(FileRow { id: 1, tag_ids: vec![9, 2, 5], ..Default::default() });
+        assert_eq!(s.files.get(1).unwrap().tag_ids, vec![9, 2, 5]);
     }
 }

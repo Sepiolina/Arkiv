@@ -498,10 +498,7 @@ pub fn create_new_archive(
     password: Option<&str>,
 ) -> Result<String, ArkivError> {
     let rows = crate::store::with_store(|s| {
-        file_ids
-            .iter()
-            .filter_map(|id| s.files.get(*id).cloned())
-            .collect::<Vec<_>>()
+        s.files.get_many(file_ids)
     });
     if rows.is_empty() {
         return Err(ArkivError::InvalidOperation(

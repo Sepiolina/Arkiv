@@ -6,16 +6,16 @@
 //! random per-database salt), so file names, paths, tags and hashes are
 //! unreadable without the passphrase.
 //!
-//! The in-memory [`Store`] stays the working set that queries run against.
-//! This module is the durable copy: it loads the working set and, on every
-//! flush, writes **only the rows that changed** in one transaction.
+//! The **file index lives only in the database**: [`crate::table::FileTable`]
+//! reads and writes it with SQL, and queries (browse, search, duplicates,
+//! stats) run as SQL on its indexes. Nothing proportional to the number of
+//! files is held in memory.
 //!
-//! * Files and the undo log (the large tables) record their own changes at
-//!   the mutation sites ([`crate::table`]), so a save costs O(changed rows)
-//!   regardless of catalog size.
-//! * The small tables (drives, roots, tags, batches; hundreds of rows at most)
-//!   are compared by a 128-bit fingerprint per row against what was last
-//!   persisted (the "shadow").
+//! The small tables (drives, roots, tags, batches, the undo log) are kept in
+//! memory and saved in the same transaction as the file changes, at the end
+//! of every mutation ([`crate::store::with_store_mut`]). They are compared by
+//! a 128-bit fingerprint per row against what was last persisted (the
+//! "shadow"); the undo log records its own appends and removals.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -30,11 +30,12 @@ use crate::error::ArkivError;
 use crate::organize::{BatchInfo, BatchMoveRecord, OpLogEntry};
 use crate::query::{FileRow, Kind};
 use crate::store::Store;
-use crate::table::{FileChanges, FileTable, OpLog, OpLogChanges};
+use crate::table::{FileTable, OpLog, OpLogChanges};
 use crate::tags::Tag;
 use crate::volume::{DriveInfo, Root};
 
-pub const SCHEMA_VERSION: i64 = 1;
+/// 1: initial SQLite catalog. 2: covering indexes for SQL-side browse and stats.
+pub const SCHEMA_VERSION: i64 = 2;
 pub const MIN_PASSPHRASE_CHARS: usize = 8;
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -52,7 +53,7 @@ CREATE TABLE files(
     rel_path TEXT NOT NULL, parent_path TEXT NOT NULL, name TEXT NOT NULL, ext TEXT, kind TEXT,
     size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, has_thumb INTEGER NOT NULL,
     missing INTEGER NOT NULL, offline INTEGER NOT NULL, abs_path TEXT NOT NULL, content_hash TEXT);
-CREATE INDEX files_volume_parent ON files(volume_id, parent_path);
+CREATE INDEX files_volume_parent ON files(volume_id, parent_path, size);
 CREATE INDEX files_size ON files(size);
 CREATE INDEX files_hash ON files(content_hash) WHERE content_hash IS NOT NULL;
 CREATE TABLE tags(id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT, color TEXT);
@@ -65,7 +66,18 @@ CREATE TABLE op_log(
     seq INTEGER PRIMARY KEY, batch TEXT NOT NULL, file_id INTEGER NOT NULL, action TEXT NOT NULL,
     from_abs_path TEXT NOT NULL, to_abs_path TEXT NOT NULL, ts INTEGER NOT NULL, snapshot TEXT);
 CREATE INDEX op_log_batch ON op_log(batch);
+CREATE INDEX files_stats ON files(missing, kind, size);
 ";
+
+/// Upgrades, applied in order to databases created with an older schema.
+/// Version 2 makes folder browsing (counts and sizes per folder) and the
+/// statistics index-only scans.
+const MIGRATIONS: &[(i64, &str)] = &[(
+    2,
+    "DROP INDEX IF EXISTS files_volume_parent;
+     CREATE INDEX files_volume_parent ON files(volume_id, parent_path, size);
+     CREATE INDEX IF NOT EXISTS files_stats ON files(missing, kind, size);",
+)];
 
 // ---------------------------------------------------------------------------
 // File-level probing
@@ -160,13 +172,60 @@ fn open_connection(path: &Path, key: Option<&str>) -> Result<Connection, ArkivEr
         }
         Err(e) => return Err(e.into()),
     }
+    configure(&conn)?;
+    Ok(conn)
+}
+
+/// Pragmas and SQL functions every catalog connection needs.
+fn configure(conn: &Connection) -> Result<(), ArkivError> {
+    // The page cache is the only part of the catalog kept in memory; 32 MB
+    // holds the hot pages of a few-hundred-thousand-file catalog.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = FULL;
          PRAGMA temp_store = MEMORY;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -32768;",
     )?;
-    Ok(conn)
+    register_functions(conn)?;
+    Ok(())
+}
+
+/// Rust implementations of text matching so SQL queries behave exactly like
+/// the in-memory code did (SQLite's own `lower()` and `LIKE` only fold ASCII).
+fn register_functions(conn: &Connection) -> Result<(), ArkivError> {
+    use rusqlite::functions::FunctionFlags;
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    // ulower(text) -> Unicode lowercase (sorting by name / extension).
+    conn.create_scalar_function("ulower", 1, flags, |ctx| {
+        Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase()))
+    })?;
+    // contains_ci(haystack, needle_already_lowercased) -> 0/1
+    conn.create_scalar_function("contains_ci", 2, flags, |ctx| {
+        let hay = ctx.get_raw(0).as_str_or_null().ok().flatten().unwrap_or("");
+        let needle = ctx.get_raw(1).as_str().unwrap_or("");
+        Ok(contains_ci(hay, needle) as i64)
+    })?;
+    // path_within(abs_path, parent_key) -> 0/1, same rule as walk::is_within.
+    conn.create_scalar_function("path_within", 2, flags, |ctx| {
+        let abs = ctx.get::<Option<String>>(0)?.unwrap_or_default();
+        let parent = ctx.get::<String>(1)?;
+        Ok(crate::walk::is_within(&crate::walk::path_key(Path::new(&abs)), &parent) as i64)
+    })?;
+    Ok(())
+}
+
+/// `hay.to_lowercase().contains(needle)` (`needle` already lowercase), without
+/// allocating in the common all-ASCII case. Called once per row by searches.
+pub(crate) fn contains_ci(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if hay.is_ascii() && needle.is_ascii() {
+        let (h, n) = (hay.as_bytes(), needle.as_bytes());
+        return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    hay.to_lowercase().contains(needle)
 }
 
 /// Checks a passphrase against the database on disk without disturbing the
@@ -185,6 +244,12 @@ fn ensure_schema(conn: &Connection) -> Result<(), ArkivError> {
     }
     if v == 0 {
         conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", SCHEMA, SCHEMA_VERSION))?;
+        return Ok(());
+    }
+    for (to, sql) in MIGRATIONS {
+        if v < *to {
+            conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, to))?;
+        }
     }
     Ok(())
 }
@@ -242,7 +307,7 @@ fn w_opt(b: &mut Vec<u8>, s: &Option<String>) {
     }
 }
 
-fn kind_str(k: Option<Kind>) -> Option<&'static str> {
+pub(crate) fn kind_str(k: Option<Kind>) -> Option<&'static str> {
     k.map(|k| match k {
         Kind::Image => "image",
         Kind::Video => "video",
@@ -255,7 +320,7 @@ fn kind_str(k: Option<Kind>) -> Option<&'static str> {
     })
 }
 
-fn kind_from(s: &str) -> Option<Kind> {
+pub(crate) fn kind_from(s: &str) -> Option<Kind> {
     Some(match s {
         "image" => Kind::Image,
         "video" => Kind::Video,
@@ -370,7 +435,6 @@ fn diff_by_key<T, K: Eq + Hash + Clone>(
 }
 
 struct Diff {
-    files: FileChanges,
     tags: KeyDiff<i64>,
     drives: KeyDiff<i64>,
     roots: KeyDiff<i64>,
@@ -384,7 +448,6 @@ fn meta_of(s: &Store) -> [i64; 4] {
 }
 
 fn compute_diff(store: &Store, shadow: &Shadow) -> Diff {
-    let files = store.files.pending();
     let tags = diff_by_key(&store.tags, &shadow.tags, |_, t| t.id, |_, t, b| tag_fp(t, b));
     let drives = diff_by_key(&store.drives, &shadow.drives, |_, d| d.id, |_, d, b| drive_fp(d, b));
     let roots = diff_by_key(&store.roots, &shadow.roots, |_, r| r.id, |_, r, b| root_fp(r, b));
@@ -396,7 +459,6 @@ fn compute_diff(store: &Store, shadow: &Shadow) -> Diff {
     );
     let m = meta_of(store);
     Diff {
-        files,
         tags,
         drives,
         roots,
@@ -440,11 +502,9 @@ impl Shadow {
     }
 }
 
-/// Rows that changed, cloned out of the store so the store lock can be
-/// released before touching the disk.
+/// Changed rows of the small tables, captured for one write.
 pub struct Delta {
     diff: Diff,
-    files: Vec<FileRow>,
     tags: Vec<Tag>,
     drives: Vec<DriveInfo>,
     roots: Vec<Root>,
@@ -455,8 +515,7 @@ pub struct Delta {
 impl Delta {
     pub fn is_empty(&self) -> bool {
         let d = &self.diff;
-        d.files.is_empty()
-            && d.tags.changed.is_empty()
+        d.tags.changed.is_empty()
             && d.tags.deleted.is_empty()
             && d.drives.changed.is_empty()
             && d.drives.deleted.is_empty()
@@ -468,19 +527,14 @@ impl Delta {
             && d.meta.is_none()
     }
 
-    /// After a successful [`Db::apply`]: forget the file and undo-log changes
-    /// this delta wrote. Changes made since the delta was taken stay pending.
-    pub fn settle(&self, store: &mut Store) {
-        store.files.settle(&self.diff.files);
-        store.op_log.settle(&self.diff.oplog);
+    pub(crate) fn oplog_changes(&self) -> &OpLogChanges {
+        &self.diff.oplog
     }
 
     /// Number of changed or removed rows (for logging and tests).
     pub fn row_count(&self) -> usize {
         let d = &self.diff;
-        d.files.upserts.len()
-            + d.files.removes.len()
-            + d.tags.changed.len()
+        d.tags.changed.len()
             + d.tags.deleted.len()
             + d.drives.changed.len()
             + d.drives.deleted.len()
@@ -491,6 +545,16 @@ impl Delta {
             + d.oplog.added.len()
             + d.oplog.removed.len()
     }
+}
+
+/// The small, memory-resident part of the catalog as read from disk.
+pub(crate) struct Small {
+    pub drives: Vec<DriveInfo>,
+    pub roots: Vec<Root>,
+    pub tags: Vec<Tag>,
+    pub batches: Vec<BatchInfo>,
+    pub op_log: OpLog,
+    pub counters: [i64; 4],
 }
 
 // ---------------------------------------------------------------------------
@@ -523,11 +587,31 @@ impl Db {
         })
     }
 
-    /// Read the whole catalog into memory and remember what is on disk.
-    pub fn load(&mut self) -> Result<Store, ArkivError> {
-        let conn = &self.conn;
-        let mut store = Store { version: crate::store::STORE_VERSION, ..Default::default() };
+    /// A throw-away catalog that lives only in memory (locked catalog, or a
+    /// catalog file that could not be opened).
+    pub fn open_memory() -> Result<Db, ArkivError> {
+        let conn = Connection::open_in_memory()?;
+        register_functions(&conn)?;
+        ensure_schema(&conn)?;
+        Ok(Db { conn, path: PathBuf::new(), key: None, shadow: Shadow::default() })
+    }
 
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Open the catalog for use: reads the small tables into memory; files
+    /// stay in the database.
+    pub fn load(self) -> Result<Store, ArkivError> {
+        let small = self.read_small()?;
+        let files = FileTable::new(self)?;
+        let mut store = Store::from_parts(files, small);
+        store.absorb_loaded();
+        Ok(store)
+    }
+
+    pub(crate) fn read_small(&self) -> Result<Small, ArkivError> {
+        let conn = &self.conn;
         let mut counters = [0i64; 4];
         {
             let mut st = conn.prepare("SELECT key, value FROM meta")?;
@@ -544,16 +628,11 @@ impl Db {
                 }
             }
         }
-        store.next_file_id = counters[0];
-        store.next_tag_id = counters[1];
-        store.next_drive_id = counters[2];
-        store.next_root_id = counters[3];
-
-        {
+        let drives = {
             let mut st = conn.prepare(
                 "SELECT id, uuid, label, mount_path, total_bytes, available_bytes, custom FROM drives ORDER BY id",
             )?;
-            store.drives = st
+            let v = st
                 .query_map([], |r| {
                     Ok(DriveInfo {
                         id: r.get(0)?,
@@ -566,10 +645,11 @@ impl Db {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
-        }
-        {
+            v
+        };
+        let roots = {
             let mut st = conn.prepare("SELECT id, volume_id, rel_path, alias, mounted FROM roots ORDER BY id")?;
-            store.roots = st
+            let v = st
                 .query_map([], |r| {
                     Ok(Root {
                         id: r.get(0)?,
@@ -580,63 +660,20 @@ impl Db {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
-        }
-        {
+            v
+        };
+        let tags = {
             let mut st = conn.prepare("SELECT id, name, category, color FROM tags ORDER BY id")?;
-            store.tags = st
+            let v = st
                 .query_map([], |r| {
                     Ok(Tag { id: r.get(0)?, name: r.get(1)?, category: r.get(2)?, color: r.get(3)?, count: None })
                 })?
                 .collect::<Result<_, _>>()?;
-        }
-
-        // Tag ids per file, in the order they were applied.
-        let mut tag_map: HashMap<i64, Vec<i64>> = HashMap::new();
-        {
-            let mut st = conn.prepare("SELECT file_id, tag_id FROM file_tags ORDER BY rowid")?;
-            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
-            for row in rows {
-                let (f, t) = row?;
-                tag_map.entry(f).or_default().push(t);
-            }
-        }
-        {
-            let mut st = conn.prepare(
-                "SELECT id, volume_id, root_id, rel_path, parent_path, name, ext, kind, size, mtime_ns,
-                        has_thumb, missing, offline, abs_path, content_hash
-                 FROM files ORDER BY id",
-            )?;
-            let rows = st.query_map([], |r| {
-                Ok(FileRow {
-                    id: r.get(0)?,
-                    volume_id: r.get(1)?,
-                    root_id: r.get(2)?,
-                    rel_path: r.get(3)?,
-                    parent_path: r.get(4)?,
-                    name: r.get(5)?,
-                    ext: r.get(6)?,
-                    kind: r.get::<_, Option<String>>(7)?.and_then(|k| kind_from(&k)),
-                    size: r.get::<_, i64>(8)? as u64,
-                    mtime_ns: r.get(9)?,
-                    has_thumb: r.get::<_, i64>(10)? != 0,
-                    missing: r.get::<_, i64>(11)? != 0,
-                    offline: r.get::<_, i64>(12)? != 0,
-                    abs_path: r.get(13)?,
-                    content_hash: r.get(14)?,
-                    tag_ids: Vec::new(),
-                })
-            })?;
-            let mut files = Vec::new();
-            for row in rows {
-                let mut f = row?;
-                f.tag_ids = tag_map.remove(&f.id).unwrap_or_default();
-                files.push(f);
-            }
-            store.files = FileTable::from_persisted(files);
-        }
-        {
+            v
+        };
+        let batches = {
             let mut st = conn.prepare("SELECT batch, ts, action, count, undone, items FROM batches ORDER BY ord")?;
-            store.batches = st
+            let v = st
                 .query_map([], |r| {
                     let items: String = r.get(5)?;
                     Ok(BatchInfo {
@@ -649,8 +686,9 @@ impl Db {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
-        }
-        {
+            v
+        };
+        let op_log = {
             let mut st = conn.prepare(
                 "SELECT batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot, seq FROM op_log ORDER BY seq",
             )?;
@@ -671,23 +709,20 @@ impl Db {
                     ))
                 })?
                 .collect::<Result<_, _>>()?;
-            store.op_log = OpLog::from_persisted(entries);
-        }
-
-        // Everything just read is, by definition, persisted.
-        self.shadow = Shadow::default();
-        let diff = compute_diff(&store, &self.shadow);
-        self.shadow.absorb(&diff, Some(&store));
-        Ok(store)
+            OpLog::from_persisted(entries)
+        };
+        Ok(Small { drives, roots, tags, batches, op_log, counters })
     }
 
-    /// Work out what changed since the last write: O(changed rows) for files
-    /// and the undo log, plus a fingerprint pass over the small tables. Nothing
-    /// is cleared here; see [`Delta::settle`].
+    /// Forget what is known to be persisted (the next delta is a full write).
+    pub(crate) fn reset_shadow(&mut self) {
+        self.shadow = Shadow::default();
+    }
+
+    /// What changed in the small tables and the undo log since the last write.
     pub fn delta(&self, store: &Store) -> Delta {
         let diff = compute_diff(store, &self.shadow);
         Delta {
-            files: diff.files.upserts.iter().filter_map(|&id| store.files.get(id).cloned()).collect(),
             tags: diff.tags.changed.iter().map(|&i| store.tags[i].clone()).collect(),
             drives: diff.drives.changed.iter().map(|&i| store.drives[i].clone()).collect(),
             roots: diff.roots.changed.iter().map(|&i| store.roots[i].clone()).collect(),
@@ -697,165 +732,101 @@ impl Db {
         }
     }
 
-    /// Write a delta in one transaction. On failure nothing is committed and
-    /// nothing is forgotten, so the next attempt retries the same rows. On
-    /// success call [`Delta::settle`] on the store (or use [`Db::save`]).
-    pub fn apply(&mut self, delta: &Delta) -> Result<(), ArkivError> {
+    /// Execute the statements for a delta. Runs inside the caller's
+    /// transaction; call [`Db::absorb`] once that transaction has committed.
+    pub(crate) fn write(&self, delta: &Delta) -> Result<(), ArkivError> {
         if delta.is_empty() {
             return Ok(());
         }
-        let tx = self.conn.transaction()?;
-        {
-            let d = &delta.diff;
-            if let Some(m) = d.meta {
-                let mut st = tx.prepare_cached("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)")?;
-                for (k, v) in ["next_file_id", "next_tag_id", "next_drive_id", "next_root_id"].iter().zip(m) {
-                    st.execute(params![k, v.to_string()])?;
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM drives WHERE id = ?1")?;
-                for id in &d.drives.deleted {
-                    del.execute([id])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO drives(id, uuid, label, mount_path, total_bytes, available_bytes, custom)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )?;
-                for x in &delta.drives {
-                    up.execute(params![
-                        x.id,
-                        x.uuid,
-                        x.label,
-                        x.mount_path,
-                        x.total_bytes.map(|v| v as i64),
-                        x.available_bytes.map(|v| v as i64),
-                        x.custom as i64
-                    ])?;
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM roots WHERE id = ?1")?;
-                for id in &d.roots.deleted {
-                    del.execute([id])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO roots(id, volume_id, rel_path, alias, mounted) VALUES (?1, ?2, ?3, ?4, ?5)",
-                )?;
-                for x in &delta.roots {
-                    up.execute(params![x.id, x.volume_id, x.rel_path, x.alias, x.mounted as i64])?;
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM tags WHERE id = ?1")?;
-                for id in &d.tags.deleted {
-                    del.execute([id])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO tags(id, name, category, color) VALUES (?1, ?2, ?3, ?4)",
-                )?;
-                for x in &delta.tags {
-                    up.execute(params![x.id, x.name, x.category, x.color])?;
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM files WHERE id = ?1")?;
-                let mut del_tags = tx.prepare_cached("DELETE FROM file_tags WHERE file_id = ?1")?;
-                for id in &d.files.removes {
-                    del.execute([id])?;
-                    del_tags.execute([id])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO files(id, volume_id, root_id, rel_path, parent_path, name, ext, kind,
-                        size, mtime_ns, has_thumb, missing, offline, abs_path, content_hash)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-                )?;
-                let mut ins_tag = tx.prepare_cached("INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES (?1, ?2)")?;
-                for f in &delta.files {
-                    up.execute(params![
-                        f.id,
-                        f.volume_id,
-                        f.root_id,
-                        f.rel_path,
-                        f.parent_path,
-                        f.name,
-                        f.ext,
-                        kind_str(f.kind),
-                        f.size as i64,
-                        f.mtime_ns,
-                        f.has_thumb as i64,
-                        f.missing as i64,
-                        f.offline as i64,
-                        f.abs_path,
-                        f.content_hash
-                    ])?;
-                    del_tags.execute([f.id])?;
-                    for t in &f.tag_ids {
-                        ins_tag.execute(params![f.id, t])?;
-                    }
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM batches WHERE batch = ?1")?;
-                for id in &d.batches.deleted {
-                    del.execute([id])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO batches(batch, ord, ts, action, count, undone, items)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )?;
-                for (ord, b) in &delta.batches {
-                    let items = serde_json::to_string(&b.items).map_err(|e| ArkivError::Other(e.to_string()))?;
-                    up.execute(params![b.batch, *ord as i64, b.ts, b.action, b.count as i64, b.undone as i64, items])?;
-                }
-            }
-            {
-                let mut del = tx.prepare_cached("DELETE FROM op_log WHERE seq = ?1")?;
-                for seq in &d.oplog.removed {
-                    del.execute([seq])?;
-                }
-                let mut up = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO op_log(seq, batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                )?;
-                for (seq, e) in &delta.oplog {
-                    let snap = match &e.snapshot {
-                        Some(s) => Some(serde_json::to_string(s).map_err(|e| ArkivError::Other(e.to_string()))?),
-                        None => None,
-                    };
-                    up.execute(params![
-                        *seq,
-                        e.batch,
-                        e.file_id,
-                        e.action,
-                        e.from_abs_path,
-                        e.to_abs_path,
-                        e.ts,
-                        snap
-                    ])?;
-                }
+        let tx = &self.conn;
+        let d = &delta.diff;
+        if let Some(m) = d.meta {
+            let mut st = tx.prepare_cached("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)")?;
+            for (k, v) in ["next_file_id", "next_tag_id", "next_drive_id", "next_root_id"].iter().zip(m) {
+                st.execute(params![k, v.to_string()])?;
             }
         }
-        tx.commit()?;
-        self.shadow.absorb(&delta.diff, None);
+        {
+            let mut del = tx.prepare_cached("DELETE FROM drives WHERE id = ?1")?;
+            for id in &d.drives.deleted {
+                del.execute([id])?;
+            }
+            let mut up = tx.prepare_cached(
+                "INSERT OR REPLACE INTO drives(id, uuid, label, mount_path, total_bytes, available_bytes, custom)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for x in &delta.drives {
+                up.execute(params![
+                    x.id,
+                    x.uuid,
+                    x.label,
+                    x.mount_path,
+                    x.total_bytes.map(|v| v as i64),
+                    x.available_bytes.map(|v| v as i64),
+                    x.custom as i64
+                ])?;
+            }
+        }
+        {
+            let mut del = tx.prepare_cached("DELETE FROM roots WHERE id = ?1")?;
+            for id in &d.roots.deleted {
+                del.execute([id])?;
+            }
+            let mut up = tx.prepare_cached(
+                "INSERT OR REPLACE INTO roots(id, volume_id, rel_path, alias, mounted) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for x in &delta.roots {
+                up.execute(params![x.id, x.volume_id, x.rel_path, x.alias, x.mounted as i64])?;
+            }
+        }
+        {
+            let mut del = tx.prepare_cached("DELETE FROM tags WHERE id = ?1")?;
+            for id in &d.tags.deleted {
+                del.execute([id])?;
+            }
+            let mut up =
+                tx.prepare_cached("INSERT OR REPLACE INTO tags(id, name, category, color) VALUES (?1, ?2, ?3, ?4)")?;
+            for x in &delta.tags {
+                up.execute(params![x.id, x.name, x.category, x.color])?;
+            }
+        }
+        {
+            let mut del = tx.prepare_cached("DELETE FROM batches WHERE batch = ?1")?;
+            for id in &d.batches.deleted {
+                del.execute([id])?;
+            }
+            let mut up = tx.prepare_cached(
+                "INSERT OR REPLACE INTO batches(batch, ord, ts, action, count, undone, items)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (ord, b) in &delta.batches {
+                let items = serde_json::to_string(&b.items).map_err(|e| ArkivError::Other(e.to_string()))?;
+                up.execute(params![b.batch, *ord as i64, b.ts, b.action, b.count as i64, b.undone as i64, items])?;
+            }
+        }
+        {
+            let mut del = tx.prepare_cached("DELETE FROM op_log WHERE seq = ?1")?;
+            for seq in &d.oplog.removed {
+                del.execute([seq])?;
+            }
+            let mut up = tx.prepare_cached(
+                "INSERT OR REPLACE INTO op_log(seq, batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for (seq, e) in &delta.oplog {
+                let snap = match &e.snapshot {
+                    Some(s) => Some(serde_json::to_string(s).map_err(|e| ArkivError::Other(e.to_string()))?),
+                    None => None,
+                };
+                up.execute(params![*seq, e.batch, e.file_id, e.action, e.from_abs_path, e.to_abs_path, e.ts, snap])?;
+            }
+        }
         Ok(())
     }
 
-    /// Write pending changes and settle them. Returns the number of rows written.
-    pub fn save(&mut self, store: &mut Store) -> Result<usize, ArkivError> {
-        let delta = self.delta(store);
-        let n = delta.row_count();
-        self.apply(&delta)?;
-        delta.settle(store);
-        Ok(n)
-    }
-
-    /// Write an entire store (first import of a legacy JSON catalog).
-    pub fn write_all(&mut self, store: &mut Store) -> Result<(), ArkivError> {
-        self.shadow = Shadow::default();
-        store.files.mark_all();
-        store.op_log.mark_all();
-        self.save(store).map(|_| ())
+    /// Record a committed delta as persisted.
+    pub(crate) fn absorb(&mut self, delta: &Delta) {
+        self.shadow.absorb(&delta.diff, None);
     }
 
     /// Re-create the database file with a different key (`None` = plaintext).
@@ -951,4 +922,25 @@ pub fn plaintext_leftovers(dir: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_ci;
+
+    #[test]
+    fn contains_ci_matches_unicode_lowercase_contains() {
+        for (hay, needle) in [
+            ("Holiday.JPG", "day.jpg"),
+            ("ÄPFEL.txt", "äpfel"),
+            ("ÉCOLE", "école"),
+            ("abc", ""),
+            ("ab", "abc"),
+            ("Straße", "straße"),
+            ("\u{212A}elvin", "kelvin"), // Kelvin sign lowercases to ASCII 'k'
+            ("İstanbul", "i̇stanbul"),
+        ] {
+            assert_eq!(contains_ci(hay, needle), hay.to_lowercase().contains(needle), "{hay:?} / {needle:?}");
+        }
+    }
 }
