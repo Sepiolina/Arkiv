@@ -187,6 +187,38 @@ export const safeFolderName = (label: string): string => {
   return s || "_";
 };
 
+/**
+ * Next free id for a browser-preview list: one past the largest id in use.
+ * (Timestamps collide when several rows are created in the same millisecond.)
+ * Uses a loop rather than `Math.max(...ids)`, which overflows the call stack
+ * on large catalogs.
+ */
+export const nextId = (rows: ReadonlyArray<{ id: number }>): number => {
+  let max = 0;
+  for (const r of rows) if (r.id > max) max = r.id;
+  return max + 1;
+};
+
+/**
+ * Add newly discovered files to the browser-preview catalog. Files already
+ * cataloged (same relative path) are skipped; new rows get fresh, unique ids.
+ * O(existing + discovered).
+ */
+export const mergeDiscoveredFiles = (discovered: FileRow[]): number => {
+  const existing = getStoredFiles();
+  const known = new Set(existing.map((f) => f.relPath));
+  let id = nextId(existing);
+  let added = 0;
+  for (const df of discovered) {
+    if (known.has(df.relPath)) continue;
+    known.add(df.relPath);
+    existing.push({ ...df, id: id++ });
+    added++;
+  }
+  saveStoredFiles(existing);
+  return added;
+};
+
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
   if (isTauri()) {
     // In the desktop app the native backend is the only source of truth.
@@ -221,7 +253,7 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const availableBytes = typeof args?.availableBytes === "number" ? args.availableBytes : undefined;
       const drives = getStoredDrives();
       const newDrive: DriveInfo = {
-        id: Date.now(),
+        id: nextId(drives),
         uuid: `vol-${Math.random().toString(36).substring(2, 9)}`,
         label,
         mountPath,
@@ -249,7 +281,7 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const drives = getStoredDrives();
       const roots = getStoredRoots();
       const newRoot: Root = {
-        id: Date.now(),
+        id: nextId(roots),
         volumeId: drives.length > 0 ? drives[0].id : 1,
         relPath: path,
         alias: path.split("/").filter(Boolean).pop() || path,
@@ -407,7 +439,7 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const tags = getStoredTags();
       // Date.now() alone collides when two tags are created within the same
       // millisecond (bulk creation), so always go past every existing id.
-      const id = Math.max(Date.now(), ...tags.map((t) => t.id + 1));
+      const id = Math.max(Date.now(), nextId(tags));
       const newTag: Tag = {
         id,
         name,
@@ -1594,7 +1626,7 @@ export const pickLocalDirectory = async (
               const parts = entry.name.split(".");
               const ext = parts.length > 1 ? parts.pop() || null : null;
               discoveredFiles.push({
-                id: Date.now() + discoveredFiles.length + Math.floor(Math.random() * 1000),
+                id: 0, // assigned by mergeDiscoveredFiles
                 volumeId: 1,
                 relPath: entryRel,
                 parentPath: currentRel || "/",
@@ -1636,14 +1668,7 @@ export const pickLocalDirectory = async (
           current: "Writing to catalog...",
           phase: "indexing",
         });
-        const existing = getStoredFiles();
-        const merged = [...existing];
-        for (const df of discoveredFiles) {
-          if (!merged.some((f) => f.relPath === df.relPath)) {
-            merged.push(df);
-          }
-        }
-        saveStoredFiles(merged);
+        mergeDiscoveredFiles(discoveredFiles);
       }
 
       onProgress?.({
@@ -1709,7 +1734,7 @@ export const indexFilesFromInput = (
     const parentPath = relPath.includes("/") ? relPath.substring(0, relPath.lastIndexOf("/")) : "/";
 
     discoveredFiles.push({
-      id: Date.now() + i,
+      id: 0, // assigned by mergeDiscoveredFiles
       volumeId: 1,
       relPath,
       parentPath,
@@ -1724,14 +1749,7 @@ export const indexFilesFromInput = (
     });
   }
 
-  const existing = getStoredFiles();
-  const merged = [...existing];
-  for (const df of discoveredFiles) {
-    if (!merged.some((f) => f.relPath === df.relPath)) {
-      merged.push(df);
-    }
-  }
-  saveStoredFiles(merged);
+  mergeDiscoveredFiles(discoveredFiles);
 
   return { count: discoveredFiles.length, totalSize };
 };
@@ -1975,8 +1993,9 @@ export const verifyDirectory = async (
   return record;
 };
 
-export const compareFolders = (pathA: string, pathB: string) =>
-  invoke<CompareResult>("compare_folders", { pathA, pathB });
+/** `verifyContents` (desktop only): also read files whose size and modified time match. */
+export const compareFolders = (pathA: string, pathB: string, verifyContents = false) =>
+  invoke<CompareResult>("compare_folders", { pathA, pathB, verifyContents });
 export const compare_folders = compareFolders;
 
 export const getConfig = () => invoke<Config>("get_config");

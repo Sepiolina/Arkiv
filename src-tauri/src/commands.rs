@@ -328,8 +328,10 @@ pub fn verify_root(root_id: i64) -> CmdResult<VerifyReport> {
 }
 
 #[tauri::command(async)]
-pub fn compare_folders(path_a: String, path_b: String) -> CmdResult<CompareResult> {
-    core::compare_directories(path_a.trim(), path_b.trim())
+/// `verify_contents`: also compare files whose size and modified time match
+/// (slower: reads them). Omitted by older frontends = fast mode.
+pub fn compare_folders(path_a: String, path_b: String, verify_contents: Option<bool>) -> CmdResult<CompareResult> {
+    core::compare_directories_with(path_a.trim(), path_b.trim(), verify_contents.unwrap_or(false))
 }
 
 // ==================== Settings ====================

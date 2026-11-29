@@ -37,6 +37,12 @@
   ```
 - Support large tag volumes (thousands of tags) via virtualized or paginated lists, real-time search, and batch selection tools.
 
+### Catalog Mutations (Rust)
+- Change files and the undo log **only** through `FileTable` / `OpLog` methods (`get_mut`, `at_mut`, `push`, `retain`, `update_where`, `update_ids`, `remove_ids`). They record which rows changed; that record is what gets saved. There is deliberately no `DerefMut`, so a bypass does not compile.
+- Look rows up with `s.files.get(id)` / `s.files.index_of(id)` (O(1)), never `s.files.iter().find(|f| f.id == id)` inside a loop.
+- Do not change a row's `id` through `get_mut` / `at_mut`; use `replace_at`.
+- Prefer not touching rows that did not change (check first, then `get_mut`), so saves stay small.
+
 ### Folder Comparison
 - Normalize paths before diffing (handle Windows backslashes `\` and Unix slashes `/`).
 - Compare relative paths from the respective root folders to detect `identical`, `modified`, `only_in_a`, and `only_in_b`.

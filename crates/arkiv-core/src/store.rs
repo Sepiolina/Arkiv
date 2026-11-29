@@ -27,9 +27,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::error::ArkivError;
-use crate::organize::{BatchInfo, OpLogEntry};
+use crate::organize::BatchInfo;
 use crate::persist::{self, Db, Probe};
-use crate::query::FileRow;
+use crate::table::{FileTable, OpLog};
 use crate::tags::Tag;
 use crate::volume::{DriveInfo, Root};
 use crate::walk::{is_within, path_key};
@@ -45,9 +45,9 @@ pub struct Store {
     pub version: u32,
     pub drives: Vec<DriveInfo>,
     pub roots: Vec<Root>,
-    pub files: Vec<FileRow>,
+    pub files: FileTable,
     pub tags: Vec<Tag>,
-    pub op_log: Vec<OpLogEntry>,
+    pub op_log: OpLog,
     pub batches: Vec<BatchInfo>,
     pub next_file_id: i64,
     pub next_tag_id: i64,
@@ -68,15 +68,10 @@ fn bump(counter: &mut i64, existing_max: i64) -> i64 {
 }
 
 impl Store {
+    /// O(1): the tables track the highest id they have ever held.
     pub fn alloc_file_id(&mut self) -> i64 {
-        let max = self.files.iter().map(|f| f.id).max().unwrap_or(0);
-        let max_log = self
-            .op_log
-            .iter()
-            .filter_map(|e| e.snapshot.as_ref().map(|s| s.id))
-            .max()
-            .unwrap_or(0);
-        bump(&mut self.next_file_id, max.max(max_log))
+        let max = self.files.max_id().max(self.op_log.max_snapshot_id());
+        bump(&mut self.next_file_id, max)
     }
 
     pub fn alloc_tag_id(&mut self) -> i64 {
@@ -95,7 +90,7 @@ impl Store {
     }
 
     pub fn file_index(&self, id: i64) -> Option<usize> {
-        self.files.iter().position(|f| f.id == id)
+        self.files.index_of(id)
     }
 
     pub fn drive(&self, id: i64) -> Option<&DriveInfo> {
@@ -217,7 +212,7 @@ fn import_legacy_json(db: &mut Db, json: &Path) -> Option<Store> {
     match serde_json::from_slice::<Store>(&bytes) {
         Ok(mut s) => {
             s.version = STORE_VERSION;
-            if db.write_all(&s).is_err() {
+            if db.write_all(&mut s).is_err() {
                 return None;
             }
             let migrated = json.with_file_name(LEGACY_MIGRATED);
@@ -359,9 +354,18 @@ pub fn flush() {
             None => return,
         }
     };
-    if let Err(e) = db.apply(delta) {
-        eprintln!("[arkiv] failed to save catalog: {}", e);
-        DIRTY.store(true, Ordering::SeqCst);
+    match db.apply(&delta) {
+        // Forget only what was written; edits made meanwhile stay pending.
+        // (`WRITE_LOCK` is held, so the store cannot have been swapped out.)
+        Ok(()) => {
+            if let Some(s) = lock(&STORE).as_mut() {
+                delta.settle(s);
+            }
+        }
+        Err(e) => {
+            eprintln!("[arkiv] failed to save catalog: {}", e);
+            DIRTY.store(true, Ordering::SeqCst);
+        }
     }
 }
 

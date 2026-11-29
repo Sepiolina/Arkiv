@@ -8,10 +8,14 @@
 //!
 //! The in-memory [`Store`] stays the working set that queries run against.
 //! This module is the durable copy: it loads the working set and, on every
-//! flush, writes **only the rows that changed** in one transaction. Changes
-//! are found by comparing a 128-bit fingerprint of every row against what was
-//! last persisted (the "shadow"), so the rest of the engine does not need to
-//! know about the database.
+//! flush, writes **only the rows that changed** in one transaction.
+//!
+//! * Files and the undo log (the large tables) record their own changes at
+//!   the mutation sites ([`crate::table`]), so a save costs O(changed rows)
+//!   regardless of catalog size.
+//! * The small tables (drives, roots, tags, batches; hundreds of rows at most)
+//!   are compared by a 128-bit fingerprint per row against what was last
+//!   persisted (the "shadow").
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -26,6 +30,7 @@ use crate::error::ArkivError;
 use crate::organize::{BatchInfo, BatchMoveRecord, OpLogEntry};
 use crate::query::{FileRow, Kind};
 use crate::store::Store;
+use crate::table::{FileChanges, FileTable, OpLog, OpLogChanges};
 use crate::tags::Tag;
 use crate::volume::{DriveInfo, Root};
 
@@ -264,28 +269,6 @@ fn kind_from(s: &str) -> Option<Kind> {
     })
 }
 
-fn file_fp(f: &FileRow, b: &mut Vec<u8>) -> u128 {
-    b.clear();
-    w_i64(b, f.id);
-    w_i64(b, f.volume_id);
-    w_i64(b, f.root_id);
-    w_str(b, &f.rel_path);
-    w_str(b, &f.parent_path);
-    w_str(b, &f.name);
-    w_opt(b, &f.ext);
-    w_str(b, kind_str(f.kind).unwrap_or(""));
-    w_i64(b, f.size as i64);
-    w_i64(b, f.mtime_ns);
-    b.extend_from_slice(&[f.has_thumb as u8, f.missing as u8, f.offline as u8]);
-    w_str(b, &f.abs_path);
-    w_opt(b, &f.content_hash);
-    w_i64(b, f.tag_ids.len() as i64);
-    for t in &f.tag_ids {
-        w_i64(b, *t);
-    }
-    fp(b)
-}
-
 fn tag_fp(t: &Tag, b: &mut Vec<u8>) -> u128 {
     b.clear();
     w_i64(b, t.id);
@@ -334,35 +317,13 @@ fn batch_fp(bi: &BatchInfo, ord: usize, b: &mut Vec<u8>) -> u128 {
     fp(b)
 }
 
-fn oplog_fp(e: &OpLogEntry, b: &mut Vec<u8>) -> u128 {
-    b.clear();
-    w_str(b, &e.batch);
-    w_i64(b, e.file_id);
-    w_str(b, &e.action);
-    w_str(b, &e.from_abs_path);
-    w_str(b, &e.to_abs_path);
-    w_i64(b, e.ts);
-    match &e.snapshot {
-        Some(s) => {
-            b.push(1);
-            let mut inner = Vec::new();
-            let h = file_fp(s, &mut inner);
-            b.extend_from_slice(&h.to_le_bytes());
-        }
-        None => b.push(0),
-    }
-    fp(b)
-}
-
 /// What is currently persisted, as fingerprints.
 #[derive(Default)]
 pub struct Shadow {
-    files: HashMap<i64, u128>,
     tags: HashMap<i64, u128>,
     drives: HashMap<i64, u128>,
     roots: HashMap<i64, u128>,
     batches: HashMap<String, u128>,
-    op_log: Vec<u128>,
     meta: Option<[i64; 4]>,
 }
 
@@ -409,15 +370,12 @@ fn diff_by_key<T, K: Eq + Hash + Clone>(
 }
 
 struct Diff {
-    files: KeyDiff<i64>,
+    files: FileChanges,
     tags: KeyDiff<i64>,
     drives: KeyDiff<i64>,
     roots: KeyDiff<i64>,
     batches: KeyDiff<String>,
-    oplog_changed: Vec<usize>,
-    oplog_fps: Vec<(usize, u128)>,
-    oplog_len: usize,
-    oplog_old_len: usize,
+    oplog: OpLogChanges,
     meta: Option<[i64; 4]>,
 }
 
@@ -426,7 +384,7 @@ fn meta_of(s: &Store) -> [i64; 4] {
 }
 
 fn compute_diff(store: &Store, shadow: &Shadow) -> Diff {
-    let files = diff_by_key(&store.files, &shadow.files, |_, f| f.id, |_, f, b| file_fp(f, b));
+    let files = store.files.pending();
     let tags = diff_by_key(&store.tags, &shadow.tags, |_, t| t.id, |_, t, b| tag_fp(t, b));
     let drives = diff_by_key(&store.drives, &shadow.drives, |_, d| d.id, |_, d, b| drive_fp(d, b));
     let roots = diff_by_key(&store.roots, &shadow.roots, |_, r| r.id, |_, r, b| root_fp(r, b));
@@ -436,16 +394,6 @@ fn compute_diff(store: &Store, shadow: &Shadow) -> Diff {
         |_, b| b.batch.clone(),
         |i, bi, b| batch_fp(bi, i, b),
     );
-    let mut buf = Vec::with_capacity(512);
-    let mut oplog_changed = Vec::new();
-    let mut oplog_fps = Vec::new();
-    for (i, e) in store.op_log.iter().enumerate() {
-        let f = oplog_fp(e, &mut buf);
-        if shadow.op_log.get(i) != Some(&f) {
-            oplog_changed.push(i);
-            oplog_fps.push((i, f));
-        }
-    }
     let m = meta_of(store);
     Diff {
         files,
@@ -453,22 +401,13 @@ fn compute_diff(store: &Store, shadow: &Shadow) -> Diff {
         drives,
         roots,
         batches,
-        oplog_changed,
-        oplog_fps,
-        oplog_len: store.op_log.len(),
-        oplog_old_len: shadow.op_log.len(),
+        oplog: store.op_log.pending(),
         meta: if shadow.meta == Some(m) { None } else { Some(m) },
     }
 }
 
 impl Shadow {
     fn absorb(&mut self, d: &Diff, store: Option<&Store>) {
-        for (k, f) in &d.files.fps {
-            self.files.insert(*k, *f);
-        }
-        for k in &d.files.deleted {
-            self.files.remove(k);
-        }
         for (k, f) in &d.tags.fps {
             self.tags.insert(*k, *f);
         }
@@ -493,11 +432,6 @@ impl Shadow {
         for k in &d.batches.deleted {
             self.batches.remove(k);
         }
-        self.op_log.truncate(d.oplog_len);
-        self.op_log.resize(d.oplog_len, 0);
-        for (i, f) in &d.oplog_fps {
-            self.op_log[*i] = *f;
-        }
         if let Some(m) = d.meta {
             self.meta = Some(m);
         } else if let Some(s) = store {
@@ -515,14 +449,13 @@ pub struct Delta {
     drives: Vec<DriveInfo>,
     roots: Vec<Root>,
     batches: Vec<(usize, BatchInfo)>,
-    oplog: Vec<(usize, OpLogEntry)>,
+    oplog: Vec<(i64, OpLogEntry)>,
 }
 
 impl Delta {
     pub fn is_empty(&self) -> bool {
         let d = &self.diff;
-        d.files.changed.is_empty()
-            && d.files.deleted.is_empty()
+        d.files.is_empty()
             && d.tags.changed.is_empty()
             && d.tags.deleted.is_empty()
             && d.drives.changed.is_empty()
@@ -531,16 +464,22 @@ impl Delta {
             && d.roots.deleted.is_empty()
             && d.batches.changed.is_empty()
             && d.batches.deleted.is_empty()
-            && d.oplog_changed.is_empty()
-            && d.oplog_len == d.oplog_old_len
+            && d.oplog.is_empty()
             && d.meta.is_none()
+    }
+
+    /// After a successful [`Db::apply`]: forget the file and undo-log changes
+    /// this delta wrote. Changes made since the delta was taken stay pending.
+    pub fn settle(&self, store: &mut Store) {
+        store.files.settle(&self.diff.files);
+        store.op_log.settle(&self.diff.oplog);
     }
 
     /// Number of changed or removed rows (for logging and tests).
     pub fn row_count(&self) -> usize {
         let d = &self.diff;
-        d.files.changed.len()
-            + d.files.deleted.len()
+        d.files.upserts.len()
+            + d.files.removes.len()
             + d.tags.changed.len()
             + d.tags.deleted.len()
             + d.drives.changed.len()
@@ -549,7 +488,8 @@ impl Delta {
             + d.roots.deleted.len()
             + d.batches.changed.len()
             + d.batches.deleted.len()
-            + d.oplog_changed.len()
+            + d.oplog.added.len()
+            + d.oplog.removed.len()
     }
 }
 
@@ -692,7 +632,7 @@ impl Db {
                 f.tag_ids = tag_map.remove(&f.id).unwrap_or_default();
                 files.push(f);
             }
-            store.files = files;
+            store.files = FileTable::from_persisted(files);
         }
         {
             let mut st = conn.prepare("SELECT batch, ts, action, count, undone, items FROM batches ORDER BY ord")?;
@@ -712,22 +652,26 @@ impl Db {
         }
         {
             let mut st = conn.prepare(
-                "SELECT batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot FROM op_log ORDER BY seq",
+                "SELECT batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot, seq FROM op_log ORDER BY seq",
             )?;
-            store.op_log = st
+            let entries: Vec<(i64, OpLogEntry)> = st
                 .query_map([], |r| {
                     let snap: Option<String> = r.get(6)?;
-                    Ok(OpLogEntry {
-                        batch: r.get(0)?,
-                        file_id: r.get(1)?,
-                        action: r.get(2)?,
-                        from_abs_path: r.get(3)?,
-                        to_abs_path: r.get(4)?,
-                        ts: r.get(5)?,
-                        snapshot: snap.and_then(|s| serde_json::from_str::<FileRow>(&s).ok()),
-                    })
+                    Ok((
+                        r.get::<_, i64>(7)?,
+                        OpLogEntry {
+                            batch: r.get(0)?,
+                            file_id: r.get(1)?,
+                            action: r.get(2)?,
+                            from_abs_path: r.get(3)?,
+                            to_abs_path: r.get(4)?,
+                            ts: r.get(5)?,
+                            snapshot: snap.and_then(|s| serde_json::from_str::<FileRow>(&s).ok()),
+                        },
+                    ))
                 })?
                 .collect::<Result<_, _>>()?;
+            store.op_log = OpLog::from_persisted(entries);
         }
 
         // Everything just read is, by definition, persisted.
@@ -737,24 +681,26 @@ impl Db {
         Ok(store)
     }
 
-    /// Work out what changed since the last write. Cheap on the disk side; the
-    /// cost is hashing every row once (about 0.3 µs each).
+    /// Work out what changed since the last write: O(changed rows) for files
+    /// and the undo log, plus a fingerprint pass over the small tables. Nothing
+    /// is cleared here; see [`Delta::settle`].
     pub fn delta(&self, store: &Store) -> Delta {
         let diff = compute_diff(store, &self.shadow);
         Delta {
-            files: diff.files.changed.iter().map(|&i| store.files[i].clone()).collect(),
+            files: diff.files.upserts.iter().filter_map(|&id| store.files.get(id).cloned()).collect(),
             tags: diff.tags.changed.iter().map(|&i| store.tags[i].clone()).collect(),
             drives: diff.drives.changed.iter().map(|&i| store.drives[i].clone()).collect(),
             roots: diff.roots.changed.iter().map(|&i| store.roots[i].clone()).collect(),
             batches: diff.batches.changed.iter().map(|&i| (i, store.batches[i].clone())).collect(),
-            oplog: diff.oplog_changed.iter().map(|&i| (i, store.op_log[i].clone())).collect(),
+            oplog: diff.oplog.added.iter().map(|&(i, seq)| (seq, store.op_log[i].clone())).collect(),
             diff,
         }
     }
 
     /// Write a delta in one transaction. On failure nothing is committed and
-    /// the shadow is untouched, so the next attempt retries the same rows.
-    pub fn apply(&mut self, delta: Delta) -> Result<(), ArkivError> {
+    /// nothing is forgotten, so the next attempt retries the same rows. On
+    /// success call [`Delta::settle`] on the store (or use [`Db::save`]).
+    pub fn apply(&mut self, delta: &Delta) -> Result<(), ArkivError> {
         if delta.is_empty() {
             return Ok(());
         }
@@ -815,7 +761,7 @@ impl Db {
             {
                 let mut del = tx.prepare_cached("DELETE FROM files WHERE id = ?1")?;
                 let mut del_tags = tx.prepare_cached("DELETE FROM file_tags WHERE file_id = ?1")?;
-                for id in &d.files.deleted {
+                for id in &d.files.removes {
                     del.execute([id])?;
                     del_tags.execute([id])?;
                 }
@@ -864,8 +810,9 @@ impl Db {
                 }
             }
             {
-                if d.oplog_len < d.oplog_old_len {
-                    tx.execute("DELETE FROM op_log WHERE seq >= ?1", [d.oplog_len as i64])?;
+                let mut del = tx.prepare_cached("DELETE FROM op_log WHERE seq = ?1")?;
+                for seq in &d.oplog.removed {
+                    del.execute([seq])?;
                 }
                 let mut up = tx.prepare_cached(
                     "INSERT OR REPLACE INTO op_log(seq, batch, file_id, action, from_abs_path, to_abs_path, ts, snapshot)
@@ -877,7 +824,7 @@ impl Db {
                         None => None,
                     };
                     up.execute(params![
-                        *seq as i64,
+                        *seq,
                         e.batch,
                         e.file_id,
                         e.action,
@@ -894,11 +841,21 @@ impl Db {
         Ok(())
     }
 
-    /// Write an entire store (first import of a legacy JSON catalog).
-    pub fn write_all(&mut self, store: &Store) -> Result<(), ArkivError> {
-        self.shadow = Shadow::default();
+    /// Write pending changes and settle them. Returns the number of rows written.
+    pub fn save(&mut self, store: &mut Store) -> Result<usize, ArkivError> {
         let delta = self.delta(store);
-        self.apply(delta)
+        let n = delta.row_count();
+        self.apply(&delta)?;
+        delta.settle(store);
+        Ok(n)
+    }
+
+    /// Write an entire store (first import of a legacy JSON catalog).
+    pub fn write_all(&mut self, store: &mut Store) -> Result<(), ArkivError> {
+        self.shadow = Shadow::default();
+        store.files.mark_all();
+        store.op_log.mark_all();
+        self.save(store).map(|_| ())
     }
 
     /// Re-create the database file with a different key (`None` = plaintext).

@@ -500,7 +500,7 @@ pub fn create_new_archive(
     let rows = crate::store::with_store(|s| {
         file_ids
             .iter()
-            .filter_map(|id| s.files.iter().find(|f| f.id == *id).cloned())
+            .filter_map(|id| s.files.get(*id).cloned())
             .collect::<Vec<_>>()
     });
     if rows.is_empty() {

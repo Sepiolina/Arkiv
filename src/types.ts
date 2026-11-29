@@ -30,6 +30,8 @@ export interface CompareResult {
   pathB: string;
   summary: CompareSummary;
   items: CompareItem[];
+  /** Same-size files were also compared by content (desktop "Verify contents"). */
+  verifiedContents?: boolean;
 }
 
 export interface FileRow {

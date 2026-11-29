@@ -111,15 +111,11 @@ pub fn verify_root_files(root_id: i64) -> Result<VerifyReport, ArkivError> {
     if !baselines.is_empty() || !missing.is_empty() {
         with_store_mut(|s| {
             for (id, h) in &baselines {
-                if let Some(f) = s.files.iter_mut().find(|f| f.id == *id) {
+                if let Some(f) = s.files.get_mut(*id) {
                     f.content_hash = Some(h.clone());
                 }
             }
-            for id in &missing {
-                if let Some(f) = s.files.iter_mut().find(|f| f.id == *id) {
-                    f.missing = true;
-                }
-            }
+            s.files.update_ids(&missing, |f| f.missing = true);
         });
     }
 

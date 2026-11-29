@@ -167,7 +167,7 @@ pub fn determine_kind(ext: &str) -> Kind {
 
 /// Snapshot of the catalog (used by the CLI and diagnostics).
 pub fn get_catalog_files() -> Vec<FileRow> {
-    with_store(|s| s.files.clone())
+    with_store(|s| s.files.to_vec())
 }
 
 /// Kept for API compatibility: inserts/updates rows keyed by absolute path.
@@ -182,8 +182,8 @@ pub fn add_scanned_files_to_catalog(new_files: Vec<FileRow>) {
         for mut nf in new_files {
             if let Some(&i) = index.get(&nf.abs_path) {
                 nf.id = s.files[i].id;
-                nf.tag_ids = std::mem::take(&mut s.files[i].tag_ids);
-                s.files[i] = nf;
+                nf.tag_ids = std::mem::take(&mut s.files.at_mut(i).tag_ids);
+                s.files.replace_at(i, nf);
             } else {
                 nf.id = s.alloc_file_id();
                 index.insert(nf.abs_path.clone(), s.files.len());
@@ -439,6 +439,11 @@ struct DupCandidate {
 ///
 /// Only files that share a size are read; large files are first compared by a
 /// partial fingerprint. Computed hashes are cached in the catalog.
+///
+/// All groups are returned in one page (`cursor` is always `None`). This is
+/// deliberate: the Duplicates view computes the wasted-space total, the text
+/// filter and its alternative sort orders over the full list, which would be
+/// silently wrong over a partial page. The parameter is kept for API stability.
 pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
     let online = online_volumes();
 
@@ -525,13 +530,11 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
 
     if !new_hashes.is_empty() {
         with_store_mut(|s| {
-            let idx: HashMap<i64, usize> =
-                s.files.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
             for (id, size, mtime, h) in &new_hashes {
-                if let Some(&i) = idx.get(id) {
-                    let f = &mut s.files[i];
-                    // Only cache if the file did not change meanwhile.
-                    if f.size == *size && f.mtime_ns == *mtime {
+                // Only cache if the file did not change meanwhile.
+                let unchanged = s.files.get(*id).map(|f| f.size == *size && f.mtime_ns == *mtime);
+                if unchanged == Some(true) {
+                    if let Some(f) = s.files.get_mut(*id) {
                         f.content_hash = Some(h.clone());
                     }
                 }
@@ -613,7 +616,7 @@ pub fn calculate_stats() -> Stats {
 }
 
 fn file_path_by_id(file_id: i64) -> Result<PathBuf, String> {
-    let p = with_store(|s| s.files.iter().find(|f| f.id == file_id).map(|f| f.abs_path.clone()))
+    let p = with_store(|s| s.files.get(file_id).map(|f| f.abs_path.clone()))
         .ok_or_else(|| format!("File #{} is not in the catalog", file_id))?;
     let path = PathBuf::from(p);
     if !path.exists() {

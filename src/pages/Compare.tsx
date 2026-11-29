@@ -25,6 +25,7 @@ import {
   compareFolders,
   getStoredFiles,
   indexFilesFromInput,
+  isTauri,
   listDrives,
   listRoots,
   pickLocalDirectory,
@@ -39,6 +40,8 @@ export const Compare: React.FC = () => {
   const [folderA, setFolderA] = useState("");
   const [folderB, setFolderB] = useState("");
   const [comparing, setComparing] = useState(false);
+  // Desktop only: also read files whose size and modified time already match.
+  const [verifyContents, setVerifyContents] = useState(false);
   const [result, setResult] = useState<CompareResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<"all" | DiffStatus>("all");
@@ -174,7 +177,7 @@ export const Compare: React.FC = () => {
     setError(null);
     setActionNotice(null);
     try {
-      const res = await compareFolders(folderA.trim(), folderB.trim());
+      const res = await compareFolders(folderA.trim(), folderB.trim(), verifyContents);
       setResult(res);
     } catch (err) {
       setError(`Comparison failed: ${String(err)}`);
@@ -190,7 +193,7 @@ export const Compare: React.FC = () => {
     setFolderB(nextB);
     if (result) {
       setComparing(true);
-      compareFolders(nextA.trim(), nextB.trim())
+      compareFolders(nextA.trim(), nextB.trim(), verifyContents)
         .then(setResult)
         .catch((err) => setError(String(err)))
         .finally(() => setComparing(false));
@@ -640,7 +643,22 @@ export const Compare: React.FC = () => {
           </div>
 
           {/* Action Row & Comparison Trigger */}
-          <div className="flex items-center justify-end pt-3 border-t border-neutral-800/80">
+          <div className="flex items-center justify-end gap-4 pt-3 border-t border-neutral-800/80">
+            {isTauri() && (
+              <label
+                className="flex items-center gap-2 text-xs text-neutral-400 cursor-pointer select-none"
+                title="Also compare the contents of files whose size and modified time match. Finds edits that kept both, but reads every same-size file."
+              >
+                <input
+                  type="checkbox"
+                  id="chk-verify-contents"
+                  checked={verifyContents}
+                  onChange={(e) => setVerifyContents(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-neutral-700 bg-neutral-800 text-emerald-500 focus:ring-0 focus:ring-offset-0"
+                />
+                <span>Verify contents (slower)</span>
+              </label>
+            )}
             <button
               type="button"
               id="btn-run-compare"

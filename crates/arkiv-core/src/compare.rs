@@ -46,6 +46,10 @@ pub struct CompareResult {
     pub path_b: String,
     pub summary: CompareSummary,
     pub items: Vec<CompareItem>,
+    /// True when files with equal size and modified time were also compared
+    /// by content ([`compare_directories_with`] with `verify_contents`).
+    #[serde(default)]
+    pub verified_contents: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -156,9 +160,25 @@ fn fast_compare_files(path_a: &Path, path_b: &Path, size: u64) -> (bool, Option<
 }
 
 /// Compare two directory paths on disk and categorize differences.
+///
+/// Fast mode: files with equal size *and* equal modified time are treated as
+/// identical without reading them (what sync tools do by default). Use
+/// [`compare_directories_with`] with `verify_contents = true` to compare those
+/// by content too.
 pub fn compare_directories<P1: AsRef<Path>, P2: AsRef<Path>>(
     dir_a: P1,
     dir_b: P2,
+) -> Result<CompareResult, String> {
+    compare_directories_with(dir_a, dir_b, false)
+}
+
+/// Like [`compare_directories`]. With `verify_contents`, every pair of
+/// same-size files is compared by content (head/tail check first, then
+/// BLAKE3), so edits that keep both size and timestamp are found as well.
+pub fn compare_directories_with<P1: AsRef<Path>, P2: AsRef<Path>>(
+    dir_a: P1,
+    dir_b: P2,
+    verify_contents: bool,
 ) -> Result<CompareResult, String> {
     let p_a = dir_a.as_ref();
     let p_b = dir_b.as_ref();
@@ -196,12 +216,12 @@ pub fn compare_directories<P1: AsRef<Path>, P2: AsRef<Path>>(
                 let (status, hash_a, hash_b) = if fa.size != fb.size {
                     modified_count += 1;
                     (DiffStatus::Modified, None, None)
-                } else if fa.size == 0 || fa.mtime == fb.mtime {
-                    // Identical size and timestamp -> Identical
+                } else if fa.size == 0 || (!verify_contents && fa.mtime == fb.mtime) {
+                    // Identical size and timestamp -> Identical (fast mode)
                     identical_count += 1;
                     (DiffStatus::Identical, None, None)
                 } else {
-                    // Same size but different timestamp -> fast compare
+                    // Same size and (different timestamp or verifying) -> content compare
                     let (is_same, ha, hb) = fast_compare_files(&fa.full_path, &fb.full_path, fa.size);
                     if is_same {
                         identical_count += 1;
@@ -259,6 +279,7 @@ pub fn compare_directories<P1: AsRef<Path>, P2: AsRef<Path>>(
     items.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
     Ok(CompareResult {
+        verified_contents: verify_contents,
         path_a: p_a.to_string_lossy().to_string(),
         path_b: p_b.to_string_lossy().to_string(),
         summary: CompareSummary {
@@ -327,6 +348,33 @@ mod tests {
         let mut sorted = paths.clone();
         sorted.sort();
         assert_eq!(paths, sorted);
+    }
+
+    #[test]
+    fn verify_contents_finds_edits_that_keep_size_and_timestamp() {
+        let t = tempdir().unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("doc.txt"), b"version-1").unwrap();
+        fs::write(b.join("doc.txt"), b"version-2").unwrap();
+        fs::write(a.join("same.txt"), b"unchanged").unwrap();
+        fs::write(b.join("same.txt"), b"unchanged").unwrap();
+        // Give both copies the exact same modified time.
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for p in [a.join("doc.txt"), b.join("doc.txt"), a.join("same.txt"), b.join("same.txt")] {
+            fs::File::options().write(true).open(&p).unwrap().set_modified(when).unwrap();
+        }
+
+        let fast = compare_directories(&a, &b).unwrap();
+        assert_eq!(fast.summary.identical, 2, "fast mode trusts size + timestamp");
+        assert!(!fast.verified_contents);
+
+        let deep = compare_directories_with(&a, &b, true).unwrap();
+        assert!(deep.verified_contents);
+        let status = |rel: &str| deep.items.iter().find(|i| i.rel_path == rel).unwrap().status;
+        assert_eq!(status("doc.txt"), DiffStatus::Modified);
+        assert_eq!(status("same.txt"), DiffStatus::Identical);
     }
 
     #[test]

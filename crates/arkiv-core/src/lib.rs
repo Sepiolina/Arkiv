@@ -7,6 +7,7 @@ pub mod query;
 pub mod scan;
 pub mod persist;
 pub mod store;
+pub mod table;
 pub mod tags;
 pub mod thumbs;
 pub mod verify;
@@ -17,7 +18,7 @@ pub use archive::{
     create_archive_from_dir, create_archive_from_files, create_new_archive, extract_archive,
     extract_existing_archive,
 };
-pub use compare::{compare_directories, CompareItem, CompareResult, CompareSummary, DiffStatus};
+pub use compare::{compare_directories, compare_directories_with, CompareItem, CompareResult, CompareSummary, DiffStatus};
 pub use config::{
     default_app_data_dir, determine_data_dir, get_app_config, get_app_home_dir,
     get_exempted_scan_paths, get_storage_info, is_path_exempted, set_app_config, Config,
@@ -44,6 +45,7 @@ pub use tags::{
     create_new_tag, delete_existing_tag, list_all_tags, tag_file_ids, untag_file_ids,
     update_existing_tag, Tag,
 };
+pub use table::{FileChanges, FileTable, OpLog, OpLogChanges};
 pub use thumbs::{
     generate_thumbnail, is_supported_image, ThumbnailConfig, ThumbnailError, ThumbnailResult,
 };

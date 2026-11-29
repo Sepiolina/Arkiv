@@ -274,7 +274,8 @@ pub fn scan_root_into_catalog(
             .enumerate()
             .map(|(i, f)| (path_key(Path::new(&f.abs_path)), i))
             .collect();
-        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        // Ids of catalog rows found by this scan.
+        let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
 
         for sc in found {
             let key = path_key(&sc.abs);
@@ -285,10 +286,29 @@ pub fn scan_root_into_catalog(
             };
             let ext = Path::new(&sc.name).extension().map(|e| e.to_string_lossy().to_string());
             let kind = ext.as_deref().map(determine_kind);
+            let abs = sc.abs.to_string_lossy().to_string();
+            let parent = parent_of_rel(&rel);
 
             if let Some(&i) = index.get(&key) {
-                let f = &mut s.files[i];
-                if f.size != sc.size || f.mtime_ns != sc.mtime_ns {
+                let cur = &s.files[i];
+                seen.insert(cur.id);
+                let content_changed = cur.size != sc.size || cur.mtime_ns != sc.mtime_ns;
+                let unchanged = !content_changed
+                    && !cur.missing
+                    && cur.name == sc.name
+                    && cur.ext == ext
+                    && cur.kind == kind
+                    && cur.volume_id == volume_id
+                    && cur.root_id == root.id
+                    && cur.parent_path == parent
+                    && cur.rel_path == rel
+                    && cur.abs_path == abs;
+                if unchanged {
+                    // Untouched rows are not rewritten on the next save.
+                    continue;
+                }
+                let f = s.files.at_mut(i);
+                if content_changed {
                     f.content_hash = None;
                     summary.updated += 1;
                 }
@@ -298,18 +318,17 @@ pub fn scan_root_into_catalog(
                 f.ext = ext;
                 f.kind = kind;
                 f.volume_id = volume_id;
-                f.parent_path = parent_of_rel(&rel);
+                f.parent_path = parent;
                 f.rel_path = rel;
-                f.abs_path = sc.abs.to_string_lossy().to_string();
+                f.abs_path = abs;
                 f.root_id = root.id;
                 f.missing = false;
-                seen.insert(i);
             } else {
                 let id = s.alloc_file_id();
-                s.files.push(FileRow {
+                let i = s.files.push(FileRow {
                     id,
                     volume_id,
-                    parent_path: parent_of_rel(&rel),
+                    parent_path: parent,
                     rel_path: rel,
                     name: sc.name,
                     ext,
@@ -320,28 +339,22 @@ pub fn scan_root_into_catalog(
                     missing: false,
                     offline: false,
                     root_id: root.id,
-                    abs_path: sc.abs.to_string_lossy().to_string(),
+                    abs_path: abs,
                     content_hash: None,
                     tag_ids: Vec::new(),
                 });
-                let i = s.files.len() - 1;
                 index.insert(key, i);
-                seen.insert(i);
+                seen.insert(id);
                 summary.added += 1;
             }
         }
 
         // A cancelled walk is incomplete: do not flag unseen files as missing.
         if !cancelled {
-            for (i, f) in s.files.iter_mut().enumerate() {
-                if seen.contains(&i) || f.missing {
-                    continue;
-                }
-                if is_within(&path_key(Path::new(&f.abs_path)), &target_key) {
-                    f.missing = true;
-                    summary.missing += 1;
-                }
-            }
+            summary.missing += s.files.update_where(
+                |f| !f.missing && !seen.contains(&f.id) && is_within(&path_key(Path::new(&f.abs_path)), &target_key),
+                |f| f.missing = true,
+            ) as u64;
         }
     });
 

@@ -1,6 +1,15 @@
 # Proposal: catalog storage
 
-**Status:** option B was chosen and **phase 1 is implemented** (SQLCipher-backed catalog, encrypted at rest, incremental writes; see `docs/STATE.md` §2e). The in-memory working set and linear-scan queries remain; phase 2 (dirty-row tracking, SQL-side queries) is still open. The measurements below are of the original JSON catalog.
+**Status:** option B was chosen. **Phase 1 is implemented** (SQLCipher-backed catalog, encrypted at rest, incremental writes; `docs/STATE.md` §2e). **Phase 2, step 1 is implemented** (change tracking at the mutation sites, so a save is O(changed rows); O(1) id lookups; `docs/STATE.md` §2f). Still open: step 2, SQL-side queries and dropping the in-memory working set. The measurements below are of the original JSON catalog.
+
+## Phase 2, step 2: when and how
+
+At 300k files, browse is 17–37 ms, search 20–140 ms and stats ~17 ms from memory; an indexed SQLite query would not be faster for substring name search (`LIKE '%x%'` cannot use an index) and adds disk reads. The remaining reason to do it is **RAM** (the working set is a few hundred MB at 300k files) and **cold start** (~350 ms, linear). Recommended trigger: catalogs beyond ~1–2 million files.
+
+Because every mutation now goes through `FileTable` / `OpLog` methods, the path is narrower than it was:
+1. Move the read paths (`browse_files`, `search_files`, `find_duplicates`, `calculate_stats`, tag counts) to SQL on the existing indexes (`files_volume_parent`, `files_size`, `files_hash`, `file_tags_tag`); add an FTS5 table if name search must stay fast.
+2. Make `FileTable` a write-through cache (or replace it with prepared statements) behind the same method names, so `organize.rs`, `scan.rs`, `tags.rs`, `verify.rs` and `volume.rs` keep compiling unchanged.
+3. Keep `perf.rs` as the gate.
 
 ## Measured today (release build, 300,000 synthetic files, 1 vCPU)
 

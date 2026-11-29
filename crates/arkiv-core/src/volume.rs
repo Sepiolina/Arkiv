@@ -348,7 +348,7 @@ fn rehome_files(s: &mut Store) {
         })
         .collect();
     for (i, vid, rel) in assignments {
-        let f = &mut s.files[i];
+        let f = s.files.at_mut(i);
         f.volume_id = vid;
         f.parent_path = crate::store::parent_of_rel(&rel);
         f.rel_path = rel;

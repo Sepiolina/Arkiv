@@ -113,9 +113,7 @@ pub fn update_existing_tag(
 pub fn delete_existing_tag(id: i64) {
     with_store_mut(|s| {
         s.tags.retain(|t| t.id != id);
-        for f in s.files.iter_mut() {
-            f.tag_ids.retain(|t| *t != id);
-        }
+        s.files.update_where(|f| f.tag_ids.contains(&id), |f| f.tag_ids.retain(|t| *t != id));
     });
 }
 
@@ -125,9 +123,13 @@ pub fn tag_file_ids(file_ids: &[i64], tag_id: i64) -> Result<(), String> {
         if !s.tags.iter().any(|t| t.id == tag_id) {
             return Err(format!("Tag #{} not found", tag_id));
         }
-        for f in s.files.iter_mut().filter(|f| ids.contains(&f.id)) {
-            if !f.tag_ids.contains(&tag_id) {
-                f.tag_ids.push(tag_id);
+        // O(selected files), not O(catalog); rows that already carry the tag
+        // are not touched (and so not rewritten on the next save).
+        for id in &ids {
+            if s.files.get(*id).map(|f| !f.tag_ids.contains(&tag_id)).unwrap_or(false) {
+                if let Some(f) = s.files.get_mut(*id) {
+                    f.tag_ids.push(tag_id);
+                }
             }
         }
         Ok(())
@@ -137,8 +139,12 @@ pub fn tag_file_ids(file_ids: &[i64], tag_id: i64) -> Result<(), String> {
 pub fn untag_file_ids(file_ids: &[i64], tag_id: i64) {
     let ids: HashSet<i64> = file_ids.iter().copied().collect();
     with_store_mut(|s| {
-        for f in s.files.iter_mut().filter(|f| ids.contains(&f.id)) {
-            f.tag_ids.retain(|t| *t != tag_id);
+        for id in &ids {
+            if s.files.get(*id).map(|f| f.tag_ids.contains(&tag_id)).unwrap_or(false) {
+                if let Some(f) = s.files.get_mut(*id) {
+                    f.tag_ids.retain(|t| *t != tag_id);
+                }
+            }
         }
     });
 }

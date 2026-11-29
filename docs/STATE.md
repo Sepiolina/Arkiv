@@ -62,7 +62,7 @@
 - **Tests added:** Vitest + Testing Library on the frontend (`npm test`), more Rust tests (scan migration, compare, CLI), and a CI workflow (`.github/workflows/ci.yml`).
 - **Bug fixed:** browser-mode tags could share an id when created in the same millisecond.
 - **Storage:** see `docs/storage-proposal.md` (measured numbers + SQLite proposal; nothing changed yet).
-- Known trade-off: Compare treats files with equal size *and* equal modified time as identical without hashing (fast, but cannot see content changes that preserve both).
+- Known trade-off: Compare treats files with equal size *and* equal modified time as identical without hashing (fast, but cannot see content changes that preserve both). *Resolved in §2f: opt-in "Verify contents".*
 
 ## 2e. SQLite catalog with encryption at rest (November 2026)
 
@@ -71,8 +71,32 @@
 - **Migration:** an existing `arkiv_store.json` is imported on first start and kept as `arkiv_store.migrated.json` (shredded when encryption is enabled). Unreadable catalogs are renamed, never overwritten.
 - **UI:** `LockScreen` + `CatalogGate` (app only mounts when readable), `CatalogSecurityPanel` in Settings › Storage.
 - **Measured at 300,000 files (release, 1 vCPU):** file 102 MB → 58 MB; cold start ~480 ms plain / ~630 ms encrypted (JSON: ~400 ms); save after a 1-file change ~90 ms plain / ~120 ms encrypted (JSON rewrote everything: ~320 ms), dominated by fingerprinting all rows rather than disk I/O; encrypting an existing 300k catalog takes ~1.2 s. Run `ARKIV_PERF_ENCRYPT=1 cargo test --release -p arkiv-core --test perf -- --ignored --nocapture`.
-- **Still in memory / still linear:** the full catalog is loaded into RAM and queries scan it; change detection is O(rows) per save. Next steps if catalogs reach millions of files: dirty-row tracking at the mutation sites (removes the O(n) save cost) and SQL-side queries for browse/search/duplicates (removes the RAM and scan cost). See `docs/storage-proposal.md`.
+- **Still in memory / still linear:** the full catalog is loaded into RAM and queries scan it; change detection is O(rows) per save. *(Change detection fixed in §2f.)* Next steps if catalogs reach millions of files: dirty-row tracking at the mutation sites (removes the O(n) save cost) and SQL-side queries for browse/search/duplicates (removes the RAM and scan cost). See `docs/storage-proposal.md`.
 - **Build:** needs a C compiler and Perl (OpenSSL is compiled from source). Not covered by encryption: thumbnails, `arkiv_config.json`, the files themselves.
+
+## 2f. Catalog phase 2, step 1: change tracking at the mutation sites (November 2026)
+
+- **`Store.files` is a `FileTable`, `Store.op_log` is an `OpLog`** (`crates/arkiv-core/src/table.rs`). Both read like slices (`Deref<[T]>`) but can only be changed through methods that record which rows changed (`get_mut`, `at_mut`, `push`, `retain`, `update_where`, `update_ids`, `remove_ids`, ...). There is no `DerefMut`, so the compiler rejects any edit that would bypass the bookkeeping.
+- **Saves cost O(changed rows).** `persist.rs` writes exactly the recorded rows; the per-save fingerprint pass over every file and undo-log row is gone (fingerprints remain only for the small tables: drives, roots, tags, batches). Changes are captured with a generation number and only cleared after a successful commit (`Delta::settle`), so a failed write, or an edit made while a write is in flight, is never lost.
+- **Undo log keyed by a stable sequence number.** Pruning old history deletes those rows instead of rewriting the log from the first changed position.
+- **O(1) lookups by id.** `FileTable` keeps an id → position index. This fixed real quadratic paths: `alloc_file_id` scanned every file and the whole undo log on each call, and a scan calls it once per new file; tag/untag, organize, move, trash, verify and archive looked rows up with a linear `find` per selected id.
+- **Unchanged rescans write nothing**: the scan merge only touches rows whose metadata differs.
+- **Compare › "Verify contents" (desktop, opt-in):** also compares files whose size *and* modified time match (head/tail check, then BLAKE3), so edits that preserve both are found. Fast mode stays the default. Backend: `compare_directories_with(a, b, verify_contents)`; the `compare_folders` command takes an optional `verifyContents`.
+- **Browser preview:** drives, roots and newly indexed files no longer get timestamp-based ids (which collided within one scan); `nextId` / `mergeDiscoveredFiles` in `api.ts`, and the merge is O(n) instead of O(n²).
+- **Duplicates paging:** reviewed and intentionally left as one page; the view's wasted-space total, text filter and sort orders need the full list (documented on `find_duplicates`).
+- **Measured at 300,000 files (release; same synthetic load before → after):**
+
+| Operation | Before | After |
+| :--- | ---: | ---: |
+| Save after 1 file changed | 99 ms | **0.8 ms** |
+| Save when nothing changed | 100 ms | **0.0 ms** |
+| Save after tagging 1,000 files | 138 ms | 54 ms |
+| Tag 10,000 files | 17 ms | 5 ms |
+| Add 20,000 new files (scan merge) | **25,088 ms** | **11 ms** |
+| Save 20,000 new files | 480 ms | 280 ms |
+| Cold start | 396 ms | 344 ms |
+
+  Encrypted: save after 1 change 1.6 ms, cold start ~580 ms. Browse/search/stats are unchanged (still linear in-memory scans, 17–140 ms). Run: `cargo test --release -p arkiv-core --test perf -- --ignored --nocapture` (the load now includes the bulk-tag and scan-merge steps).
 
 ## 3. Upcoming Roadmap
 
@@ -80,4 +104,5 @@
 - [x] **Export Comparison Reports:** Dual-folder diff results exportable directly to CSV, JSON, and styled printable HTML reports.
 - [x] **Extended Multi-Tier Auto-Organize:** Added `BySize` tiered organization alongside `ByKind`, `ByDate`, and `ByExt`, backed by full file path tracking and batch undo restoration.
 - [ ] **Advanced Rule-based Auto-Organize Chains:** User-configurable custom regex and metadata rule chains. *(Deferred: refine existing features first.)*
-- [ ] **Catalog phase 2:** dirty-row tracking and SQL-side queries (see `docs/storage-proposal.md`).
+- [x] **Catalog phase 2, step 1:** dirty-row tracking at the mutation sites, O(1) id lookups (§2f).
+- [ ] **Catalog phase 2, step 2:** SQL-side queries for browse/search/duplicates and dropping the in-memory copy (removes the RAM cost). Only worth it for multi-million-file catalogs; see `docs/storage-proposal.md`.

@@ -78,7 +78,7 @@ fn large_catalog_operations_stay_fast() {
         std::fs::metadata(t.path().join("catalog.db")).unwrap().len() as usize
     });
     time("save: 1 file changed (delta)", &mut || {
-        store::with_store_mut(|s| s.files[1234].missing = true);
+        store::with_store_mut(|s| s.files.at_mut(1234).missing = true);
         store::flush();
         1
     });
@@ -86,6 +86,43 @@ fn large_catalog_operations_stay_fast() {
         store::with_store_mut(|_| {});
         store::flush();
         0
+    });
+    let tag2 = create_new_tag("perf-bulk".into(), None, None).unwrap();
+    worst = worst.max(time("tag 10,000 files", &mut || {
+        let ids: Vec<i64> = (50_001..=60_000).collect();
+        tag_file_ids(&ids, tag2.id).unwrap();
+        ids.len()
+    }));
+    time("save: 10,000 tagged files (delta)", &mut || {
+        store::flush();
+        10_000
+    });
+    worst = worst.max(time("untag 10,000 files", &mut || {
+        let ids: Vec<i64> = (50_001..=60_000).collect();
+        untag_file_ids(&ids, tag2.id);
+        ids.len()
+    }));
+    // The scan path: every new file allocates an id.
+    worst = worst.max(time("add 20,000 new files (scan merge)", &mut || {
+        store::with_store_mut(|s| {
+            for i in 0..20_000 {
+                let id = s.alloc_file_id();
+                s.files.push(FileRow {
+                    id,
+                    volume_id: 1,
+                    name: format!("new_{i}.txt"),
+                    rel_path: format!("New/new_{i}.txt"),
+                    parent_path: "New".into(),
+                    abs_path: format!("/New/new_{i}.txt"),
+                    ..Default::default()
+                });
+            }
+        });
+        20_000
+    }));
+    time("save: 20,000 new files (delta)", &mut || {
+        store::flush();
+        20_000
     });
 
     time("reload catalog from open database", &mut || {

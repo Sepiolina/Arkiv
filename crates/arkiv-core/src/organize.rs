@@ -329,7 +329,7 @@ pub fn validate_file_name(name: &str) -> Result<String, String> {
 /// Update a catalog row after its file moved to `new_abs`.
 fn relocate_row(s: &mut Store, idx: usize, new_abs: &Path) {
     let vol = s.volume_for_path(new_abs).cloned();
-    let f = &mut s.files[idx];
+    let f = s.files.at_mut(idx);
     f.abs_path = new_abs.to_string_lossy().to_string();
     f.name = new_abs
         .file_name()
@@ -460,7 +460,7 @@ pub fn plan_organization_with_options(
     let rows: Vec<(FileRow, PathBuf)> = with_store(|s| {
         file_ids
             .iter()
-            .filter_map(|id| s.files.iter().find(|f| f.id == *id))
+            .filter_map(|id| s.files.get(*id))
             .map(|f| {
                 // Relative destinations are resolved inside the file's root folder.
                 let base = s
@@ -542,7 +542,7 @@ fn execute_moves(moves: Vec<(i64, PathBuf)>, action: &str, prefix: &str) -> (Rep
         moves
             .iter()
             .filter_map(|(id, _)| {
-                s.files.iter().find(|f| f.id == *id).map(|f| (*id, PathBuf::from(&f.abs_path)))
+                s.files.get(*id).map(|f| (*id, PathBuf::from(&f.abs_path)))
             })
             .collect()
     });
@@ -611,7 +611,7 @@ pub fn apply_organization(plan: &[PlanItem]) -> Report {
     let mut messages = Vec::new();
     let catalog: HashMap<i64, String> = with_store(|s| {
         plan.iter()
-            .filter_map(|p| s.files.iter().find(|f| f.id == p.file_id).map(|f| (p.file_id, f.abs_path.clone())))
+            .filter_map(|p| s.files.get(p.file_id).map(|f| (p.file_id, f.abs_path.clone())))
             .collect()
     });
     for item in plan {
@@ -641,7 +641,7 @@ pub fn move_files_to(file_ids: &[i64], destination: &str) -> Report {
     let moves: Vec<(i64, PathBuf)> = with_store(|s| {
         file_ids
             .iter()
-            .filter_map(|id| s.files.iter().find(|f| f.id == *id))
+            .filter_map(|id| s.files.get(*id))
             .map(|f| {
                 let base = s
                     .volume_for_path(Path::new(&f.abs_path))
@@ -660,11 +660,11 @@ pub fn move_files_to(file_ids: &[i64], destination: &str) -> Report {
 
 pub fn rename_file(file_id: i64, new_name: &str) -> Result<FileRow, String> {
     let name = validate_file_name(new_name)?;
-    let from = with_store(|s| s.files.iter().find(|f| f.id == file_id).map(|f| PathBuf::from(&f.abs_path)))
+    let from = with_store(|s| s.files.get(file_id).map(|f| PathBuf::from(&f.abs_path)))
         .ok_or_else(|| format!("File #{} is not in the catalog", file_id))?;
     let to = from.parent().unwrap_or(Path::new("")).join(&name);
     if from.file_name().map(|n| n.to_string_lossy() == name).unwrap_or(false) {
-        return with_store(|s| s.files.iter().find(|f| f.id == file_id).cloned())
+        return with_store(|s| s.files.get(file_id).cloned())
             .ok_or_else(|| "File vanished".to_string());
     }
     // Case-only rename on case-insensitive filesystems: go through a temp name.
@@ -726,7 +726,7 @@ pub fn batch_rename_files(items: &[RenameItem]) -> BatchRenameResult {
     let rows: HashMap<i64, PathBuf> = with_store(|s| {
         items
             .iter()
-            .filter_map(|i| s.files.iter().find(|f| f.id == i.file_id).map(|f| (i.file_id, PathBuf::from(&f.abs_path))))
+            .filter_map(|i| s.files.get(i.file_id).map(|f| (i.file_id, PathBuf::from(&f.abs_path))))
             .collect()
     });
 
@@ -831,7 +831,7 @@ pub fn trash_selected_files(file_ids: &[i64]) -> Report {
     let plan: Vec<(FileRow, PathBuf)> = with_store(|s| {
         file_ids
             .iter()
-            .filter_map(|id| s.files.iter().find(|f| f.id == *id))
+            .filter_map(|id| s.files.get(*id))
             .map(|f| {
                 let dir = trash_dir_for(s, Path::new(&f.abs_path), &batch);
                 (f.clone(), dir.join(format!("{}_{}", f.id, f.name)))
@@ -940,11 +940,10 @@ pub fn undo_operation_batch(batch: &str) -> Report {
         for e in &restored {
             let original = PathBuf::from(&e.from_abs_path);
             if let Some(mut snap) = e.snapshot.clone() {
-                if s.files.iter().any(|f| f.id == snap.id) {
+                if s.files.contains(snap.id) {
                     snap.id = s.alloc_file_id();
                 }
-                s.files.push(snap);
-                let idx = s.files.len() - 1;
+                let idx = s.files.push(snap);
                 relocate_row(s, idx, &original);
             } else if let Some(idx) = s.file_index(e.file_id) {
                 relocate_row(s, idx, &original);
@@ -1069,7 +1068,7 @@ mod tests {
         let vol = t.path().join("vol");
         fs::create_dir_all(&vol).unwrap();
         let ids = setup(&vol, &["p.jpg", "d.pdf"]);
-        with_store_mut(|s| for f in s.files.iter_mut() { f.kind = f.ext.as_deref().map(determine_kind); });
+        with_store_mut(|s| { s.files.update_where(|_| true, |f| f.kind = f.ext.as_deref().map(determine_kind)); });
 
         let plan = plan_organization(&ids, "kind", "/organized").unwrap();
         assert!(plan.iter().all(|p| p.status == PlanStatus::Move));
