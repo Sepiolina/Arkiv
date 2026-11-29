@@ -46,6 +46,29 @@ html.light,
   --color-blue-900: #dbeafe;    /* blue-100 */
   --color-purple-950: #faf5ff;  /* purple-50 */
   --color-purple-900: #f3e8ff;  /* purple-100 */
+
+  /* Light text shades are designed for dark tinted backgrounds. In light mode
+     those backgrounds become pale, so the text must become dark to stay readable. */
+  --color-red-100: #7f1d1d;
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-red-400: #dc2626;
+  --color-red-700: #f87171;     /* borders on pale red */
+  --color-emerald-100: #064e3b;
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+  --color-emerald-700: #6ee7b7;
+  --color-amber-100: #78350f;
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+  --color-blue-200: #1e40af;
+  --color-blue-300: #1d4ed8;
+  --color-blue-400: #2563eb;
+  --color-purple-200: #6b21a8;
+  --color-purple-300: #7e22ce;
+  --color-purple-400: #9333ea;
 }
 
 html, body, #root {
@@ -123,3 +146,19 @@ html.light *::-webkit-scrollbar-thumb:hover,
 }
 
 
+
+/* Toasts slide up once when they appear (skipped for reduced motion). */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.toast-in { animation: toast-in 160ms ease-out; }
+/* Details panel slides in from the right when opened. */
+@keyframes panel-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: none; }
+}
+.panel-in { animation: panel-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .toast-in, .panel-in { animation: none; }
+}

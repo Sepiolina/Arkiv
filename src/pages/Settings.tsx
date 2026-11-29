@@ -1,3 +1,4 @@
+import { CatalogSecurityPanel } from "../components/CatalogSecurityPanel";
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -1288,6 +1289,7 @@ export const Settings: React.FC = () => {
       {/* ========================================================================= */}
       {(activeTab === "storage" || activeTab === "all") && (
         <div className="space-y-6">
+          <CatalogSecurityPanel />
           {/* 1. Local Storage Location & USB Portability */}
           <section id="section-local-storage" className="bg-neutral-900/60 border border-neutral-800 rounded-xl p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800/80 pb-3">

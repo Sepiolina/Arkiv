@@ -15,6 +15,7 @@ tauri-plugin-dialog = "2"
 arkiv-core = { path = "../crates/arkiv-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+zeroize = "1.7"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

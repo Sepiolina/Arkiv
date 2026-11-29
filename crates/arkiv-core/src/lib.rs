@@ -5,6 +5,7 @@ pub mod error;
 pub mod organize;
 pub mod query;
 pub mod scan;
+pub mod persist;
 pub mod store;
 pub mod tags;
 pub mod thumbs;
@@ -24,9 +25,9 @@ pub use config::{
 };
 pub use error::ArkivError;
 pub use organize::{
-    apply_organization, batch_rename_files, list_operation_batches, move_files_to,
-    plan_organization, rename_file, trash_selected_files, undo_operation_batch, BatchInfo,
-    BatchMoveRecord, BatchRenameResult, OpLogEntry, OrganizeMode, PlanItem, PlanStatus,
+    apply_organization, batch_rename_files, folder_name_for, list_operation_batches, move_files_to,
+    plan_organization, plan_organization_with_options, rename_file, trash_selected_files, undo_operation_batch, BatchInfo,
+    BatchMoveRecord, BatchRenameResult, OpLogEntry, OrganizeMode, OrganizeOptions, PlanItem, PlanStatus,
     RenameItem, Report,
 };
 pub use query::{
@@ -36,8 +37,8 @@ pub use query::{
     KindStat, Stats,
 };
 pub use scan::{
-    cancel_scan_job, compute_sha256, finish_scan_job, scan_root_into_catalog, start_scan_job,
-    FileRecord, Progress, ScanIndex, ScanOptions, ScanStats, ScanSummary, Scanner,
+    cancel_scan_job, finish_scan_job, scan_root_into_catalog, start_scan_job,
+    FileRecord, Progress, ScanIndex, SCAN_INDEX_VERSION, ScanOptions, ScanStats, ScanSummary, Scanner,
 };
 pub use tags::{
     create_new_tag, delete_existing_tag, list_all_tags, tag_file_ids, untag_file_ids,
@@ -46,7 +47,7 @@ pub use tags::{
 pub use thumbs::{
     generate_thumbnail, is_supported_image, ThumbnailConfig, ThumbnailError, ThumbnailResult,
 };
-pub use verify::{verify_root_files, VerifyReport};
+pub use verify::{compute_file_blake3, verify_root_files, VerifyReport};
 pub use volume::{
     add_new_root, delete_root, detect_system_drives, get_configured_roots, list_detected_drives,
     register_drive, scan_and_refresh_drives, unregister_drive, DriveInfo, Root,

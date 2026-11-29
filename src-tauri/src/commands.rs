@@ -9,12 +9,53 @@ use std::path::Path;
 use arkiv_core as core;
 use arkiv_core::{
     BatchInfo, BatchRenameResult, CompareResult, Config, DriveInfo, DupPage, FilePage, FileRow,
-    Filters, PlanItem, Progress, RenameItem, Report, Root, StorageInfo, Tag, VerifyReport,
+    Filters, OrganizeOptions, PlanItem, Progress, RenameItem, Report, Root, StorageInfo, Tag, VerifyReport,
 };
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
 type CmdResult<T> = Result<T, String>;
+
+/// Commands that read or change the catalog refuse to run while an encrypted
+/// catalog is locked (the core also ignores them, this just gives a clear error).
+fn require_unlocked() -> CmdResult<()> {
+    if core::store::catalog_status().locked {
+        Err(core::ArkivError::CatalogLocked.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+// ==================== Catalog encryption ====================
+
+#[tauri::command(async)]
+pub fn catalog_status() -> core::store::CatalogStatus {
+    core::store::catalog_status()
+}
+
+#[tauri::command(async)]
+pub fn unlock_catalog(passphrase: String) -> CmdResult<()> {
+    let passphrase = zeroize::Zeroizing::new(passphrase);
+    core::store::unlock(&passphrase).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn lock_catalog() -> CmdResult<()> {
+    core::store::lock_catalog().map_err(|e| e.to_string())
+}
+
+/// `new_passphrase = None` removes encryption; `current` is needed when the
+/// catalog is already encrypted.
+#[tauri::command(async)]
+pub fn set_catalog_passphrase(current: Option<String>, new_passphrase: Option<String>) -> CmdResult<()> {
+    let current = current.map(zeroize::Zeroizing::new);
+    let new_passphrase = new_passphrase.map(zeroize::Zeroizing::new);
+    core::store::set_passphrase(
+        current.as_ref().map(|c| c.as_str()),
+        new_passphrase.as_ref().map(|n| n.as_str()),
+    )
+    .map_err(|e| e.to_string())
+}
 
 // ==================== Volumes & roots ====================
 
@@ -35,12 +76,14 @@ pub fn mount_drive(
     total_bytes: Option<u64>,
     available_bytes: Option<u64>,
 ) -> CmdResult<DriveInfo> {
+    require_unlocked()?;
     core::register_drive(&mount_path, label, total_bytes, available_bytes)
 }
 
 #[tauri::command(async)]
 pub fn unmount_drive(id: i64) {
     core::unregister_drive(id);
+    core::store::flush();
 }
 
 /// Native folder picker. Runs on a worker thread (blocking dialogs must not
@@ -57,6 +100,7 @@ pub fn select_folder(app: AppHandle) -> Option<String> {
 
 #[tauri::command(async)]
 pub fn add_root(path: String) -> CmdResult<Root> {
+    require_unlocked()?;
     core::add_new_root(&path)
 }
 
@@ -67,12 +111,14 @@ pub fn list_roots() -> Vec<Root> {
 
 #[tauri::command(async)]
 pub fn remove_root(id: i64) {
-    core::delete_root(id)
+    core::delete_root(id);
+    core::store::flush();
 }
 
 // ==================== Scan ====================
 
 fn spawn_scan(app: AppHandle, root_id: i64, subpath: Option<String>) -> CmdResult<String> {
+    require_unlocked()?;
     // Validate before starting so the UI gets an immediate, clear error.
     if core::volume::resolve_scan_target(root_id).is_none() {
         return Err(format!("Root #{} is not configured. Add the folder first.", root_id));
@@ -105,11 +151,13 @@ fn spawn_scan(app: AppHandle, root_id: i64, subpath: Option<String>) -> CmdResul
 
 #[tauri::command(async)]
 pub fn start_scan(app: AppHandle, root_id: i64) -> CmdResult<String> {
+    require_unlocked()?;
     spawn_scan(app, root_id, None)
 }
 
 #[tauri::command(async)]
 pub fn selective_scan(app: AppHandle, root_id: i64, subpath: Option<String>) -> CmdResult<String> {
+    require_unlocked()?;
     spawn_scan(app, root_id, subpath)
 }
 
@@ -147,11 +195,13 @@ pub fn get_thumb(file_id: i64) -> Option<String> {
 
 #[tauri::command(async)]
 pub fn open_file(file_id: i64) -> CmdResult<()> {
+    require_unlocked()?;
     core::open_file_externally(file_id)
 }
 
 #[tauri::command(async)]
 pub fn reveal_file(file_id: i64) -> CmdResult<()> {
+    require_unlocked()?;
     core::reveal_file_in_explorer(file_id)
 }
 
@@ -164,6 +214,7 @@ pub fn list_tags() -> Vec<Tag> {
 
 #[tauri::command(async)]
 pub fn create_tag(name: String, category: Option<String>, color: Option<String>) -> CmdResult<Tag> {
+    require_unlocked()?;
     core::create_new_tag(name, category, color)
 }
 
@@ -174,6 +225,7 @@ pub fn update_tag(
     category: Option<String>,
     color: Option<String>,
 ) -> CmdResult<Tag> {
+    require_unlocked()?;
     core::update_existing_tag(id, name, category, color)
 }
 
@@ -184,6 +236,7 @@ pub fn delete_tag(id: i64) {
 
 #[tauri::command(async)]
 pub fn tag_files(file_ids: Vec<i64>, tag_id: i64) -> CmdResult<()> {
+    require_unlocked()?;
     core::tag_file_ids(&file_ids, tag_id)
 }
 
@@ -195,38 +248,57 @@ pub fn untag_files(file_ids: Vec<i64>, tag_id: i64) {
 // ==================== File operations ====================
 
 #[tauri::command(async)]
-pub fn plan_organize(file_ids: Vec<i64>, mode: String, dest: String) -> CmdResult<Vec<PlanItem>> {
-    core::plan_organization(&file_ids, &mode, &dest)
+pub fn plan_organize(
+    file_ids: Vec<i64>,
+    mode: String,
+    dest: String,
+    options: Option<OrganizeOptions>,
+) -> CmdResult<Vec<PlanItem>> {
+    require_unlocked()?;
+    core::plan_organization_with_options(&file_ids, &mode, &dest, &options.unwrap_or_default())
 }
 
 #[tauri::command(async)]
 pub fn apply_organize(plan: Vec<PlanItem>) -> Report {
-    core::apply_organization(&plan)
+    let r = core::apply_organization(&plan);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
 pub fn trash_files(file_ids: Vec<i64>) -> Report {
-    core::trash_selected_files(&file_ids)
+    let r = core::trash_selected_files(&file_ids);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
 pub fn move_files(file_ids: Vec<i64>, destination: String) -> Report {
-    core::move_files_to(&file_ids, &destination)
+    let r = core::move_files_to(&file_ids, &destination);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
 pub fn rename_file(file_id: i64, new_name: String) -> CmdResult<FileRow> {
-    core::rename_file(file_id, &new_name)
+    require_unlocked()?;
+    let r = core::rename_file(file_id, &new_name);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
 pub fn batch_rename_files(items: Vec<RenameItem>) -> BatchRenameResult {
-    core::batch_rename_files(&items)
+    let r = core::batch_rename_files(&items);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
 pub fn undo_batch(batch: String) -> Report {
-    core::undo_operation_batch(&batch)
+    let r = core::undo_operation_batch(&batch);
+    core::store::flush();
+    r
 }
 
 #[tauri::command(async)]
@@ -238,6 +310,7 @@ pub fn list_batches(limit: u32) -> Vec<BatchInfo> {
 
 #[tauri::command(async)]
 pub fn create_archive(file_ids: Vec<i64>, out: String, password: Option<String>) -> CmdResult<String> {
+    require_unlocked()?;
     core::create_new_archive(&file_ids, &out, password.as_deref()).map_err(|e| e.to_string())
 }
 
@@ -250,6 +323,7 @@ pub fn extract_archive(path: String, dest: String, password: Option<String>) -> 
 
 #[tauri::command(async)]
 pub fn verify_root(root_id: i64) -> CmdResult<VerifyReport> {
+    require_unlocked()?;
     core::verify_root_files(root_id).map_err(|e| e.to_string())
 }
 
@@ -296,5 +370,5 @@ pub fn open_directory(path: String) -> CmdResult<String> {
 /// Make sure the catalog is flushed before a drive is removed.
 #[tauri::command(async)]
 pub fn eject() {
-    core::store::with_store_mut(|_| {});
+    core::store::flush();
 }

@@ -8,7 +8,7 @@ use arkiv_core::*;
 #[test]
 fn full_user_workflow() {
     let t = tempfile::tempdir().unwrap();
-    store::set_store_path_override(Some(t.path().join("store.json")));
+    store::set_store_path_override(Some(t.path().join("catalog.db")));
 
     // A folder with two identical photos, one same-size different file, and a doc.
     let root_dir = t.path().join("Photos");
@@ -24,9 +24,16 @@ fn full_user_workflow() {
     assert_eq!(summary.files, 4);
 
     // 2. Browse the volume and search
-    let page = browse_files(root.volume_id, "", "name", None);
-    assert_eq!(page.rows.len(), 4);
+    // Browse into the scanned folder: 3 direct files + the "2024" sub-folder.
+    let folder_rel = search_files("notes.txt", &Filters::default(), "name", None).rows[0]
+        .parent_path
+        .clone();
+    let page = browse_files(root.volume_id, &folder_rel, "name", None);
+    assert_eq!(page.rows.len(), 3);
     assert!(page.rows.iter().all(|r| !r.offline));
+    let sub = page.folders.unwrap();
+    assert_eq!(sub.len(), 1);
+    assert_eq!((sub[0].name.as_str(), sub[0].file_count), ("2024", 1));
     let found = search_files("beach", &Filters::default(), "name", None);
     assert_eq!(found.rows.len(), 2);
 
@@ -59,7 +66,7 @@ fn full_user_workflow() {
     assert_eq!(search_files("", &f, "name", None).rows.len(), 1);
 
     // 6. Encrypted archive of selected files, then extract elsewhere
-    let ids: Vec<i64> = browse_files(root.volume_id, "", "name", None)
+    let ids: Vec<i64> = search_files("", &Filters::default(), "name", None)
         .rows
         .iter()
         .filter(|r| r.ext.as_deref() == Some("jpg"))

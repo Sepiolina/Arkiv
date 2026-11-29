@@ -96,7 +96,7 @@ pub fn generate_thumbnail<P: AsRef<Path>>(
 
     fs::create_dir_all(&config.output_dir)?;
 
-    // Standardized thumbnail filename based on SHA-256 hash and size constraint
+    // Standardized thumbnail filename based on the content hash and size constraint
     let thumb_filename = format!("{}_{}px.jpg", file_hash, config.max_dimension);
     let target_path = config.output_dir.join(&thumb_filename);
 

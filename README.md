@@ -1,18 +1,18 @@
 # Arkiv — Portable File Catalog & Deduplication
 
-Arkiv is a fast, cross-platform file cataloging, integrity verification, and deduplication tool. Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **Tailwind CSS**, Arkiv provides an offline-first desktop experience with SHA-256 cryptographic hashing, directory diffing, and tag categorization.
+Arkiv is a fast, cross-platform file cataloging, integrity verification, and deduplication tool. Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **Tailwind CSS**, Arkiv provides an offline-first desktop experience with BLAKE3 content hashing, directory diffing, and tag categorization.
 
 ---
 
 ## Features
 
-- **Cryptographic File Verification**: Fast SHA-256 hashing with persistent catalog caching to skip re-hashing unmodified files.
+- **Cryptographic File Verification**: Fast BLAKE3 hashing (roughly 3× the throughput of the older SHA-256 default) with persistent catalog caching to skip re-hashing unmodified files.
 - **Deduplication Engine**: Identifies identical files across directories and external drives, grouping by hash and file size.
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by kind / date / extension / size), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
-- **Persistent Catalog**: Everything (volumes, folders, file index, tags, history) is stored in one JSON catalog that survives restarts.
+- **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. Only changed rows are written (crash-safe transactions), and you can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
 - **Dual Runtime Support**:
   - **Desktop App (Tauri v2)**: Direct native OS file system access with high-speed Rust backend.
   - **Browser Mode**: Full fallback support using the HTML5 File System Access API (`window.showDirectoryPicker`).
@@ -52,6 +52,7 @@ To build the native Windows `.exe` application:
    - Download the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
    - In the installer, check **Desktop development with C++** and ensure the **MSVC v143** compiler and **Windows 10/11 SDK** are selected.
 4. **WebView2 Runtime**: Pre-installed on Windows 10/11 (or downloadable from Microsoft).
+5. **Perl** (for the encrypted catalog): the SQLCipher/OpenSSL build compiles OpenSSL from source and needs Perl on `PATH` (e.g. [Strawberry Perl](https://strawberryperl.com/)). Linux and macOS already have it. If the OpenSSL build also asks for **NASM** on your machine, install it from [nasm.us](https://www.nasm.us/). The first build takes a few minutes longer because of this; later builds are cached.
 
 ---
 
@@ -129,9 +130,10 @@ target/release/arkiv-cli.exe
 
 Inside the data folder:
 
-- `arkiv_store.json` – the catalog (volumes, folders, file index, tags, undo history). Written atomically; if it is ever unreadable it is renamed to `arkiv_store.corrupt-<time>.json` instead of being discarded.
+- `arkiv_catalog.db` – the catalog (volumes, folders, file index, tags, undo history) as a SQLite database, optionally encrypted. Changes are written in transactions; if the file is ever unreadable it is renamed to `arkiv_catalog.corrupt-<time>.db` instead of being discarded. (`-wal`/`-shm` files beside it are SQLite's journal and are encrypted too.)
+- `arkiv_store.migrated.json` – only present if you upgraded from an older version: the previous JSON catalog, kept after import. It is **unencrypted**, so enabling encryption securely deletes it.
 - `arkiv_config.json` – settings.
-- `thumbs/` – cached image thumbnails.
+- `thumbs/` – cached image thumbnails (not covered by catalog encryption).
 - `trash/` – fallback safe trash. Normally trashed files go to a hidden `.arkiv_trash` folder on the **same drive** (fast, no copying); it is skipped by scans. Restore from Settings › History.
 
 ### Path conventions
@@ -141,10 +143,23 @@ Inside the data folder:
 
 ---
 
+### Encryption at rest
+
+Settings › Storage › **Catalog encryption** turns it on, changes the passphrase, locks the catalog, or removes encryption.
+
+- **What is protected:** the catalog database and its journal: every file name, path, tag, hash and the undo history. Cipher: SQLCipher 4 (AES-256-CBC, HMAC-SHA512 per page, PBKDF2-HMAC-SHA512 with 256,000 rounds, random per-database salt). While locked, the app shows a lock screen and the backend refuses to read or change anything.
+- **What is not:** your files themselves, thumbnails and the settings file. Use *Create archive* with a password for file contents.
+- **Passphrase:** at least 8 characters. It is **not recoverable**: if it is lost the catalog cannot be opened (your files are untouched and can be scanned again into a new catalog). It is never written to disk; a locked or closed app holds no key.
+- **Enabling** rewrites the catalog into a new file, verifies it, swaps it in, overwrites the old file with zeros and removes it, and does the same for leftover plaintext copies. Overwriting is best effort: SSDs and journaling or snapshotting file systems can keep old blocks, so for strong guarantees also use full-disk encryption (BitLocker, FileVault, LUKS).
+- **Portable/USB mode** works unchanged: the encrypted database travels with the data folder.
+
 ## Testing
 
 ```bash
+npm test                   # Frontend unit/component tests (Vitest)
 cargo test --workspace     # Rust engine + CLI tests
+# Optional load test (300,000-file synthetic catalog):
+cargo test --release -p arkiv-core --test perf -- --ignored --nocapture
 npm run lint               # TypeScript type check
 npm run build              # Frontend production build
 ```

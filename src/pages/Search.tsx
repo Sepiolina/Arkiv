@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -26,6 +26,7 @@ import {
   untagFiles,
   updateTag,
   errorMessage,
+  isTauri,
   notifyError,
 } from "../api";
 import { sortFileRows } from "../format";
@@ -43,6 +44,7 @@ import { FileRow, Filters, Kind, SortKey, Tag as TagType } from "../types";
 
 export const Search: React.FC = () => {
   const [query, setQuery] = useState("");
+  const [totalCount, setTotalCount] = useState<number | null>(null);
   const [filters, setFilters] = useState<Filters>({
     kind: null,
     ext: null,
@@ -94,7 +96,12 @@ export const Search: React.FC = () => {
     listTags().then(setTags);
   }, []);
 
+  // Ignore responses from searches that were superseded by a newer one.
+  const requestSeq = useRef(0);
+
   const executeSearch = async (reset = true) => {
+    if (!reset && (isLoadingMore || cursor === null)) return;
+    const seq = reset ? ++requestSeq.current : requestSeq.current;
     if (reset) {
       setLoading(true);
     } else {
@@ -102,19 +109,26 @@ export const Search: React.FC = () => {
     }
 
     try {
-      const res = await search(query, filters, sortKey, reset ? null : cursor);
+      const res = await search(query, filters, sortKey, reset ? null : cursor, sortOrder);
+      if (seq !== requestSeq.current) return; // stale
+      // The desktop backend returns pages already in the requested order.
+      const order = (rows: FileRow[]) => (isTauri() ? rows : sortFileRows(rows, sortKey, sortOrder));
       if (reset) {
-        setFiles(sortFileRows(res.rows, sortKey, sortOrder));
+        setFiles(order(res.rows));
+        setTotalCount(typeof res.total === "number" ? res.total : null);
       } else {
-        setFiles((prev) => sortFileRows([...prev, ...res.rows], sortKey, sortOrder));
+        setFiles((prev) => order([...prev, ...res.rows]));
       }
       setCursor(res.cursor);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       console.error("Search failed:", err);
       notifyError(`Search failed: ${errorMessage(err)}`);
     } finally {
-      setLoading(false);
-      setIsLoadingMore(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsLoadingMore(false);
+      }
     }
   };
 
@@ -124,9 +138,16 @@ export const Search: React.FC = () => {
     executeSearch(true);
   }, [filters, sortKey]);
 
-  // Re-order in place when only the direction changes.
+  // Direction changed: the desktop backend re-sorts all pages; the browser
+  // preview re-orders what it has.
+  const firstOrderRun = useRef(true);
   useEffect(() => {
-    setFiles((prev) => sortFileRows(prev, sortKey, sortOrder));
+    if (firstOrderRun.current) {
+      firstOrderRun.current = false;
+      return;
+    }
+    if (isTauri()) executeSearch(true);
+    else setFiles((prev) => sortFileRows(prev, sortKey, sortOrder));
   }, [sortOrder]);
 
   const handleToggleSelect = (id: number, isShift?: boolean) => {
@@ -704,6 +725,14 @@ export const Search: React.FC = () => {
               <span>Trash</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Result count */}
+      {!loading && totalCount !== null && totalCount > 0 && (
+        <div className="px-4 pt-2 text-[11px] text-neutral-500 tabular-nums shrink-0">
+          {totalCount.toLocaleString()} {totalCount === 1 ? "file" : "files"} found
+          {files.length < totalCount && ` · showing ${files.length.toLocaleString()} (scroll for more)`}
         </div>
       )}
 

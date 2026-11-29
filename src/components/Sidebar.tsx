@@ -15,6 +15,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Sun,
+  Tags,
 } from "lucide-react";
 import { Page } from "../types";
 import { useTheme } from "../context/ThemeContext";
@@ -37,11 +38,12 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "browse", label: "Browse", icon: FolderTree, shortcut: "1" },
-  { id: "search", label: "Search", icon: Search, shortcut: "2" },
-  { id: "duplicates", label: "Duplicates", icon: Copy, shortcut: "3" },
-  { id: "compare", label: "Compare", icon: GitCompare, shortcut: "4" },
-  { id: "stats", label: "Stats", icon: BarChart3, shortcut: "5" },
-  { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "6" },
+  { id: "tags", label: "Tags", icon: Tags, shortcut: "2" },
+  { id: "search", label: "Search", icon: Search, shortcut: "3" },
+  { id: "duplicates", label: "Duplicates", icon: Copy, shortcut: "4" },
+  { id: "compare", label: "Compare", icon: GitCompare, shortcut: "5" },
+  { id: "stats", label: "Stats", icon: BarChart3, shortcut: "6" },
+  { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "7" },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({

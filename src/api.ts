@@ -2,6 +2,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import {
   BatchInfo,
   BatchMoveRecord,
+  CatalogStatus,
   CompareItem,
   CompareResult,
   Config,
@@ -12,6 +13,7 @@ import {
   Filters,
   IntegrityHistoryRecord,
   IntegrityStatus,
+  OrganizeOptions,
   PlanItem,
   Report,
   Root,
@@ -154,6 +156,37 @@ export const errorMessage = (err: unknown): string => {
   }
 };
 
+/** Same rule names the Rust engine accepts ("kind", "ByKind", "tag", ...). */
+const normalizeOrganizeMode = (m: string): string => {
+  const k = m.trim().toLowerCase().replace(/^by/, "");
+  return (
+    { kind: "ByKind", date: "ByDate", ext: "ByExt", extension: "ByExt", size: "BySize", tag: "ByTag", tags: "ByTag" } as Record<
+      string,
+      string
+    >
+  )[k] || m;
+};
+
+const kindFolder = (kind: string | null): string =>
+  (
+    {
+      image: "Images",
+      video: "Videos",
+      audio: "Audio",
+      pdf: "PDFs",
+      doc: "Documents",
+      archive: "Archives",
+      code: "Code",
+    } as Record<string, string>
+  )[kind || ""] || "Other";
+
+/** Single safe folder name from a tag/category label (mirrors folder_name_for in Rust). */
+export const safeFolderName = (label: string): string => {
+  // eslint-disable-next-line no-control-regex
+  const s = label.trim().replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").replace(/^[. ]+|[. ]+$/g, "");
+  return s || "_";
+};
+
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
   if (isTauri()) {
     // In the desktop app the native backend is the only source of truth.
@@ -237,18 +270,34 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
     case "browse": {
       const volumeId = args?.volumeId as number | undefined;
-      const path = (args?.path as string) || "";
-      const allFiles = getStoredFiles();
-      let matched = allFiles;
-      if (volumeId) {
-        matched = matched.filter((f) => f.volumeId === volumeId);
+      const norm = (x: string) => (x || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const path = norm((args?.path as string) || "");
+      const prefix = path ? `${path}/` : "";
+      const rows: FileRow[] = [];
+      const folderMap = new Map<string, { fileCount: number; totalBytes: number }>();
+      for (const f of getStoredFiles()) {
+        if (volumeId && f.volumeId !== volumeId) continue;
+        const parent = norm(f.parentPath);
+        if (parent === path) {
+          rows.push(f);
+        } else if (!path || parent.startsWith(prefix)) {
+          // A file deeper down counts toward the immediate sub-folder it lives in.
+          const child = parent.slice(prefix.length).split("/")[0];
+          const entry = folderMap.get(child) || { fileCount: 0, totalBytes: 0 };
+          entry.fileCount++;
+          entry.totalBytes += f.size || 0;
+          folderMap.set(child, entry);
+        }
       }
-      if (path && path !== "/") {
-        matched = matched.filter((f) => f.parentPath === path || f.relPath.startsWith(path));
-      }
+      const folders = Array.from(folderMap.entries())
+        .map(([name, v]) => ({ name, path: prefix + name, ...v }))
+        .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base", numeric: true }));
       return {
-        rows: matched,
+        rows,
         cursor: null,
+        total: rows.length,
+        totalBytes: rows.reduce((n, f) => n + (f.size || 0), 0),
+        folders,
       } as unknown as T;
     }
 
@@ -283,6 +332,9 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
         });
       } else if (filters?.tagId) {
         filtered = filtered.filter((f) => (f.tagIds || []).includes(filters.tagId!));
+      }
+      if (filters?.untagged) {
+        filtered = filtered.filter((f) => !f.tagIds || f.tagIds.length === 0);
       }
       if (filters?.volumeId) {
         filtered = filtered.filter((f) => f.volumeId === filters.volumeId);
@@ -340,22 +392,29 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       } as unknown as T;
     }
 
-    case "list_tags":
-      return getStoredTags() as unknown as T;
+    case "list_tags": {
+      // Live usage counts, like the desktop backend.
+      const counts = new Map<number, number>();
+      for (const f of getStoredFiles()) for (const t of f.tagIds || []) counts.set(t, (counts.get(t) || 0) + 1);
+      return getStoredTags().map((t) => ({ ...t, count: counts.get(t.id) || 0 })) as unknown as T;
+    }
 
     case "create_tag": {
       const name = (args?.name as string) || "New Tag";
       const rawCategory = args?.category as string | undefined | null;
       const category = rawCategory && rawCategory.trim() ? rawCategory.trim() : null;
       const color = (args?.color as string) || "#10b981";
+      const tags = getStoredTags();
+      // Date.now() alone collides when two tags are created within the same
+      // millisecond (bulk creation), so always go past every existing id.
+      const id = Math.max(Date.now(), ...tags.map((t) => t.id + 1));
       const newTag: Tag = {
-        id: Date.now(),
+        id,
         name,
         category,
         color,
         count: 0,
       };
-      const tags = getStoredTags();
       tags.push(newTag);
       saveStoredTags(tags);
       return newTag as unknown as T;
@@ -384,6 +443,11 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const tags = getStoredTags();
       const updated = tags.filter((t) => t.id !== id);
       saveStoredTags(updated);
+      const allFiles = getStoredFiles();
+      if (allFiles.some((f) => f.tagIds?.includes(id))) {
+        for (const f of allFiles) if (f.tagIds) f.tagIds = f.tagIds.filter((t) => t !== id);
+        saveStoredFiles(allFiles);
+      }
       return undefined as unknown as T;
     }
 
@@ -494,47 +558,77 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       return getStoredBatches() as unknown as T;
 
     case "plan_organize": {
-      const mode = (args?.mode as string) || "ByKind";
+      const mode = normalizeOrganizeMode((args?.mode as string) || "ByKind");
       const dest = (args?.dest as string) || "organized";
       const fileIds = (args?.fileIds as number[]) || [];
+      const options = (args?.options as OrganizeOptions | null) || {};
       if (fileIds.length === 0) {
         return [] as unknown as T;
       }
       const allFiles = getStoredFiles();
-      const cleanDest = dest.replace(/\/+$/, "");
+      const allTags = getStoredTags();
+      const cleanDest = dest.replace(/^\/+/, "").replace(/\/+$/, "");
+
+      // ByTag: priority-ordered tag → folder mapping (mirrors the Rust engine).
+      const orderedTags: Tag[] =
+        options.tagIds && options.tagIds.length > 0
+          ? (options.tagIds.map((id) => allTags.find((t) => t.id === id)).filter(Boolean) as Tag[])
+          : [...allTags].sort(
+              (a, b) =>
+                (a.category || "").toLowerCase().localeCompare((b.category || "").toLowerCase()) ||
+                a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+            );
+      if (mode === "ByTag" && orderedTags.length === 0) {
+        throw new Error("Choose at least one tag to organize by");
+      }
+      const untaggedFolder = options.untaggedFolder?.trim() ? safeFolderName(options.untaggedFolder) : null;
+      const planned = new Set<string>();
 
       const plan: PlanItem[] = fileIds.map((id) => {
         const file = allFiles.find((f) => f.id === id);
         const fileName = file ? (file.relPath.split("/").pop() || `file_${id}`) : `file_${id}`;
-        let subfolder = "others";
+        let subfolder = "Other";
 
         if (mode === "ByKind") {
-          subfolder = file?.kind ? file.kind.toLowerCase() : "other";
+          subfolder = kindFolder(file?.kind ?? null);
         } else if (mode === "ByDate") {
           const date = file?.mtimeNs ? new Date(Math.floor(file.mtimeNs / 1000000)) : new Date();
           const yyyy = date.getFullYear();
           const mm = String(date.getMonth() + 1).padStart(2, "0");
-          subfolder = `${yyyy}/${yyyy}-${mm}`;
+          subfolder = `${yyyy}-${mm}`;
         } else if (mode === "ByExt") {
-          const ext = fileName.includes(".") ? (fileName.split(".").pop()?.toUpperCase() || "NO_EXT") : "NO_EXT";
-          subfolder = ext;
+          subfolder = file?.ext ? safeFolderName(file.ext.toLowerCase()) : "no_ext";
         } else if (mode === "BySize") {
           const size = file?.size || 0;
-          if (size < 1024 * 1024) subfolder = "Under_1MB";
-          else if (size < 50 * 1024 * 1024) subfolder = "1MB_to_50MB";
-          else if (size < 500 * 1024 * 1024) subfolder = "50MB_to_500MB";
-          else subfolder = "Over_500MB";
+          const MB = 1024 * 1024;
+          if (size < MB) subfolder = "Small (under 1 MB)";
+          else if (size < 100 * MB) subfolder = "Medium (1-100 MB)";
+          else if (size < 1024 * MB) subfolder = "Large (100 MB-1 GB)";
+          else subfolder = "Huge (over 1 GB)";
+        } else if (mode === "ByTag") {
+          const hit = orderedTags.find((t) => (file?.tagIds || []).includes(t.id));
+          if (hit) {
+            subfolder =
+              options.nestByCategory && hit.category?.trim()
+                ? `${safeFolderName(hit.category)}/${safeFolderName(hit.name)}`
+                : safeFolderName(hit.name);
+          } else if (untaggedFolder) {
+            subfolder = untaggedFolder;
+          } else {
+            const from = file?.relPath || `file_${id}`;
+            return { fileId: id, from, to: from, status: "skipNoTag" as const };
+          }
         }
 
-        const targetPath = `${cleanDest}/${subfolder}/${fileName}`;
-        const conflict = allFiles.some((f) => f.id !== id && f.relPath === targetPath);
+        const targetPath = cleanDest ? `${cleanDest}/${subfolder}/${fileName}` : `${subfolder}/${fileName}`;
+        const from = file?.relPath || `file_${id}`;
+        let status: PlanItem["status"] = "move";
+        if (from === targetPath) status = "skipSameName";
+        else if (allFiles.some((f) => f.id !== id && f.relPath === targetPath) || planned.has(targetPath))
+          status = "skipExists";
+        planned.add(targetPath);
 
-        return {
-          fileId: id,
-          from: file?.relPath || `file_${id}`,
-          to: targetPath,
-          status: conflict ? "skipExists" : "move",
-        };
+        return { fileId: id, from, to: targetPath, status };
       });
       return plan as unknown as T;
     }
@@ -1665,11 +1759,25 @@ export const cancel_scan = cancelScan;
 
 // ==================== Data ====================
 
-export const browse = (volumeId: number, path: string, sort: SortKey, cursor: string | null) =>
-  invoke<FilePage>("browse", { volumeId, path, sort, cursor });
+/** The desktop backend sorts and pages results, so it needs the direction too. */
+const sortArg = (sort: SortKey, order?: "asc" | "desc") =>
+  isTauri() && order ? `${sort}:${order}` : sort;
 
-export const search = (text: string, filters: Filters, sort: SortKey, cursor: string | null) =>
-  invoke<FilePage>("search", { text, filters, sort, cursor });
+export const browse = (
+  volumeId: number,
+  path: string,
+  sort: SortKey,
+  cursor: string | null,
+  order?: "asc" | "desc"
+) => invoke<FilePage>("browse", { volumeId, path, sort: sortArg(sort, order), cursor });
+
+export const search = (
+  text: string,
+  filters: Filters,
+  sort: SortKey,
+  cursor: string | null,
+  order?: "asc" | "desc"
+) => invoke<FilePage>("search", { text, filters, sort: sortArg(sort, order), cursor });
 
 export const searchFiles = (filters?: Partial<Filters>, text?: string) =>
   search(text || "", (filters || {}) as Filters, "name", null);
@@ -1738,8 +1846,17 @@ export const untag_files = untagFiles;
 
 // ==================== Actions ====================
 
-export const planOrganize = (fileIds: number[], mode: string, dest: string) =>
-  invoke<PlanItem[]>("plan_organize", { fileIds, mode, dest });
+export const planOrganize = (
+  fileIds: number[],
+  mode: string,
+  dest: string,
+  options?: OrganizeOptions | null
+) => invoke<PlanItem[]>("plan_organize", { fileIds, mode, dest, options: options ?? null });
+
+/** Apply several tags to many files, and report how many were newly tagged per tag. */
+export const tagFilesMany = async (fileIds: number[], tagIds: number[]) => {
+  for (const t of tagIds) await tagFiles(fileIds, t);
+};
 export const plan_organize = planOrganize;
 
 export const applyOrganize = (plan: PlanItem[]) => invoke<Report>("apply_organize", { plan });
@@ -2000,3 +2117,42 @@ export const open_directory = openDirectory;
 
 
 
+
+// ==================== Catalog encryption ====================
+
+/** The browser preview keeps data in localStorage: nothing to lock there. */
+const BROWSER_CATALOG: CatalogStatus = {
+  path: "Browser storage (preview)",
+  exists: true,
+  encrypted: false,
+  locked: false,
+  plaintextLeftovers: [],
+  error: null,
+  browserPreview: true,
+};
+
+/** Raised to the gate so it re-checks the lock state (e.g. after "Lock now"). */
+export const CATALOG_LOCK_EVENT = "arkiv-catalog-locked";
+
+export const getCatalogStatus = async (): Promise<CatalogStatus> =>
+  isTauri() ? tauriInvoke<CatalogStatus>("catalog_status") : { ...BROWSER_CATALOG };
+
+export const unlockCatalog = async (passphrase: string): Promise<void> => {
+  if (!isTauri()) return;
+  await tauriInvoke<void>("unlock_catalog", { passphrase });
+};
+
+export const lockCatalog = async (): Promise<void> => {
+  if (!isTauri()) return;
+  await tauriInvoke<void>("lock_catalog");
+  window.dispatchEvent(new Event(CATALOG_LOCK_EVENT));
+};
+
+/**
+ * Enable (`next` set, `current` null), change (both set) or remove
+ * (`next` null, `current` set) catalog encryption.
+ */
+export const setCatalogPassphrase = async (current: string | null, next: string | null): Promise<void> => {
+  if (!isTauri()) throw new Error("Catalog encryption needs the desktop app.");
+  await tauriInvoke<void>("set_catalog_passphrase", { current, newPassphrase: next });
+};

@@ -297,4 +297,42 @@ mod tests {
         assert_eq!(r.summary.only_a, 1);
         assert_eq!(r.summary.identical, 0);
     }
+
+    #[test]
+    fn classifies_identical_modified_and_unique_files() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::create_dir_all(b.join("sub")).unwrap();
+
+        std::fs::write(a.join("same.txt"), b"same").unwrap();
+        std::fs::write(b.join("same.txt"), b"same").unwrap();
+        std::fs::write(a.join("sub/size.txt"), b"short").unwrap();
+        std::fs::write(b.join("sub/size.txt"), b"much longer").unwrap();
+        std::fs::write(a.join("only_a.txt"), b"a").unwrap();
+        std::fs::write(b.join("only_b.txt"), b"b").unwrap();
+
+        let r = compare_directories(&a, &b).unwrap();
+        let status = |rel: &str| r.items.iter().find(|i| i.rel_path == rel).unwrap().status;
+        assert_eq!(status("only_a.txt"), DiffStatus::OnlyInA);
+        assert_eq!(status("only_b.txt"), DiffStatus::OnlyInB);
+        assert_eq!(status("sub/size.txt"), DiffStatus::Modified);
+        assert_eq!(r.summary.only_a, 1);
+        assert_eq!(r.summary.only_b, 1);
+        assert_eq!(r.summary.modified, 1);
+        assert_eq!(r.summary.total_a, 3);
+        assert_eq!(r.summary.total_b, 3);
+        // Results are sorted by relative path.
+        let paths: Vec<_> = r.items.iter().map(|i| i.rel_path.clone()).collect();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted);
+    }
+
+    #[test]
+    fn missing_directory_is_an_error() {
+        let t = tempfile::tempdir().unwrap();
+        let err = compare_directories(t.path(), t.path().join("nope")).unwrap_err();
+        assert!(err.contains("Directory B does not exist"));
+    }
 }

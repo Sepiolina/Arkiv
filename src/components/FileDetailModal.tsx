@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Check,
   Clock,
@@ -39,6 +39,18 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+
+  // Escape closes the picker first, then the dialog.
+  useEffect(() => {
+    if (!file) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (tagPickerOpen) setTagPickerOpen(false);
+      else onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [file, tagPickerOpen, onClose]);
 
   if (!file) return null;
 
@@ -222,7 +234,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
             <div className="flex items-center justify-between text-[11px] font-medium text-neutral-400">
               <span className="flex items-center gap-1.5">
                 <Hash className="w-3.5 h-3.5 text-neutral-500" />
-                SHA-256 Content Hash
+                BLAKE3 Content Hash
               </span>
               {file.contentHash && (
                 <button

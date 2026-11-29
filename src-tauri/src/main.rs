@@ -9,6 +9,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            catalog_status,
+            unlock_catalog,
+            lock_catalog,
+            set_catalog_passphrase,
             list_drives,
             mount_drive,
             unmount_drive,
@@ -52,6 +56,12 @@ fn main() {
             open_directory,
             eject
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Make sure the last catalog changes reach the disk.
+            if let tauri::RunEvent::Exit = event {
+                arkiv_core::store::flush();
+            }
+        });
 }

@@ -1,7 +1,7 @@
 # Arkiv — Project State & Roadmap
 
 **Current Version:** `v0.2.0`  
-**Last Updated:** September 2026  
+**Last Updated:** November 2026  
 **Status:** Production Ready / Active Development
 
 ---
@@ -39,9 +39,45 @@
 
 ---
 
+## 2b. Tag Organizing (latest)
+
+- **Tags page** (`/pages/Tags.tsx`): tag rail grouped by category with live counts, cross-catalog tag views (combine with Ctrl-click, any/all), Untagged list, tag cards overview, inline `Category/Tag` creation.
+- **Drag & drop** (`src/dnd.ts`): drop files on a tag to tag them; drop on a Browse folder tile to move them (with confirmation).
+- **Sort into folders** (`OrganizeModal.tsx`): rules by Tag, Kind, Month, Extension, Size with live preview. Tag rule supports priority order, category nesting and an optional folder for untagged files. Backend: `OrganizeMode::ByTag`, `OrganizeOptions`, `plan_organization_with_options`.
+- **Bulk untag** (`SelectionTagsPopover.tsx`) and an `untagged` search filter.
+
+## 2c. Organizing UX pass
+
+- **Details panel** (`InspectorPanel.tsx`) replaces the file popup on Browse and Tags: click selects, double-click opens, `i` toggles. Shows mixed tags across a selection ("Family 2/4") with one-click "add to the rest". Type-to-tag box (`TagInput.tsx`) applies or creates tags with Enter (`Category/Name` supported).
+- **Toasts with Undo** (`src/toast.tsx`) for move, trash, sort and batch rename, using the existing batch undo; pages reload on `arkiv-catalog-changed`.
+- **Browse toolbar**: one location bar, one Scan menu (whole drive / one folder), selection bar with Add tags · Move · Sort into folders · More · Trash. Row icons show on hover/selection; Folder column hidden in Browse.
+- **File table** columns respond to the table's own width (container queries), so side panels never squeeze names.
+- Shortcuts `/` (focus filter) and `t` (theme) now work as listed; Escape closes menus without clearing the selection and closes the file popup on Search.
+- Browser preview lists direct children plus folder tiles, like the desktop backend.
+
+## 2d. Refinement pass (November 2026)
+
+- **One content hash: BLAKE3.** The desktop app already used BLAKE3 for verification, duplicates, compare and cross-volume moves; the CLI scanner and its cache still used SHA-256. The scanner now uses BLAKE3 too (`sha2` dependency removed). Old SHA-256 scan caches are detected by a cache `version` field and rebuilt automatically. Measured on the dev machine with SHA-NI: BLAKE3 ≈ 3.1 GB/s vs SHA-256 ≈ 1.1 GB/s single-threaded.
+- **Versions aligned** at 0.2.0 (app, Tauri config, both crates, `Cargo.lock`); the CLI reports its crate version. A test keeps them in sync.
+- **Tests added:** Vitest + Testing Library on the frontend (`npm test`), more Rust tests (scan migration, compare, CLI), and a CI workflow (`.github/workflows/ci.yml`).
+- **Bug fixed:** browser-mode tags could share an id when created in the same millisecond.
+- **Storage:** see `docs/storage-proposal.md` (measured numbers + SQLite proposal; nothing changed yet).
+- Known trade-off: Compare treats files with equal size *and* equal modified time as identical without hashing (fast, but cannot see content changes that preserve both).
+
+## 2e. SQLite catalog with encryption at rest (November 2026)
+
+- **Storage moved from one JSON file to SQLite** (`arkiv_catalog.db`, `crates/arkiv-core/src/persist.rs`). Tables: `files`, `tags`, `file_tags`, `drives`, `roots`, `batches`, `op_log`, `meta`. The in-memory `Store` is unchanged and remains the working set for queries (so `query.rs`, `organize.rs`, etc. needed no changes); `persist.rs` loads it and writes **only changed rows** in one transaction per flush, found by comparing 128-bit row fingerprints with what was last persisted.
+- **Encryption:** SQLCipher via `rusqlite` (`bundled-sqlcipher-vendored-openssl`). Passphrase-based (no key on disk). `store.rs` adds `catalog_status`, `unlock`, `lock_catalog`, `set_passphrase`. Locked catalog: reads see empty data, writes are discarded, Tauri commands that touch the catalog refuse to run.
+- **Migration:** an existing `arkiv_store.json` is imported on first start and kept as `arkiv_store.migrated.json` (shredded when encryption is enabled). Unreadable catalogs are renamed, never overwritten.
+- **UI:** `LockScreen` + `CatalogGate` (app only mounts when readable), `CatalogSecurityPanel` in Settings › Storage.
+- **Measured at 300,000 files (release, 1 vCPU):** file 102 MB → 58 MB; cold start ~480 ms plain / ~630 ms encrypted (JSON: ~400 ms); save after a 1-file change ~90 ms plain / ~120 ms encrypted (JSON rewrote everything: ~320 ms), dominated by fingerprinting all rows rather than disk I/O; encrypting an existing 300k catalog takes ~1.2 s. Run `ARKIV_PERF_ENCRYPT=1 cargo test --release -p arkiv-core --test perf -- --ignored --nocapture`.
+- **Still in memory / still linear:** the full catalog is loaded into RAM and queries scan it; change detection is O(rows) per save. Next steps if catalogs reach millions of files: dirty-row tracking at the mutation sites (removes the O(n) save cost) and SQL-side queries for browse/search/duplicates (removes the RAM and scan cost). See `docs/storage-proposal.md`.
+- **Build:** needs a C compiler and Perl (OpenSSL is compiled from source). Not covered by encryption: thumbnails, `arkiv_config.json`, the files themselves.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
 - [x] **Export Comparison Reports:** Dual-folder diff results exportable directly to CSV, JSON, and styled printable HTML reports.
 - [x] **Extended Multi-Tier Auto-Organize:** Added `BySize` tiered organization alongside `ByKind`, `ByDate`, and `ByExt`, backed by full file path tracking and batch undo restoration.
-- [ ] **Advanced Rule-based Auto-Organize Chains:** User-configurable custom regex and metadata rule chains.
+- [ ] **Advanced Rule-based Auto-Organize Chains:** User-configurable custom regex and metadata rule chains. *(Deferred: refine existing features first.)*
+- [ ] **Catalog phase 2:** dirty-row tracking and SQL-side queries (see `docs/storage-proposal.md`).

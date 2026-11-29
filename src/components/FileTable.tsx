@@ -7,6 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { openFile, revealFile } from "../api";
+import { startFileDrag } from "../dnd";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import { FileRow, SortKey, Tag } from "../types";
 
@@ -16,6 +17,8 @@ interface FileTableProps {
   onToggleSelect?: (id: number, isShift?: boolean) => void;
   onSelectAll?: (select: boolean) => void;
   onRowClick?: (file: FileRow) => void;
+  /** Double-click; defaults to opening the file with its app. */
+  onRowDoubleClick?: (file: FileRow) => void;
   onContextMenu?: (file: FileRow, e: React.MouseEvent) => void;
   sortKey?: SortKey;
   sortOrder?: "asc" | "desc";
@@ -26,6 +29,8 @@ interface FileTableProps {
   onTrashSingle?: (fileId: number) => void;
   tags?: Tag[];
   onOpenFolder?: (path: string) => void;
+  /** Show the Folder column (off in Browse, where every row is in the current folder). */
+  showFolder?: boolean;
 }
 
 export const FileTable: React.FC<FileTableProps> = ({
@@ -34,6 +39,7 @@ export const FileTable: React.FC<FileTableProps> = ({
   onToggleSelect,
   onSelectAll,
   onRowClick,
+  onRowDoubleClick,
   onContextMenu,
   sortKey = "name",
   sortOrder = "asc",
@@ -44,6 +50,7 @@ export const FileTable: React.FC<FileTableProps> = ({
   onTrashSingle,
   tags = [],
   onOpenFolder,
+  showFolder = true,
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
 
@@ -81,7 +88,7 @@ export const FileTable: React.FC<FileTableProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none">
+    <div className="@container flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none">
       {/* Table Header */}
       <div className="h-9 px-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center text-xs font-semibold text-neutral-400 shrink-0">
         {onToggleSelect && (
@@ -107,14 +114,16 @@ export const FileTable: React.FC<FileTableProps> = ({
           {renderSortArrow("name")}
         </button>
 
-        <div className="w-56 hidden md:flex items-center px-2 text-neutral-500 truncate">
-          <span>Folder</span>
-        </div>
+        {showFolder && (
+          <div className="w-44 @6xl:w-56 shrink-0 hidden @3xl:flex items-center px-2 text-neutral-500 truncate">
+            <span>Folder</span>
+          </div>
+        )}
 
         <button
           type="button"
           onClick={() => onSort && onSort("kind")}
-          className="w-20 hidden sm:flex items-center px-2 hover:text-neutral-200 transition-colors cursor-pointer"
+          className="w-20 shrink-0 hidden @5xl:flex items-center px-2 hover:text-neutral-200 transition-colors cursor-pointer"
         >
           <span>Kind</span>
           {renderSortArrow("kind")}
@@ -123,7 +132,7 @@ export const FileTable: React.FC<FileTableProps> = ({
         <button
           type="button"
           onClick={() => onSort && onSort("size")}
-          className="w-24 flex items-center justify-end px-2 hover:text-neutral-200 transition-colors cursor-pointer"
+          className="w-24 shrink-0 flex items-center justify-end px-2 hover:text-neutral-200 transition-colors cursor-pointer"
         >
           <span>Size</span>
           {renderSortArrow("size")}
@@ -132,15 +141,13 @@ export const FileTable: React.FC<FileTableProps> = ({
         <button
           type="button"
           onClick={() => onSort && onSort("modified")}
-          className="w-36 hidden lg:flex items-center justify-end px-2 hover:text-neutral-200 transition-colors cursor-pointer"
+          className="w-40 shrink-0 hidden @xl:flex items-center justify-end px-2 whitespace-nowrap hover:text-neutral-200 transition-colors cursor-pointer"
         >
           <span>Modified</span>
           {renderSortArrow("modified")}
         </button>
 
-        <div className="w-20 flex items-center justify-end px-2 text-neutral-500">
-          <span>Actions</span>
-        </div>
+        <div className="w-20" aria-hidden="true" />
       </div>
 
       {/* Virtual Table Body */}
@@ -184,6 +191,14 @@ export const FileTable: React.FC<FileTableProps> = ({
             return (
               <div
                 key={file.id}
+                draggable={!file.offline}
+                onDoubleClick={(e) => {
+                  if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+                  if (onRowDoubleClick) onRowDoubleClick(file);
+                  else if (!file.offline) openFile(file.id);
+                }}
+                aria-selected={selectedIds.has(file.id)}
+                onDragStart={(e) => startFileDrag(e, file.id, selectedIds)}
                 onClick={(e) => {
                   if (e.shiftKey || e.ctrlKey || e.metaKey) {
                     e.preventDefault();
@@ -230,28 +245,40 @@ export const FileTable: React.FC<FileTableProps> = ({
                 )}
 
                 {/* File Icon & Name */}
-                <div className="flex-1 flex items-center gap-2 px-2 min-w-0 truncate font-sans">
+                <div className="flex-1 flex items-center gap-2 px-2 min-w-0 overflow-hidden font-sans">
                   <Icon className="w-4 h-4 shrink-0 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
-                  <span className="truncate font-medium text-neutral-200">
+                  <span className="truncate min-w-[5rem] shrink font-medium text-neutral-200" title={file.name}>
                     {file.name}
                   </span>
                   {file.tagIds && file.tagIds.length > 0 && tags.length > 0 && (
-                    <div className="flex items-center gap-1 shrink-0 ml-1">
-                      {file.tagIds.slice(0, 3).map((tid) => {
+                    <div className="hidden md:flex items-center gap-1 min-w-0 overflow-hidden ml-1">
+                      {file.tagIds.slice(0, 2).map((tid) => {
                         const t = tags.find((tag) => tag.id === tid);
                         if (!t) return null;
                         return (
                           <span
                             key={tid}
-                            className="w-2 h-2 rounded-full shrink-0 shadow-xs"
-                            style={{ backgroundColor: t.color || "#10b981" }}
-                            title={`${t.category ? `${t.category} • ` : ""}${t.name}`}
-                          />
+                            className="flex items-center gap-1 min-w-[1.75rem] max-w-[110px] pl-1.5 pr-2 py-px rounded-full border border-neutral-700/80 bg-neutral-900 text-[10px] text-neutral-300"
+                            title={`${t.category ? `${t.category} / ` : ""}${t.name}`}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: t.color || "#10b981" }}
+                            />
+                            <span className="truncate">{t.name}</span>
+                          </span>
                         );
                       })}
-                      {file.tagIds.length > 3 && (
-                        <span className="text-[9px] text-neutral-500 font-mono">
-                          +{file.tagIds.length - 3}
+                      {file.tagIds.length > 2 && (
+                        <span
+                          className="shrink-0 text-[10px] text-neutral-500 font-mono"
+                          title={file.tagIds
+                            .slice(2)
+                            .map((tid) => tags.find((t) => t.id === tid)?.name)
+                            .filter(Boolean)
+                            .join(", ")}
+                        >
+                          +{file.tagIds.length - 2}
                         </span>
                       )}
                     </div>
@@ -268,8 +295,10 @@ export const FileTable: React.FC<FileTableProps> = ({
                   )}
                 </div>
 
+                {showFolder && (
+                <>
                 {/* Parent Folder */}
-                <div className="w-56 hidden md:flex items-center px-2 text-neutral-500 truncate text-[11px]">
+                <div className="w-44 @6xl:w-56 shrink-0 hidden @3xl:flex items-center px-2 text-neutral-500 truncate text-[11px]">
                   {file.parentPath ? (
                     <button
                       type="button"
@@ -287,25 +316,30 @@ export const FileTable: React.FC<FileTableProps> = ({
                   )}
                 </div>
 
+                </>
+                )}
                 {/* Kind */}
-                <div className="w-20 hidden sm:flex items-center px-2 text-neutral-400 uppercase text-[10px] tracking-wider">
+                <div className="w-20 shrink-0 hidden @5xl:flex items-center px-2 text-neutral-400 uppercase text-[10px] tracking-wider">
                   {file.kind || "other"}
                 </div>
 
                 {/* Size */}
-                <div className="w-24 flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px]">
+                <div className="w-24 shrink-0 flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px] whitespace-nowrap">
                   {formatBytes(file.size)}
                 </div>
 
                 {/* Modified */}
-                <div className="w-36 hidden lg:flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px]">
+                <div className="w-40 shrink-0 hidden @xl:flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px] whitespace-nowrap">
                   {formatDate(file.mtimeNs)}
                 </div>
 
                 {/* Actions */}
                 <div
-                  className="w-20 flex items-center justify-end gap-1 px-2 shrink-0"
+                  className={`w-20 flex items-center justify-end gap-1 px-2 shrink-0 transition-opacity ${
+                    isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                  }`}
                   onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
                 >
                   <button
                     type="button"

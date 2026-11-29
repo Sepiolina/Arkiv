@@ -1,6 +1,6 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
 export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
-export type Page = "browse" | "search" | "duplicates" | "compare" | "stats" | "settings";
+export type Page = "browse" | "tags" | "search" | "duplicates" | "compare" | "stats" | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
 
@@ -46,12 +46,29 @@ export interface FileRow {
   missing: boolean;
   offline: boolean;      // volume not mounted
   contentHash?: string | null;
+  /** Absolute location on disk (desktop backend). */
+  absPath?: string;
+  rootId?: number;
   tagIds?: number[];
+}
+
+export interface FolderEntry {
+  name: string;
+  /** Volume-relative path of the folder. */
+  path: string;
+  /** Files anywhere below this folder. */
+  fileCount: number;
+  totalBytes: number;
 }
 
 export interface FilePage {
   rows: FileRow[];
   cursor: string | null; // null = no more pages
+  /** Total matching rows across all pages (desktop backend). */
+  total?: number;
+  totalBytes?: number;
+  /** Immediate sub-folders of the browsed folder (desktop backend). */
+  folders?: FolderEntry[];
 }
 
 export interface Filters {
@@ -63,6 +80,8 @@ export interface Filters {
   tagId: number | null;
   tagIds?: number[];
   tagMode?: "all" | "any";
+  /** Only files that have no tags at all. */
+  untagged?: boolean;
   volumeId: number | null;
 }
 
@@ -118,8 +137,16 @@ export interface ScanProgress {
   jobId?: string;
 }
 
-export type OrganizeMode = "ByKind" | "ByDate" | "ByExt" | "BySize";
-export type PlanStatus = "move" | "skipSameName" | "skipExists";
+export type OrganizeMode = "ByKind" | "ByDate" | "ByExt" | "BySize" | "ByTag";
+export type PlanStatus = "move" | "skipSameName" | "skipExists" | "skipNoTag";
+export interface OrganizeOptions {
+  /** Tags that become folders, highest priority first (empty = all tags). */
+  tagIds?: number[];
+  /** Put tag folders inside a folder named after the tag's category. */
+  nestByCategory?: boolean;
+  /** Folder for files with none of the tags; null/empty leaves them in place. */
+  untaggedFolder?: string | null;
+}
 export interface PlanItem { fileId: number; from: string; to: string; status: PlanStatus; }
 export interface Report { ok: number; skipped: number; failed: number; batch: string; messages: string[]; }
 export interface BatchMoveRecord { fileId: number; originalPath: string; newPath: string; }
@@ -188,9 +215,24 @@ export interface IntegrityHistoryRecord {
   changedCount: number;
   missingCount: number;
   unreadableCount: number;
-  algorithm: string; // "BLAKE3" | "SHA-256"
+  algorithm: string; // always "BLAKE3"
   durationMs: number;
   changedPaths?: string[];
   missingPaths?: string[];
 }
 
+
+/** State of the on-disk catalog (encryption at rest). */
+export interface CatalogStatus {
+  path: string;
+  exists: boolean;
+  encrypted: boolean;
+  /** Encrypted and not unlocked yet: nothing can be read or changed. */
+  locked: boolean;
+  /** Unencrypted copies of catalog data still on disk (shredded when encryption is enabled). */
+  plaintextLeftovers: string[];
+  /** Set when the catalog could not be opened and the app runs in memory only. */
+  error: string | null;
+  /** True in the browser preview, which has no encrypted database. */
+  browserPreview?: boolean;
+}

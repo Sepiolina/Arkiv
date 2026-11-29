@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ExternalLink, Folder } from "lucide-react";
-import { getThumb, openFile, revealFile } from "../api";
+import { openFile, revealFile } from "../api";
+import { startFileDrag } from "../dnd";
+import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
 import { formatBytes, getKindIcon } from "../format";
 import { FileRow, Tag } from "../types";
 
@@ -10,6 +12,8 @@ interface FileGridProps {
   selectedIds?: Set<number>;
   onToggleSelect?: (id: number, isShift?: boolean) => void;
   onRowClick?: (file: FileRow) => void;
+  /** Double-click; defaults to opening the file with its app. */
+  onRowDoubleClick?: (file: FileRow) => void;
   onContextMenu?: (file: FileRow, e: React.MouseEvent) => void;
   hasMore?: boolean;
   onLoadMore?: () => void;
@@ -23,6 +27,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
   selectedIds = new Set(),
   onToggleSelect,
   onRowClick,
+  onRowDoubleClick,
   onContextMenu,
   hasMore = false,
   onLoadMore,
@@ -32,7 +37,9 @@ export const FileGrid: React.FC<FileGridProps> = ({
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
-  const [thumbUrls, setThumbUrls] = useState<Record<number, string>>({});
+  // Re-render when the shared thumbnail cache receives new images.
+  const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => subscribeThumbs(bumpThumbs), []);
 
   // Responsive grid calculation based on parent width
   useEffect(() => {
@@ -54,29 +61,31 @@ export const FileGrid: React.FC<FileGridProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Fetch thumbnails lazily for files that have thumbnails
-  useEffect(() => {
-    files.forEach(async (f) => {
-      if (f.hasThumb && !thumbUrls[f.id]) {
-        const url = await getThumb(f.id);
-        if (url) {
-          setThumbUrls((prev) => ({ ...prev, [f.id]: url }));
-        }
-      }
-    });
-  }, [files, thumbUrls]);
-
   const rowCount = Math.ceil(files.length / columns);
   const totalCount = hasMore ? rowCount + 1 : rowCount;
 
   const rowVirtualizer = useVirtualizer({
     count: totalCount,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 160,
-    overscan: 5,
+    estimateSize: () => 172,
+    overscan: 3,
   });
 
   const virtualRows = rowVirtualizer.getVirtualItems();
+
+  // Only request thumbnails for rows that are actually on screen.
+  const firstVisible = virtualRows.length ? virtualRows[0].index : 0;
+  const lastVisible = virtualRows.length ? virtualRows[virtualRows.length - 1].index : -1;
+  useEffect(() => {
+    const ids: number[] = [];
+    for (let r = firstVisible; r <= lastVisible; r++) {
+      for (let c = 0; c < columns; c++) {
+        const f = files[r * columns + c];
+        if (f && f.hasThumb && !f.offline && !f.missing) ids.push(f.id);
+      }
+    }
+    if (ids.length) requestThumbs(ids);
+  }, [firstVisible, lastVisible, columns, files]);
 
   useEffect(() => {
     const lastRow = virtualRows[virtualRows.length - 1];
@@ -90,7 +99,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
   return (
     <div
       ref={parentRef}
-      className="flex-1 overflow-auto p-3 bg-neutral-950 border border-neutral-800/80 rounded-lg select-none"
+      className="flex-1 min-h-0 overflow-auto p-3 bg-neutral-950 border border-neutral-800/80 rounded-lg select-none"
     >
       <div
         style={{
@@ -127,13 +136,15 @@ export const FileGrid: React.FC<FileGridProps> = ({
           return (
             <div
               key={virtualRow.index}
+              data-index={virtualRow.index}
+              ref={rowVirtualizer.measureElement}
               className="grid gap-3"
               style={{
                 position: "absolute",
                 top: 0,
                 left: 0,
                 width: "100%",
-                height: `${virtualRow.size}px`,
+                paddingBottom: "12px",
                 transform: `translateY(${virtualRow.start}px)`,
                 gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
               }}
@@ -141,11 +152,19 @@ export const FileGrid: React.FC<FileGridProps> = ({
               {rowFiles.map((file) => {
                 const isSelected = selectedIds.has(file.id);
                 const Icon = getKindIcon(file.kind);
-                const thumb = thumbUrls[file.id];
+                const thumb = getCachedThumb(file.id) || undefined;
 
                 return (
                   <div
                     key={file.id}
+                    draggable={!file.offline}
+                    onDoubleClick={(e) => {
+                  if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+                  if (onRowDoubleClick) onRowDoubleClick(file);
+                  else if (!file.offline) openFile(file.id);
+                }}
+                aria-selected={selectedIds.has(file.id)}
+                onDragStart={(e) => startFileDrag(e, file.id, selectedIds)}
                     onClick={(e) => {
                       if (e.shiftKey || e.ctrlKey || e.metaKey) {
                         e.preventDefault();

@@ -1,18 +1,17 @@
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::query::{determine_kind, FileRow};
 use crate::store::{parent_of_rel, with_store_mut};
 use crate::walk::{canonical, is_within, path_key, walk_files, ExemptSet};
+use crate::verify::compute_file_blake3;
 use crate::thumbs::{generate_thumbnail, is_supported_image, ThumbnailConfig};
 
 /// Stored metadata of a scanned file used for incremental change detection.
@@ -21,19 +20,34 @@ pub struct FileRecord {
     pub path: PathBuf,
     pub size: u64,
     pub mtime_nanos: u128,
-    pub sha256: String,
+    /// BLAKE3 content hash (hex). Older caches called this field `sha256`.
+    #[serde(alias = "sha256")]
+    pub hash: String,
     pub thumbnail_path: Option<PathBuf>,
 }
 
+/// Version of the on-disk scan cache. Version 2 switched the content hash from
+/// SHA-256 to BLAKE3 (the algorithm used everywhere else in Arkiv).
+pub const SCAN_INDEX_VERSION: u32 = 2;
+
 /// Persistent index containing hashed files.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanIndex {
+    #[serde(default)]
+    pub version: u32,
     pub entries: HashMap<PathBuf, FileRecord>,
+}
+
+impl Default for ScanIndex {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ScanIndex {
     pub fn new() -> Self {
         Self {
+            version: SCAN_INDEX_VERSION,
             entries: HashMap::new(),
         }
     }
@@ -46,6 +60,12 @@ impl ScanIndex {
         let data = fs::read(path)?;
         let index: ScanIndex = serde_json::from_slice(&data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if index.version < SCAN_INDEX_VERSION {
+            // Hashes written by older versions used a different algorithm. They
+            // look identical (64 hex chars) but would never match, so start fresh
+            // and let the next scan re-hash everything.
+            return Ok(Self::new());
+        }
         Ok(index)
     }
 
@@ -73,7 +93,7 @@ impl ScanIndex {
 pub struct ScanStats {
     /// Total number of files encountered in the target directory
     pub files_scanned: usize,
-    /// Files whose contents had to be read and SHA-256 hashed
+    /// Files whose contents had to be read and BLAKE3 hashed
     pub files_hashed: usize,
     /// Files that were already cached with identical size and mtime (hash reused)
     pub files_skipped: usize,
@@ -81,7 +101,7 @@ pub struct ScanStats {
     pub total_bytes: u64,
     /// Byte count of files that were actually read and hashed during this run
     pub hashed_bytes: u64,
-    /// Number of duplicate files detected (matching SHA-256)
+    /// Number of duplicate files detected (matching BLAKE3 hash)
     pub duplicates_found: usize,
     /// Number of image thumbnails generated or reused
     pub thumbnails_processed: usize,
@@ -488,9 +508,8 @@ impl Scanner {
                 None => true,
             };
 
-            let sha256_hex = if needs_hash {
-                // Compute SHA-256
-                let hash = compute_sha256(path)?;
+            if needs_hash {
+                let hash = compute_file_blake3(path)?;
                 stats.files_hashed += 1;
                 stats.hashed_bytes += file_size;
 
@@ -506,17 +525,15 @@ impl Scanner {
                     path: lookup_path,
                     size: file_size,
                     mtime_nanos,
-                    sha256: hash.clone(),
+                    hash,
                     thumbnail_path: thumb_path,
                 });
-
-                hash
             } else {
                 // Reusing cached hash without opening or reading the file
                 stats.files_skipped += 1;
 
                 let existing = self.index.get(&lookup_path).unwrap();
-                let hash = existing.sha256.clone();
+                let hash = existing.hash.clone();
 
                 if self.options.generate_thumbs
                     && existing.thumbnail_path.is_none()
@@ -529,18 +546,14 @@ impl Scanner {
                         stats.thumbnails_processed += 1;
                     }
                 }
-
-                hash
-            };
-
-            let _ = sha256_hex;
+            }
         }
 
         // Detect duplicates from the current index for scanned paths
         let mut hash_frequency: HashMap<&str, usize> = HashMap::new();
         for record in self.index.entries.values() {
             if record.path.starts_with(root) {
-                *hash_frequency.entry(&record.sha256).or_insert(0) += 1;
+                *hash_frequency.entry(&record.hash).or_insert(0) += 1;
             }
         }
         stats.duplicates_found = hash_frequency.values().filter(|&&count| count > 1).sum();
@@ -550,23 +563,6 @@ impl Scanner {
 
         Ok(stats)
     }
-}
-
-/// Stream file contents and compute SHA-256 hash hex string.
-pub fn compute_sha256<P: AsRef<Path>>(path: P) -> io::Result<String> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024]; // 64 KB streaming buffer
-
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-
-    Ok(hex::encode(hasher.finalize()))
 }
 
 #[cfg(test)]
@@ -685,5 +681,47 @@ mod tests {
         assert!(s3.cancelled);
         assert_eq!(s3.missing, 0);
 
+    }
+
+    #[test]
+    fn scan_hashes_are_blake3() {
+        let t = tempdir().unwrap();
+        let dir = t.path().join("d");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"hello arkiv").unwrap();
+        let mut scanner = Scanner::with_cache_path(t.path().join("c.json"));
+        scanner.scan(&dir).unwrap();
+        let rec = scanner.index().entries.values().next().unwrap();
+        assert_eq!(rec.hash, blake3::hash(b"hello arkiv").to_hex().to_string());
+    }
+
+    #[test]
+    fn legacy_sha256_cache_is_discarded_and_rehashed() {
+        let t = tempdir().unwrap();
+        let dir = t.path().join("d");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        fs::write(&file, b"payload").unwrap();
+        let meta = fs::metadata(&file).unwrap();
+        let mtime = meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+
+        // A cache written by the SHA-256 era: no `version`, field called `sha256`.
+        let cache = t.path().join("c.json");
+        let legacy = serde_json::json!({
+            "entries": { file.to_string_lossy(): {
+                "path": file, "size": meta.len(), "mtime_nanos": mtime.to_string().parse::<u64>().unwrap(),
+                "sha256": "00".repeat(32), "thumbnail_path": null
+            }}
+        });
+        fs::write(&cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let mut scanner = Scanner::with_cache_path(&cache);
+        let stats = scanner.scan(&dir).unwrap();
+        assert_eq!(stats.files_hashed, 1, "stale SHA-256 entry must not be trusted");
+        let rec = scanner.index().entries.values().next().unwrap();
+        assert_eq!(rec.hash, blake3::hash(b"payload").to_hex().to_string());
+
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+        assert_eq!(saved["version"], SCAN_INDEX_VERSION);
     }
 }

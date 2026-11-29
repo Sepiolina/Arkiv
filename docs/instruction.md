@@ -46,12 +46,13 @@
 │   │   └── ThemeContext.tsx  # Dark/Light mode state and DOM class sync
 │   ├── components/
 │   │   ├── Sidebar.tsx       # Navigation sidebar with theme toggle and version badge
-│   │   ├── TagManagerModal.tsx # Tag categorization & bulk management modal
-│   │   └── NativeFolderModal.tsx # Folder browser & selection modal
+│   │   └── TagManagerModal.tsx # Tag categorization & bulk management modal
+│   │   # (plus FileTable, InspectorPanel, OrganizeModal, ... see src/components)
 │   └── pages/
 │       ├── Browse.tsx        # File catalog browser with filters, sort, and tagger
 │       ├── Duplicates.tsx    # Duplicate detector grouped by content/size
 │       ├── Compare.tsx       # Set-based dual folder diff & comparison tool
+│       ├── Tags.tsx / Search.tsx / Stats.tsx
 │       └── Settings.tsx      # Roots, Drive mounting, Archiving, Organizing, Trash
 ├── src-tauri/                # Tauri backend configuration & Rust crate
 ├── crates/                   # Rust backend crates (arkiv-core, arkiv-cli)
@@ -70,6 +71,13 @@
   ```
   Runs Vite dev server on port 3000 (`http://localhost:3000`).
 
+- **Tests:**
+  ```bash
+  npm test                 # Vitest (frontend)
+  cargo test -p arkiv-core -p arkiv-cli   # Rust engine + CLI
+  npm run test:all         # lint + frontend + full workspace Rust tests
+  ```
+
 - **TypeScript Verification & Lint:**
   ```bash
   npm run lint
@@ -84,7 +92,14 @@
 
 ---
 
-## 5. Storage Keys Reference
+## 5. Where data lives
+
+- **Desktop (Tauri):** the Rust catalog (`arkiv_catalog.db`, SQLite, optionally encrypted with a passphrase) in the data folder is the source of truth (see README › Where Arkiv Stores Its Data). The `localStorage` keys below are **browser-preview mode only**; only `arkiv_theme` and `arkiv_sidebar_collapsed` are also used on desktop.
+- **Locked catalog:** if the catalog is encrypted, the UI mounts only after `CatalogGate` sees it unlocked. Never call catalog commands before that; the core ignores them while locked.
+- **Content hash:** always BLAKE3 (`compute_file_blake3` in `arkiv-core`).
+- **Versions:** `package.json`, `tauri.conf.json`, `src-tauri/Cargo.toml` and both crates must match (enforced by `src/project.test.ts`).
+
+### Browser-preview storage keys
 - `arkiv_files`: Array of cataloged `FileRow` records.
 - `arkiv_roots`: Array of cataloged `Root` directories.
 - `arkiv_drives`: Array of mounted `DriveInfo` volumes.
@@ -93,3 +108,4 @@
 - `arkiv_batches`: History of file operations (organize, trash) for undo actions.
 - `arkiv_config`: User settings and preference flags.
 - `arkiv_theme`: Active theme string (`"dark"` | `"light"`).
+- `arkiv_sidebar_collapsed`: Sidebar collapsed state.

@@ -23,6 +23,8 @@ pub enum OrganizeMode {
     ByDate,
     ByExt,
     BySize,
+    /// One folder per tag (optionally nested under the tag's category).
+    ByTag,
 }
 
 impl OrganizeMode {
@@ -32,6 +34,7 @@ impl OrganizeMode {
             "bydate" | "date" | "year" | "month" => Some(OrganizeMode::ByDate),
             "byext" | "ext" | "byextension" | "extension" => Some(OrganizeMode::ByExt),
             "bysize" | "size" => Some(OrganizeMode::BySize),
+            "bytag" | "tag" | "tags" => Some(OrganizeMode::ByTag),
             _ => None,
         }
     }
@@ -43,6 +46,22 @@ pub enum PlanStatus {
     Move,
     SkipSameName,
     SkipExists,
+    /// ByTag only: the file has none of the tags chosen for organizing.
+    SkipNoTag,
+}
+
+/// Extra settings for organize rules. Only `ByTag` uses them today.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OrganizeOptions {
+    /// Tags that become folders, highest priority first. A file with several
+    /// of these tags goes into the folder of the first one it has.
+    /// Empty = every tag, ordered by category then name.
+    pub tag_ids: Vec<i64>,
+    /// Put tag folders inside a folder named after the tag's category.
+    pub nest_by_category: bool,
+    /// Folder for files that have none of the tags. `None` leaves them in place.
+    pub untagged_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +220,34 @@ fn size_folder(size: u64) -> &'static str {
     }
 }
 
+/// Turns a tag or category name into a safe single folder name.
+pub fn folder_name_for(label: &str) -> String {
+    let cleaned: String = label
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if (c as u32) < 32 => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+    if cleaned.is_empty() {
+        return "_".into();
+    }
+    #[cfg(windows)]
+    {
+        let stem = cleaned.split('.').next().unwrap_or("").to_uppercase();
+        let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5",
+            "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+            "LPT7", "LPT8", "LPT9"];
+        if reserved.contains(&stem.as_str()) {
+            return format!("{}_", cleaned);
+        }
+    }
+    cleaned
+}
+
 fn same_file_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
@@ -357,10 +404,59 @@ fn record_batch(s: &mut Store, batch: &str, action: &str, entries: Vec<OpLogEntr
 // ==================== Organize ====================
 
 pub fn plan_organization(file_ids: &[i64], mode: &str, dest: &str) -> Result<Vec<PlanItem>, String> {
+    plan_organization_with_options(file_ids, mode, dest, &OrganizeOptions::default())
+}
+
+pub fn plan_organization_with_options(
+    file_ids: &[i64],
+    mode: &str,
+    dest: &str,
+    options: &OrganizeOptions,
+) -> Result<Vec<PlanItem>, String> {
     let mode = OrganizeMode::parse(mode).ok_or_else(|| format!("Unknown organize mode '{}'", mode))?;
     if file_ids.is_empty() {
         return Err("Select at least one file to organize".into());
     }
+    // ByTag: priority-ordered (tag id, relative folder) pairs.
+    let tag_folders: Vec<(i64, PathBuf)> = if mode == OrganizeMode::ByTag {
+        with_store(|s| {
+            let ordered: Vec<&crate::tags::Tag> = if options.tag_ids.is_empty() {
+                let mut all: Vec<&crate::tags::Tag> = s.tags.iter().collect();
+                all.sort_by(|a, b| {
+                    a.category.clone().unwrap_or_default().to_lowercase()
+                        .cmp(&b.category.clone().unwrap_or_default().to_lowercase())
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                all
+            } else {
+                options.tag_ids.iter().filter_map(|id| s.tags.iter().find(|t| t.id == *id)).collect()
+            };
+            ordered
+                .into_iter()
+                .map(|t| {
+                    let mut p = PathBuf::new();
+                    if options.nest_by_category {
+                        if let Some(c) = t.category.as_deref().filter(|c| !c.trim().is_empty()) {
+                            p.push(folder_name_for(c));
+                        }
+                    }
+                    p.push(folder_name_for(&t.name));
+                    (t.id, p)
+                })
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
+    if mode == OrganizeMode::ByTag && tag_folders.is_empty() {
+        return Err("Choose at least one tag to organize by".into());
+    }
+    let untagged_folder = options
+        .untagged_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(folder_name_for);
     let rows: Vec<(FileRow, PathBuf)> = with_store(|s| {
         file_ids
             .iter()
@@ -389,19 +485,35 @@ pub fn plan_organization(file_ids: &[i64], mode: &str, dest: &str) -> Result<Vec
     let mut plan = Vec::with_capacity(rows.len());
     for (row, base) in rows {
         let dest_base = resolve_dest(dest, &base);
-        let folder = match mode {
-            OrganizeMode::ByKind => get_kind_folder(row.ext.as_deref(), row.kind).to_string(),
+        let from = PathBuf::from(&row.abs_path);
+        let folder: PathBuf = match mode {
+            OrganizeMode::ByKind => get_kind_folder(row.ext.as_deref(), row.kind).into(),
             OrganizeMode::ByDate => {
                 let (y, m) = timestamp_to_year_month(row.mtime_ns / 1_000_000_000);
-                format!("{}-{:02}", y, m)
+                format!("{}-{:02}", y, m).into()
             }
             OrganizeMode::ByExt => match &row.ext {
-                Some(e) if !e.trim().is_empty() => e.trim().to_lowercase(),
-                _ => "no_ext".to_string(),
+                Some(e) if !e.trim().is_empty() => folder_name_for(&e.trim().to_lowercase()).into(),
+                _ => "no_ext".into(),
             },
-            OrganizeMode::BySize => size_folder(row.size).to_string(),
+            OrganizeMode::BySize => size_folder(row.size).into(),
+            OrganizeMode::ByTag => {
+                let hit = tag_folders.iter().find(|(id, _)| row.tag_ids.contains(id));
+                match (hit, &untagged_folder) {
+                    (Some((_, p)), _) => p.clone(),
+                    (None, Some(u)) => PathBuf::from(u),
+                    (None, None) => {
+                        plan.push(PlanItem {
+                            file_id: row.id,
+                            from: from.to_string_lossy().to_string(),
+                            to: from.to_string_lossy().to_string(),
+                            status: PlanStatus::SkipNoTag,
+                        });
+                        continue;
+                    }
+                }
+            }
         };
-        let from = PathBuf::from(&row.abs_path);
         let to = dest_base.join(folder).join(&row.name);
         let to_key = path_key(&to);
         let status = if same_file_path(&from, &to) {
@@ -972,6 +1084,55 @@ mod tests {
         let undo = undo_operation_batch(&rep.batch);
         assert_eq!(undo.ok, 2);
         assert!(vol.join("p.jpg").exists());
+    }
+
+    #[test]
+    fn organize_by_tag_priority_category_and_untagged() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let vol = t.path().join("vol");
+        fs::create_dir_all(&vol).unwrap();
+        let ids = setup(&vol, &["a.jpg", "b.jpg", "c.jpg"]);
+        let trip = crate::tags::create_new_tag("Trip: Oslo".into(), Some("Places".into()), None).unwrap();
+        let fav = crate::tags::create_new_tag("Favourites".into(), None, None).unwrap();
+        crate::tags::tag_file_ids(&[ids[0], ids[1]], trip.id).unwrap();
+        crate::tags::tag_file_ids(&[ids[1]], fav.id).unwrap();
+
+        // Priority: Favourites first, so b.jpg (both tags) lands in Favourites.
+        let opts = OrganizeOptions {
+            tag_ids: vec![fav.id, trip.id],
+            nest_by_category: true,
+            untagged_folder: None,
+        };
+        let plan = plan_organization_with_options(&ids, "tag", "sorted", &opts).unwrap();
+        let by_id = |id: i64| plan.iter().find(|p| p.file_id == id).unwrap().clone();
+        assert!(by_id(ids[0]).to.replace('\\', "/").ends_with("sorted/Places/Trip_ Oslo/a.jpg"));
+        assert!(by_id(ids[1]).to.replace('\\', "/").ends_with("sorted/Favourites/b.jpg"));
+        assert_eq!(by_id(ids[2]).status, PlanStatus::SkipNoTag);
+
+        let rep = apply_organization(&plan);
+        assert_eq!(rep.ok, 2, "{:?}", rep.messages);
+        assert_eq!(rep.skipped, 1);
+        assert!(vol.join("sorted/Places/Trip_ Oslo/a.jpg").exists());
+        assert!(vol.join("c.jpg").exists(), "untagged file stays put");
+
+        // With an untagged folder, leftovers are collected too.
+        let opts = OrganizeOptions { untagged_folder: Some("Untagged".into()), ..opts };
+        let plan = plan_organization_with_options(&[ids[2]], "tag", "sorted", &opts).unwrap();
+        assert_eq!(plan[0].status, PlanStatus::Move);
+        assert!(plan[0].to.replace('\\', "/").ends_with("sorted/Untagged/c.jpg"));
+
+        // No tags chosen and none exist → clear error.
+        crate::tags::delete_existing_tag(trip.id);
+        crate::tags::delete_existing_tag(fav.id);
+        assert!(plan_organization_with_options(&ids, "tag", "x", &OrganizeOptions::default()).is_err());
+    }
+
+    #[test]
+    fn folder_names_are_sanitized() {
+        assert_eq!(folder_name_for("a/b\\c"), "a_b_c");
+        assert_eq!(folder_name_for("  ..hidden.  "), "hidden");
+        assert_eq!(folder_name_for("   "), "_");
     }
 
     #[test]

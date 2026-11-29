@@ -57,3 +57,24 @@ fn test_cli_scan_temp_folder_twice_second_run_hashes_zero_files() {
     );
     assert_eq!(json2["stats"]["files_skipped"], 3);
 }
+
+#[test]
+fn cli_reports_the_crate_version() {
+    let out = Command::new(env!("CARGO_BIN_EXE_arkiv-cli"))
+        .arg("--version")
+        .output()
+        .expect("Failed to execute arkiv-cli --version");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "unexpected version output: {}", text);
+}
+
+#[test]
+fn cli_fails_cleanly_on_missing_path() {
+    let out = Command::new(env!("CARGO_BIN_EXE_arkiv-cli"))
+        .args(["scan", "/definitely/not/a/real/path"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
+}

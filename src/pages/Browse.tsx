@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Folder,
   FolderInput,
@@ -12,6 +13,8 @@ import {
   LayoutGrid,
   List,
   ListOrdered,
+  MoreHorizontal,
+  PanelRight,
   RefreshCw,
   Search as SearchIcon,
   ShieldCheck,
@@ -21,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  applyOrganize,
   batchRenameFiles,
   browse,
   createArchive,
@@ -32,7 +34,6 @@ import {
   listTags,
   moveFiles,
   openFile,
-  planOrganize,
   renameFile,
   revealFile,
   scanRootWithProgress,
@@ -43,11 +44,13 @@ import {
   untagFiles,
   updateTag,
   errorMessage,
+  isTauri,
 } from "../api";
+import { FolderStrip } from "../components/FolderStrip";
 import { Confirm } from "../components/Confirm";
 import { ContextMenu } from "../components/ContextMenu";
 import { Empty } from "../components/Empty";
-import { FileDetailModal } from "../components/FileDetailModal";
+import { InspectorPanel } from "../components/InspectorPanel";
 import { FileGrid } from "../components/FileGrid";
 import { FileTable } from "../components/FileTable";
 import { BatchRenameModal } from "../components/BatchRenameModal";
@@ -56,21 +59,19 @@ import { MoveModal } from "../components/MoveModal";
 import { RenameModal } from "../components/RenameModal";
 import { TagManagerModal } from "../components/TagManagerModal";
 import { TagPicker } from "../components/TagPicker";
-import { DriveInfo, FileRow, Report, Root, SortKey, Tag as TagType } from "../types";
+import { OrganizeModal } from "../components/OrganizeModal";
+import { SelectionTagsPopover } from "../components/SelectionTagsPopover";
+import { useCatalogChanged, useToast, describeReport } from "../toast";
+import { DriveInfo, FileRow, FolderEntry, Report, Root, SortKey, Tag as TagType } from "../types";
 
-/** Short user-facing summary of a backend operation report. */
-const describeReport = (verb: string, r: Report): string => {
-  const parts = [`${verb} ${r.ok} file(s)`];
-  if (r.skipped) parts.push(`${r.skipped} skipped`);
-  if (r.failed) parts.push(`${r.failed} failed`);
-  let msg = parts.join(", ");
-  if (r.messages && r.messages.length > 0 && (r.failed || r.skipped)) {
-    msg += ` — ${r.messages[0]}`;
-  }
-  return msg;
-};
+interface BrowseProps {
+  /** Open a specific folder (e.g. from the Tags page). `nonce` re-triggers the same target. */
+  jumpTo?: { volumeId: number; path: string; nonce: number } | null;
+  /** Show files with these tags across the whole catalog (Tags page). */
+  onShowTagsEverywhere?: (tagIds: number[]) => void;
+}
 
-export const Browse: React.FC = () => {
+export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) => {
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [roots, setRoots] = useState<Root[]>([]);
   const [selectedVolumeId, setSelectedVolumeId] = useState<number>(1);
@@ -80,7 +81,24 @@ export const Browse: React.FC = () => {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
-  const [detailFile, setDetailFile] = useState<FileRow | null>(null);
+  const toast = useToast();
+  // Details panel: open by default on wide windows, remembered after that.
+  const [panelOpen, setPanelOpen] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem("arkiv_details_panel");
+      if (v !== null) return v === "true";
+    } catch {}
+    return typeof window !== "undefined" && window.innerWidth >= 1280;
+  });
+  const togglePanel = () =>
+    setPanelOpen((o) => {
+      try {
+        localStorage.setItem("arkiv_details_panel", String(!o));
+      } catch {}
+      return !o;
+    });
+  const [scanMenuOpen, setScanMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [quickFilter, setQuickFilter] = useState<string>("");
 
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
@@ -101,15 +119,17 @@ export const Browse: React.FC = () => {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [archiveName, setArchiveName] = useState("archive.arkiv");
   const [organizeModalOpen, setOrganizeModalOpen] = useState(false);
-  const [organizeMode, setOrganizeMode] = useState("kind");
-  const [organizeDest, setOrganizeDest] = useState("/organized");
+  const [removeTagsOpen, setRemoveTagsOpen] = useState(false);
   const [selectiveScanModalOpen, setSelectiveScanModalOpen] = useState(false);
   const [selectiveSubpath, setSelectiveSubpath] = useState("");
   const [scanMessage, setScanMessage] = useState<string | null>(null);
-  const flash = (msg: string, ms = 4000) => {
+  /** Long-running scan status stays in the strip under the toolbar. */
+  const showScanStatus = (msg: string, ms = 4000) => {
     setScanMessage(msg);
     setTimeout(() => setScanMessage((cur) => (cur === msg ? null : cur)), ms);
   };
+  /** Everything else is a toast; failures (shown longer) use the error style. */
+  const flash = (msg: string, ms = 4000) => (ms >= 8000 ? toast.error(msg) : toast.success(msg));
 
   // Context Menu & Rename States
   const [contextMenu, setContextMenu] = useState<{
@@ -145,7 +165,7 @@ export const Browse: React.FC = () => {
         // Prefer a volume that actually contains indexed folders.
         const withRoots = allDrives.find((d) => allRoots.some((r) => r.volumeId === d.id));
         const initial = withRoots || allDrives[0];
-        if (initial) {
+        if (initial && !jumpTo) {
           setSelectedVolumeId(initial.id);
         }
       } catch (err) {
@@ -155,8 +175,23 @@ export const Browse: React.FC = () => {
     fetchInit();
   }, []);
 
+  // Jump requests from other pages (e.g. "open folder" on the Tags page).
+  useEffect(() => {
+    if (!jumpTo) return;
+    setSelectedVolumeId(jumpTo.volumeId);
+    setCurrentPath(jumpTo.path.replace(/^\/+|\/+$/g, ""));
+  }, [jumpTo?.nonce]);
+
+  // Folder-level listing from the desktop backend (null = derive from files).
+  const [folders, setFolders] = useState<FolderEntry[] | null>(null);
+  const [dirStats, setDirStats] = useState<{ total: number; bytes: number } | null>(null);
+  // Ignore responses from requests that were superseded (fast navigation).
+  const requestSeq = useRef(0);
+
   // Fetch directory files
   const loadFiles = async (reset = true) => {
+    if (!reset && (isLoadingMore || cursor === null)) return;
+    const seq = reset ? ++requestSeq.current : requestSeq.current;
     if (reset) {
       setLoading(true);
     } else {
@@ -165,19 +200,27 @@ export const Browse: React.FC = () => {
 
     try {
       const currentCursor = reset ? null : cursor;
-      const res = await browse(selectedVolumeId, currentPath, sortKey, currentCursor);
+      const res = await browse(selectedVolumeId, currentPath, sortKey, currentCursor, sortOrder);
+      if (seq !== requestSeq.current) return; // stale
       if (reset) {
         setFiles(res.rows);
+        setFolders(res.folders ?? null);
+        setDirStats(
+          typeof res.total === "number" ? { total: res.total, bytes: res.totalBytes ?? 0 } : null
+        );
       } else {
         setFiles((prev) => [...prev, ...res.rows]);
       }
       setCursor(res.cursor);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       console.error("Failed to browse files:", err);
       flash(`Failed to load files: ${errorMessage(err)}`, 8000);
     } finally {
-      setLoading(false);
-      setIsLoadingMore(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setIsLoadingMore(false);
+      }
     }
   };
 
@@ -185,7 +228,13 @@ export const Browse: React.FC = () => {
     setSelectedIds(new Set());
     setLastSelectedId(null);
     loadFiles(true);
-  }, [selectedVolumeId, currentPath, sortKey]);
+  }, [selectedVolumeId, currentPath, sortKey, sortOrder]);
+
+  // An undo (from a toast) changed the catalog: refresh what's on screen.
+  useCatalogChanged(() => {
+    loadFiles(true);
+    listTags().then(setTags).catch(() => {});
+  });
 
   // Current filtered file list (respects quick filter and multi-tag filtering)
   const displayedFiles = useMemo(() => {
@@ -204,6 +253,8 @@ export const Browse: React.FC = () => {
         }
       });
     }
+    // The desktop backend already sorts (and pages) in the requested order.
+    if (isTauri()) return result;
     const dir = sortOrder === "asc" ? 1 : -1;
     const byName = (a: FileRow, b: FileRow) =>
       a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
@@ -276,6 +327,12 @@ export const Browse: React.FC = () => {
     });
   };
 
+  /** Plain click: select just this file (the details panel follows). */
+  const selectOnly = (file: FileRow) => {
+    setSelectedIds(new Set([file.id]));
+    setLastSelectedId(file.id);
+  };
+
   const handleSelectAll = (select: boolean) => {
     if (select) {
       setSelectedIds(new Set(displayedFiles.map((f) => f.id)));
@@ -304,13 +361,18 @@ export const Browse: React.FC = () => {
         return;
       }
 
+      if (e.key === "i" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        togglePanel();
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
         e.preventDefault();
         handleSelectAll(true);
       } else if (
         e.key === "F2" &&
         selectedIds.size > 0 &&
-        !detailFile &&
         !tagPickerOpen &&
         !confirmTrashOpen &&
         !confirmMoveOpen &&
@@ -334,7 +396,6 @@ export const Browse: React.FC = () => {
       } else if (
         (e.key === "Delete" || (e.key === "Backspace" && (e.metaKey || e.ctrlKey))) &&
         selectedIds.size > 0 &&
-        !detailFile &&
         !tagPickerOpen &&
         !confirmTrashOpen &&
         !confirmMoveOpen &&
@@ -350,7 +411,9 @@ export const Browse: React.FC = () => {
       } else if (
         e.key === "Escape" &&
         selectedIds.size > 0 &&
-        !detailFile &&
+        !moreMenuOpen &&
+        !scanMenuOpen &&
+        !removeTagsOpen &&
         !tagPickerOpen &&
         !confirmTrashOpen &&
         !confirmMoveOpen &&
@@ -371,7 +434,6 @@ export const Browse: React.FC = () => {
     displayedFiles,
     selectedIds.size,
     contextMenu.open,
-    detailFile,
     tagPickerOpen,
     confirmTrashOpen,
     confirmMoveOpen,
@@ -381,6 +443,10 @@ export const Browse: React.FC = () => {
     archiveModalOpen,
     organizeModalOpen,
     selectiveScanModalOpen,
+    moreMenuOpen,
+    scanMenuOpen,
+    removeTagsOpen,
+    panelOpen,
   ]);
 
   const handleContextMenu = (file: FileRow, e: React.MouseEvent) => {
@@ -404,11 +470,7 @@ export const Browse: React.FC = () => {
   const handleConfirmRename = async (fileId: number, newName: string) => {
     const updated = await renameFile(fileId, newName);
     setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
-    if (detailFile && detailFile.id === fileId) {
-      setDetailFile(updated);
-    }
-    setScanMessage(`Renamed to "${newName}"`);
-    setTimeout(() => setScanMessage(null), 3500);
+    toast.success(`Renamed to "${newName}"`);
   };
 
   const handleBatchRename = async (operations: Array<{ fileId: number; newName: string }>) => {
@@ -419,14 +481,8 @@ export const Browse: React.FC = () => {
     }
 
     setFiles((prev) => prev.map((f) => updatedMap.get(f.id) || f));
-    if (detailFile && updatedMap.has(detailFile.id)) {
-      setDetailFile(updatedMap.get(detailFile.id)!);
-    }
 
-    setScanMessage(
-      `Batch renamed ${res.report.ok} file(s). You can undo this action anytime from Settings.`
-    );
-    setTimeout(() => setScanMessage(null), 4000);
+    toast.success(`Renamed ${res.report.ok} ${res.report.ok === 1 ? "file" : "files"}`, { undoBatch: res.report.batch });
   };
 
   const handleRequestMove = async (destination: string) => {
@@ -443,10 +499,9 @@ export const Browse: React.FC = () => {
       setConfirmMoveOpen(false);
       setSelectedIds(new Set());
       setLastSelectedId(null);
-      flash(
-        `${describeReport("Moved", report)} → "${destination || "volume root"}". Undo from Settings › History.`,
-        6000
-      );
+      toast.success(`${describeReport("Moved", report)} to ${destination || "the drive's top folder"}`, {
+        undoBatch: report.ok ? report.batch : undefined,
+      });
       loadFiles(true);
     } catch (err) {
       console.error("Failed to move files:", err);
@@ -467,11 +522,6 @@ export const Browse: React.FC = () => {
             : f
         )
       );
-      setDetailFile((prev) =>
-        prev && prev.id === fileId
-          ? { ...prev, tagIds: Array.from(new Set([...(prev.tagIds || []), tagId])) }
-          : prev
-      );
     } catch (err) {
       console.error("Failed to add tag to file:", err);
     }
@@ -487,11 +537,6 @@ export const Browse: React.FC = () => {
             : f
         )
       );
-      setDetailFile((prev) =>
-        prev && prev.id === fileId
-          ? { ...prev, tagIds: (prev.tagIds || []).filter((id) => id !== tagId) }
-          : prev
-      );
     } catch (err) {
       console.error("Failed to remove tag from file:", err);
     }
@@ -503,7 +548,7 @@ export const Browse: React.FC = () => {
       flash("No indexed folders on this volume yet. Add a folder in Settings › Roots first.", 6000);
       return;
     }
-    setScanMessage(`Scanning volume contents...`);
+    setScanMessage(`Scanning…`);
     let total = 0;
     try {
       for (const root of volumeRoots) {
@@ -515,7 +560,8 @@ export const Browse: React.FC = () => {
         total += res.scannedFiles;
       }
       await loadFiles(true);
-      flash(`Scan complete: ${total} files indexed.`);
+      setScanMessage(null);
+      toast.success(`Scan finished: ${total.toLocaleString()} files indexed`);
     } catch (e) {
       console.error("Scan error:", e);
       flash(`Scan error: ${errorMessage(e)}`, 8000);
@@ -551,7 +597,9 @@ export const Browse: React.FC = () => {
       setConfirmTrashOpen(false);
       setSelectedIds(new Set());
       setLastSelectedId(null);
-      flash(`${describeReport("Moved to safe trash:", report)}. Undo from Settings › History.`, 6000);
+      toast.success(describeReport("Moved", report).replace(/^(Moved \d+ files?)/, "$1 to trash"), {
+        undoBatch: report.ok ? report.batch : undefined,
+      });
       loadFiles(true);
     } catch (err) {
       console.error("Failed to trash files:", err);
@@ -604,6 +652,46 @@ export const Browse: React.FC = () => {
     refreshTags();
   };
 
+  /** Add one tag to some files (details panel). */
+  const handleAddTagTo = async (tag: TagType, ids: number[]) => {
+    try {
+      await tagFiles(ids, tag.id);
+    } catch (err) {
+      toast.error(`Tagging failed: ${errorMessage(err)}`);
+      return;
+    }
+    const idSet = new Set(ids);
+    setFiles((prev) =>
+      prev.map((f) => (idSet.has(f.id) ? { ...f, tagIds: Array.from(new Set([...(f.tagIds || []), tag.id])) } : f))
+    );
+    refreshTags();
+  };
+
+  const handleRemoveTagFromSelection = async (tag: TagType, ids: number[]) => {
+    try {
+      await untagFiles(ids, tag.id);
+    } catch (err) {
+      flash(`Couldn't remove tag: ${errorMessage(err)}`, 8000);
+      return;
+    }
+    const idSet = new Set(ids);
+    setFiles((prev) =>
+      prev.map((f) => (idSet.has(f.id) ? { ...f, tagIds: (f.tagIds || []).filter((t) => t !== tag.id) } : f))
+    );
+    if (ids.length > 1) toast.success(`Removed "${tag.name}" from ${ids.length} files`);
+    refreshTags();
+  };
+
+  /** Files dragged onto a folder tile: confirm, then move them there. */
+  const handleDropOnFolder = (ids: number[], folderPath: string) => {
+    if (folderPath === currentPath && ids.every((id) => files.find((f) => f.id === id)?.parentPath === currentPath)) {
+      return; // already there
+    }
+    setSelectedIds(new Set(ids));
+    setPendingMoveDest(folderPath);
+    setConfirmMoveOpen(true);
+  };
+
   const handleCreateTagDirectly = async (
     name: string,
     category: string | null,
@@ -641,24 +729,11 @@ export const Browse: React.FC = () => {
     }
   };
 
-  const handleApplyOrganize = async () => {
-    const ids = Array.from(selectedIds);
-    try {
-      const plan = await planOrganize(ids, organizeMode, organizeDest);
-      const report = await applyOrganize(plan);
-      flash(`${describeReport("Organized", report)}. Undo from Settings › History.`, 6000);
-      setOrganizeModalOpen(false);
-      setSelectedIds(new Set());
-      loadFiles(true);
-    } catch (err) {
-      flash(`Organize failed: ${errorMessage(err)}`, 8000);
-    }
-  };
-
   // Active volume & directory metrics for breadcrumb navigation
   const activeDrive = drives.find((d) => d.id === selectedVolumeId);
 
   const subfolders = useMemo(() => {
+    if (folders) return folders.map((f) => f.name);
     const set = new Set<string>();
     const prefix = currentPath ? `${currentPath.replace(/\/+$/, "")}/` : "";
     for (const f of files) {
@@ -671,176 +746,209 @@ export const Browse: React.FC = () => {
       }
     }
     return Array.from(set).sort();
-  }, [files, currentPath]);
+  }, [files, currentPath, folders]);
 
   const totalDirectoryBytes = useMemo(() => {
+    if (dirStats) return dirStats.bytes + (folders ? folders.reduce((n, f) => n + f.totalBytes, 0) : 0);
     return files.reduce((acc, f) => acc + (f.size || 0), 0);
-  }, [files]);
+  }, [files, dirStats, folders]);
 
   // Breadcrumbs calculation
   const pathParts = currentPath.split("/").filter(Boolean);
 
   return (
     <div id="page-browse" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200">
-      {/* Top Toolbar */}
-      <div className="min-h-12 h-auto py-2 px-4 border-b border-neutral-800 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-neutral-900/50 shrink-0 relative z-20">
-        <div className="flex items-center gap-2 min-w-[200px] sm:min-w-[240px] flex-1 overflow-hidden">
-          {/* Volume Selector */}
-          <div
-            id="volume-selector-container"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-neutral-900 hover:bg-neutral-850 border border-neutral-700/80 hover:border-neutral-600 text-xs min-w-0 shrink max-w-[160px] sm:max-w-[200px] xl:max-w-[240px] transition-colors focus-within:border-emerald-500/70 focus-within:ring-1 focus-within:ring-emerald-500/30"
+      {/* Toolbar: where you are on the left, view controls on the right */}
+      <div className="h-12 px-3 border-b border-neutral-800 flex items-center gap-2 bg-neutral-900/50 shrink-0 relative z-20">
+        <div
+          id="volume-selector-container"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-neutral-900 border border-neutral-700/80 hover:border-neutral-600 text-xs min-w-0 max-w-[260px] transition-colors focus-within:border-emerald-500/70"
+        >
+          <HardDrive className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+          <select
+            id="volume-selector-select"
+            aria-label="Drive"
+            value={selectedVolumeId}
+            onChange={(e) => {
+              setSelectedVolumeId(Number(e.target.value));
+              setCurrentPath("");
+            }}
+            className="bg-transparent text-neutral-200 font-medium focus:outline-hidden cursor-pointer pr-1 truncate w-full min-w-0"
           >
-            <HardDrive className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-            <select
-              id="volume-selector-select"
-              value={selectedVolumeId}
-              onChange={(e) => {
-                setSelectedVolumeId(Number(e.target.value));
-                setCurrentPath("");
-              }}
-              className="bg-transparent text-neutral-200 font-medium focus:outline-hidden cursor-pointer pr-1 truncate w-full min-w-0"
-            >
-              {drives.length === 0 ? (
-                <option value="" className="bg-neutral-900 text-neutral-400">
-                  No drives mounted
+            {drives.length === 0 ? (
+              <option value="" className="bg-neutral-900 text-neutral-400">
+                No drives added
+              </option>
+            ) : (
+              drives.map((d) => (
+                <option key={d.id} value={d.id} className="bg-neutral-900 text-neutral-200">
+                  {(() => {
+                    const name = d.label || d.uuid;
+                    const mount = (d.mountPath || "").replace(/[\\/]+$/, "");
+                    return mount && !name.toLowerCase().includes(mount.toLowerCase()) ? `${name} (${d.mountPath})` : name;
+                  })()}
                 </option>
-              ) : (
-                drives.map((d) => (
-                  <option key={d.id} value={d.id} className="bg-neutral-900 text-neutral-200">
-                    {d.label || d.uuid} {d.mountPath ? `(${d.mountPath})` : ""}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          <div className="h-4 w-px bg-neutral-800 mx-0.5 shrink-0" />
-
-          {/* Active Path Label */}
-          <div className="flex items-center gap-1.5 text-xs font-mono text-neutral-400 truncate min-w-[60px] flex-1 overflow-hidden">
-            <Folder className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-            <span className="text-neutral-300 font-medium truncate">
-              /{currentPath || "root"}
-            </span>
-          </div>
+              ))
+            )}
+          </select>
         </div>
 
-        {/* View toggles & actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 max-w-full shrink-0">
-          {/* Quick filter within current folder */}
-          <div className="relative flex items-center shrink-0">
-            <SearchIcon className="w-3.5 h-3.5 absolute left-2 text-neutral-500 pointer-events-none" />
-            <input
-              type="text"
-              value={quickFilter}
-              onChange={(e) => setQuickFilter(e.target.value)}
-              placeholder="Filter current view..."
-              className="pl-7 pr-7 py-1 text-xs bg-neutral-900 border border-neutral-700/80 rounded w-24 sm:w-32 lg:w-36 focus:w-36 sm:focus:w-44 focus:outline-hidden focus:border-emerald-500 transition-all text-neutral-200 placeholder:text-neutral-500"
-            />
-            {quickFilter && (
-              <button
-                type="button"
-                onClick={() => setQuickFilter("")}
-                className="absolute right-2 text-neutral-500 hover:text-neutral-300 cursor-pointer"
-                title="Clear filter"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
+        <div className="flex-1" />
 
-          {/* Folder Tag Filter Dropdown */}
-          <div className="relative shrink-0">
+        {/* Filter within the current folder */}
+        <div className="relative flex items-center">
+          <SearchIcon className="w-3.5 h-3.5 absolute left-2 text-neutral-500 pointer-events-none" />
+          <input
+            type="text"
+            data-page-filter
+            value={quickFilter}
+            onChange={(e) => setQuickFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuickFilter("");
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            placeholder="Filter this folder"
+            aria-label="Filter this folder by name"
+            className="pl-7 pr-12 py-1 text-xs bg-neutral-900 border border-neutral-700/80 rounded-md w-40 lg:w-52 focus:outline-hidden focus:border-emerald-500 transition-colors text-neutral-200 placeholder:text-neutral-500"
+          />
+          {quickFilter ? (
             <button
               type="button"
-              id="btn-browse-tag-filter"
-              onClick={() => setBrowseTagFilterOpen((prev) => !prev)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer border shrink-0 ${
-                filterTagIds.length > 0
-                  ? "bg-emerald-950/80 border-emerald-700 text-emerald-300"
-                  : "bg-neutral-800 hover:bg-neutral-750 border-neutral-700 text-neutral-300 hover:text-neutral-100"
-              }`}
-              title="Filter folder contents by tags (multi-tag support)"
+              onClick={() => setQuickFilter("")}
+              className="absolute right-2 text-neutral-500 hover:text-neutral-300"
+              aria-label="Clear filter"
             >
-              <TagIcon className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span>{filterTagIds.length > 0 ? `Tags (${filterTagIds.length})` : "Tags"}</span>
+              <X className="w-3 h-3" />
             </button>
-
-            {browseTagFilterOpen && (
-              <div className="absolute right-0 top-full mt-2 z-50">
-                <TagPicker
-                  tags={tags}
-                  multiSelect={true}
-                  allowEmptyApply={true}
-                  selectedTagIds={filterTagIds}
-                  onApplyMultiTags={(selectedTags) => {
-                    setFilterTagIds(selectedTags.map((t) => t.id));
-                    setBrowseTagFilterOpen(false);
-                  }}
-                  onCreateTag={handleCreateTagDirectly}
-                  onOpenManager={() => {
-                    setBrowseTagFilterOpen(false);
-                    setTagManagerOpen(true);
-                  }}
-                  onClose={() => setBrowseTagFilterOpen(false)}
-                  title="Filter by Tags"
-                />
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            id="btn-scan-full"
-            onClick={handleRescan}
-            title="Scan root volume"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-medium text-neutral-300 transition-colors cursor-pointer shrink-0"
-          >
-            <RefreshCw className="w-3 h-3 shrink-0" />
-            <span className="hidden sm:inline">Scan Drive</span>
-            <span className="sm:hidden">Scan</span>
-          </button>
-
-          <button
-            type="button"
-            id="btn-selective-scan"
-            onClick={() => handleOpenSelectiveScan()}
-            title="Selective scan a specific folder on this drive"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer shrink-0"
-          >
-            <FolderSearch className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden md:inline">{currentPath ? `Scan "${currentPath.split("/").pop()}"` : "Selective Scan"}</span>
-            <span className="md:hidden">{currentPath ? "Scan" : "Selective"}</span>
-          </button>
-
-          <div className="flex items-center bg-neutral-800 rounded border border-neutral-700 p-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode("table")}
-              className={`p-1 rounded ${viewMode === "table" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
-              title="Table view"
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              className={`p-1 rounded ${viewMode === "grid" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
-              title="Grid view"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          ) : (
+            <kbd className="absolute right-2 px-1 rounded border border-neutral-700 text-[10px] text-neutral-500 font-sans pointer-events-none">
+              /
+            </kbd>
+          )}
         </div>
+
+        {/* Tag filter */}
+        <div className="relative">
+          <button
+            type="button"
+            id="btn-browse-tag-filter"
+            onClick={() => setBrowseTagFilterOpen((prev) => !prev)}
+            aria-expanded={browseTagFilterOpen}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors border ${
+              filterTagIds.length > 0
+                ? "bg-emerald-950/80 border-emerald-700 text-emerald-300"
+                : "bg-neutral-900 border-neutral-700/80 text-neutral-300 hover:text-neutral-100 hover:border-neutral-600"
+            }`}
+            title="Show only files with certain tags"
+          >
+            <TagIcon className="w-3.5 h-3.5" />
+            <span>{filterTagIds.length > 0 ? `Tags · ${filterTagIds.length}` : "Tags"}</span>
+          </button>
+          {browseTagFilterOpen && (
+            <div className="absolute right-0 top-full mt-2 z-50">
+              <TagPicker
+                tags={tags}
+                multiSelect={true}
+                allowEmptyApply={true}
+                selectedTagIds={filterTagIds}
+                onApplyMultiTags={(selectedTags) => {
+                  setFilterTagIds(selectedTags.map((t) => t.id));
+                  setBrowseTagFilterOpen(false);
+                }}
+                onCreateTag={handleCreateTagDirectly}
+                onOpenManager={() => {
+                  setBrowseTagFilterOpen(false);
+                  setTagManagerOpen(true);
+                }}
+                onClose={() => setBrowseTagFilterOpen(false)}
+                title="Show files tagged"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* One Scan button; the menu picks how much */}
+        <div className="relative">
+          <button
+            type="button"
+            id="btn-scan-menu"
+            onClick={() => setScanMenuOpen((o) => !o)}
+            aria-expanded={scanMenuOpen}
+            aria-haspopup="menu"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-neutral-900 border border-neutral-700/80 hover:border-neutral-600 text-xs font-medium text-neutral-300 hover:text-neutral-100 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Scan</span>
+            <ChevronDown className="w-3 h-3 text-neutral-500" />
+          </button>
+          {scanMenuOpen && (
+            <Menu onClose={() => setScanMenuOpen(false)} align="right">
+              <MenuItem
+                id="btn-scan-full"
+                icon={<RefreshCw className="w-3.5 h-3.5" />}
+                label="Scan the whole drive"
+                hint="Finds new, changed and removed files"
+                onClick={() => {
+                  setScanMenuOpen(false);
+                  handleRescan();
+                }}
+              />
+              <MenuItem
+                id="btn-selective-scan"
+                icon={<FolderSearch className="w-3.5 h-3.5" />}
+                label={currentPath ? `Scan only "${currentPath.split("/").pop()}"` : "Scan one folder…"}
+                hint="Faster when only one folder changed"
+                onClick={() => {
+                  setScanMenuOpen(false);
+                  handleOpenSelectiveScan();
+                }}
+              />
+            </Menu>
+          )}
+        </div>
+
+        <div className="flex items-center bg-neutral-900 rounded-md border border-neutral-700/80 p-0.5" role="group" aria-label="View">
+          <button
+            type="button"
+            onClick={() => setViewMode("table")}
+            aria-pressed={viewMode === "table"}
+            className={`p-1 rounded ${viewMode === "table" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
+            title="List"
+          >
+            <List className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("grid")}
+            aria-pressed={viewMode === "grid"}
+            className={`p-1 rounded ${viewMode === "grid" ? "bg-neutral-700 text-emerald-400" : "text-neutral-400 hover:text-neutral-200"}`}
+            title="Thumbnails"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={togglePanel}
+          aria-pressed={panelOpen}
+          title={panelOpen ? "Hide details (i)" : "Show details (i)"}
+          className={`p-1.5 rounded-md border transition-colors ${
+            panelOpen
+              ? "bg-neutral-800 border-neutral-600 text-emerald-400"
+              : "bg-neutral-900 border-neutral-700/80 text-neutral-400 hover:text-neutral-200"
+          }`}
+        >
+          <PanelRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
-      {/* Scan status feedback banner */}
+      {/* Scan progress */}
       {scanMessage && (
-        <div className="h-8 px-4 bg-emerald-950/80 border-b border-emerald-800 flex items-center justify-between text-xs text-emerald-300 shrink-0 animate-in fade-in duration-150">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{scanMessage}</span>
-          </div>
+        <div role="status" className="h-8 px-4 bg-emerald-950/60 border-b border-emerald-800/70 flex items-center gap-2 text-xs text-emerald-200 shrink-0">
+          <RefreshCw className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
+          <span className="truncate">{scanMessage}</span>
         </div>
       )}
 
@@ -887,118 +995,167 @@ export const Browse: React.FC = () => {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setFilterTagIds([])}
-            className="text-[11px] text-neutral-400 hover:text-neutral-200 ml-2 cursor-pointer shrink-0"
-          >
-            Clear tags
-          </button>
+          <div className="flex items-center gap-3 ml-2 shrink-0">
+            <span className="hidden xl:inline text-[11px] text-neutral-500">In this folder only</span>
+            {onShowTagsEverywhere && (
+              <button
+                type="button"
+                id="btn-tags-everywhere"
+                onClick={() => onShowTagsEverywhere(filterTagIds)}
+                className="text-[11px] font-medium text-emerald-300 hover:text-emerald-100 cursor-pointer"
+              >
+                Show in all folders
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFilterTagIds([])}
+              className="text-[11px] text-neutral-400 hover:text-neutral-200 cursor-pointer"
+            >
+              Clear tags
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Batch Actions Bar (when items are selected) */}
+      {/* Selection bar: the three things you do most, the rest under More */}
       {selectedIds.size > 0 && (
-        <div className="h-10 px-4 bg-emerald-950/40 border-b border-emerald-900/60 flex items-center justify-between text-xs text-emerald-200 shrink-0 animate-in fade-in duration-100">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold tabular-nums">{selectedIds.size}</span> items selected
-            <button
-              type="button"
-              onClick={() => handleSelectAll(false)}
-              className="text-neutral-400 hover:text-neutral-200 ml-1 text-[11px] underline cursor-pointer"
-            >
-              Clear
-            </button>
+        <div className="h-10 px-3 bg-emerald-950/40 border-b border-emerald-900/60 flex items-center gap-2 text-xs text-emerald-100 shrink-0">
+          <span className="pl-1">
+            <span className="font-semibold tabular-nums">{selectedIds.size.toLocaleString()}</span> selected
+          </span>
+          <button
+            type="button"
+            onClick={() => handleSelectAll(false)}
+            className="px-1.5 py-0.5 rounded text-[11px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/60"
+            title="Clear selection (Esc)"
+          >
+            Clear
+          </button>
+
+          <div className="flex-1" />
+
+          <div className="relative">
+            <BarButton
+              id="btn-open-tag-picker"
+              icon={<TagIcon className="w-3.5 h-3.5 text-emerald-400" />}
+              label="Add tags"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setRemoveTagsOpen(false);
+                setTagPickerOpen((prev) => !prev);
+              }}
+            />
+            {tagPickerOpen && (
+              <div className="absolute right-0 top-full mt-2 z-50">
+                <TagPicker
+                  tags={tags}
+                  multiSelect={true}
+                  onSelectTag={(t) => {
+                    handleTagSelected(t.id);
+                    setTagPickerOpen(false);
+                  }}
+                  onApplyMultiTags={(selectedTags) => {
+                    handleMultiTagSelected(selectedTags);
+                    setTagPickerOpen(false);
+                  }}
+                  onCreateTag={handleCreateTagDirectly}
+                  onOpenManager={() => {
+                    setTagPickerOpen(false);
+                    setTagManagerOpen(true);
+                  }}
+                  onClose={() => setTagPickerOpen(false)}
+                  title={`Tag ${selectedIds.size} ${selectedIds.size === 1 ? "file" : "files"}`}
+                />
+              </div>
+            )}
+            {removeTagsOpen && (
+              <div className="absolute right-0 top-full mt-2 z-50">
+                <SelectionTagsPopover
+                  files={files.filter((f) => selectedIds.has(f.id))}
+                  tags={tags}
+                  onRemove={handleRemoveTagFromSelection}
+                  onClose={() => setRemoveTagsOpen(false)}
+                />
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            {/* Batch Rename Button */}
+          <BarButton
+            id="btn-move-selected"
+            icon={<FolderInput className="w-3.5 h-3.5 text-emerald-400" />}
+            label="Move"
+            onClick={() => setMoveModalOpen(true)}
+          />
+          <BarButton
+            id="btn-organize-selected"
+            icon={<FolderPlus className="w-3.5 h-3.5 text-emerald-400" />}
+            label="Sort into folders"
+            title="Sort into folders by tag, kind, month, extension or size"
+            onClick={() => setOrganizeModalOpen(true)}
+          />
+          <div className="relative">
             <button
               type="button"
-              id="btn-batch-rename-selected"
-              onClick={() => setBatchRenameOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
-              title="Batch rename selected files with numbering patterns, prefixes, suffixes, or replacements"
+              id="btn-more-actions"
+              onClick={() => {
+                setTagPickerOpen(false);
+                setMoreMenuOpen((o) => !o);
+              }}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              aria-label="More actions"
+              title="More actions"
+              className="p-1.5 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300"
             >
-              <ListOrdered className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Batch Rename</span>
+              <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
-
-            {/* Categorized Tag selector popover */}
-            <div className="relative">
-              <button
-                type="button"
-                id="btn-open-tag-picker"
-                onClick={() => setTagPickerOpen((prev) => !prev)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
-              >
-                <TagIcon className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Tag Files ({tags.length})</span>
-              </button>
-
-              {tagPickerOpen && (
-                <div className="absolute left-0 top-full mt-2 z-50">
-                  <TagPicker
-                    tags={tags}
-                    multiSelect={true}
-                    onSelectTag={(t) => {
-                      handleTagSelected(t.id);
-                      setTagPickerOpen(false);
-                    }}
-                    onApplyMultiTags={(selectedTags) => {
-                      handleMultiTagSelected(selectedTags);
-                      setTagPickerOpen(false);
-                    }}
-                    onCreateTag={handleCreateTagDirectly}
-                    onOpenManager={() => {
-                      setTagPickerOpen(false);
-                      setTagManagerOpen(true);
-                    }}
-                    onClose={() => setTagPickerOpen(false)}
-                    title={`Tag ${selectedIds.size} Selected Files`}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Move Files Button */}
-            <button
-              type="button"
-              id="btn-move-selected"
-              onClick={() => setMoveModalOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
-            >
-              <FolderInput className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Move</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setOrganizeModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 transition-colors"
-            >
-              <FolderPlus className="w-3 h-3" />
-              <span>Organize</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setArchiveModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 transition-colors"
-            >
-              <Archive className="w-3 h-3" />
-              <span>Archive</span>
-            </button>
-
-            <button
-              type="button"
-              id="btn-trash-selected"
-              onClick={() => setConfirmTrashOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-red-950/80 hover:bg-red-900 border border-red-800 text-red-300 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Trash</span>
-            </button>
+            {moreMenuOpen && (
+              <Menu onClose={() => setMoreMenuOpen(false)} align="right">
+                <MenuItem
+                  id="btn-batch-rename-selected"
+                  icon={<ListOrdered className="w-3.5 h-3.5" />}
+                  label={selectedIds.size > 1 ? "Rename with a pattern…" : "Rename…"}
+                  shortcut="F2"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (selectedIds.size > 1) setBatchRenameOpen(true);
+                    else {
+                      const f = files.find((x) => selectedIds.has(x.id));
+                      if (f) setRenameModal({ open: true, file: f });
+                    }
+                  }}
+                />
+                <MenuItem
+                  id="btn-remove-tags"
+                  icon={<X className="w-3.5 h-3.5" />}
+                  label="Remove tags…"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setRemoveTagsOpen(true);
+                  }}
+                />
+                <MenuItem
+                  icon={<Archive className="w-3.5 h-3.5" />}
+                  label="Pack into an archive…"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setArchiveModalOpen(true);
+                  }}
+                />
+              </Menu>
+            )}
           </div>
+          <div className="w-px h-5 bg-emerald-900/70 mx-0.5" />
+          <button
+            type="button"
+            id="btn-trash-selected"
+            onClick={() => setConfirmTrashOpen(true)}
+            title="Move to trash (Del)"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-red-300 hover:bg-red-950/80 border border-transparent hover:border-red-800"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Trash</span>
+          </button>
         </div>
       )}
 
@@ -1008,17 +1165,34 @@ export const Browse: React.FC = () => {
         volumeLabel={activeDrive?.label || activeDrive?.uuid || "Storage Volume"}
         volumeMountPath={activeDrive?.mountPath || "/"}
         onNavigate={(newPath) => setCurrentPath(newPath)}
-        filesCount={files.length}
+        filesCount={
+          dirStats
+            ? dirStats.total + (folders ? folders.reduce((n, f) => n + f.fileCount, 0) : 0)
+            : files.length
+        }
         totalBytes={totalDirectoryBytes}
         subfolders={subfolders}
         selectedCount={selectedIds.size}
       />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex min-h-0 p-3 overflow-hidden">
+      {/* Main Content Area + details panel */}
+      <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 p-3 overflow-hidden">
+        {!loading && folders && (
+          <FolderStrip
+            folders={folders}
+            currentPath={currentPath}
+            onNavigate={setCurrentPath}
+            onDropFiles={handleDropOnFolder}
+          />
+        )}
         {loading ? (
           <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
             Reading file catalog...
+          </div>
+        ) : files.length === 0 && folders && folders.length > 0 ? (
+          <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
+            No files directly in this folder. Open a sub-folder above.
           </div>
         ) : files.length === 0 ? (
           <Empty
@@ -1062,7 +1236,7 @@ export const Browse: React.FC = () => {
               selectedIds={selectedIds}
               onToggleSelect={handleToggleSelect}
               onSelectAll={handleSelectAll}
-              onRowClick={(file) => setDetailFile(file)}
+              onRowClick={selectOnly}
               onContextMenu={handleContextMenu}
               sortKey={sortKey}
               sortOrder={sortOrder}
@@ -1070,6 +1244,7 @@ export const Browse: React.FC = () => {
               hasMore={cursor !== null && !quickFilter.trim() && filterTagIds.length === 0}
               onLoadMore={() => loadFiles(false)}
               isLoadingMore={isLoadingMore}
+              showFolder={false}
               onTrashSingle={(id) => {
                 setSelectedIds(new Set([id]));
                 setConfirmTrashOpen(true);
@@ -1082,7 +1257,7 @@ export const Browse: React.FC = () => {
               tags={tags}
               selectedIds={selectedIds}
               onToggleSelect={handleToggleSelect}
-              onRowClick={(file) => setDetailFile(file)}
+              onRowClick={selectOnly}
               onContextMenu={handleContextMenu}
               hasMore={cursor !== null && !quickFilter.trim() && filterTagIds.length === 0}
               onLoadMore={() => loadFiles(false)}
@@ -1092,15 +1267,34 @@ export const Browse: React.FC = () => {
           );
         })()}
       </div>
+      {panelOpen && (
+        <InspectorPanel
+          files={files.filter((f) => selectedIds.has(f.id))}
+          tags={tags}
+          onAddTag={handleAddTagTo}
+          onRemoveTag={handleRemoveTagFromSelection}
+          onCreateTag={async (name, category) => {
+            const t = await createTag(name, category, null);
+            await refreshTags();
+            return t;
+          }}
+          onOpenFolder={(f) => setCurrentPath(f.parentPath || "")}
+          onRename={(f) => setRenameModal({ open: true, file: f })}
+          onTrash={(ids) => {
+            setSelectedIds(new Set(ids));
+            setConfirmTrashOpen(true);
+          }}
+          onClose={togglePanel}
+        />
+      )}
+      </div>
 
       {/* Confirm Bulk Deletion Modal */}
       <Confirm
         open={confirmTrashOpen}
-        title={selectedIds.size > 1 ? `Confirm Bulk Deletion (${selectedIds.size} files)` : "Confirm Deletion"}
-        description={`Are you sure you want to move ${selectedIds.size} selected file${
-          selectedIds.size > 1 ? "s" : ""
-        } to safe trash? This will remove the files from their current location. You can undo this action anytime from Settings.`}
-        confirmLabel={selectedIds.size > 1 ? `Delete ${selectedIds.size} Files` : "Delete File"}
+        title={selectedIds.size > 1 ? `Move ${selectedIds.size} files to trash?` : "Move this file to trash?"}
+        description="They go to Arkiv's safe trash on the same drive. You can undo right after, or restore them later from Settings › History."
+        confirmLabel={selectedIds.size > 1 ? `Trash ${selectedIds.size} files` : "Trash file"}
         cancelLabel="Cancel"
         isDestructive
         iconType="destructive"
@@ -1115,11 +1309,9 @@ export const Browse: React.FC = () => {
       {/* Confirm Bulk Move Modal */}
       <Confirm
         open={confirmMoveOpen}
-        title={selectedIds.size > 1 ? `Confirm Bulk Move (${selectedIds.size} files)` : "Confirm Move"}
-        description={`Are you sure you want to move ${selectedIds.size} selected file${
-          selectedIds.size > 1 ? "s" : ""
-        } to "${pendingMoveDest || "root"}"? This will update the catalog location for all selected files to prevent accidental data displacement.`}
-        confirmLabel={selectedIds.size > 1 ? `Move ${selectedIds.size} Files` : "Move File"}
+        title={selectedIds.size > 1 ? `Move ${selectedIds.size} files?` : "Move this file?"}
+        description={`To ${pendingMoveDest || "the top of the drive"}. You can undo right after.`}
+        confirmLabel={selectedIds.size > 1 ? `Move ${selectedIds.size} files` : "Move file"}
         cancelLabel="Cancel"
         iconType="move"
         destination={pendingMoveDest}
@@ -1169,51 +1361,21 @@ export const Browse: React.FC = () => {
         </div>
       )}
 
-      {/* Organize Modal */}
-      {organizeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none">
-          <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-neutral-100">Plan Organization</h3>
-            <div className="space-y-2">
-              <label className="text-xs text-neutral-400 block">Sort into folders by:</label>
-              <select
-                value={organizeMode}
-                onChange={(e) => setOrganizeMode(e.target.value)}
-                className="w-full px-3 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-xs text-neutral-200"
-              >
-                <option value="kind">Kind (Documents, Images, etc.)</option>
-                <option value="date">Modified Year-Month</option>
-                <option value="ext">Extension</option>
-              </select>
-            </div>
-            <div className="space-y-2">
-              <label className="text-xs text-neutral-400 block">Target destination:</label>
-              <input
-                type="text"
-                value={organizeDest}
-                onChange={(e) => setOrganizeDest(e.target.value)}
-                className="w-full px-3 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-xs text-neutral-100"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setOrganizeModalOpen(false)}
-                className="px-3 py-1.5 rounded text-xs bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleApplyOrganize}
-                className="px-3 py-1.5 rounded text-xs bg-emerald-600 text-white hover:bg-emerald-500 font-medium"
-              >
-                Apply
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Organize (sort into folders) */}
+      <OrganizeModal
+        open={organizeModalOpen}
+        files={files.filter((f) => selectedIds.has(f.id))}
+        tags={tags}
+        defaultMode={files.some((f) => selectedIds.has(f.id) && (f.tagIds || []).length > 0) ? "ByTag" : "ByKind"}
+        preferredTagIds={filterTagIds}
+        onClose={() => setOrganizeModalOpen(false)}
+        onDone={(report) => {
+          setOrganizeModalOpen(false);
+          toast.success(describeReport("Sorted", report), { undoBatch: report.ok ? report.batch : undefined });
+          setSelectedIds(new Set());
+          loadFiles(true);
+        }}
+      />
 
       {/* Selective Folder Scan Modal */}
       {selectiveScanModalOpen && (
@@ -1334,21 +1496,6 @@ export const Browse: React.FC = () => {
         onRefresh={refreshTags}
       />
 
-      {/* File Detail Modal */}
-      <FileDetailModal
-        file={detailFile}
-        onClose={() => setDetailFile(null)}
-        tags={tags}
-        onAddTag={handleAddTagToDetail}
-        onRemoveTag={handleRemoveTagFromDetail}
-        onTrash={(fileId) => {
-          setSelectedIds(new Set([fileId]));
-          setDetailFile(null);
-          setConfirmTrashOpen(true);
-        }}
-        onNavigateToFolder={(folder) => setCurrentPath(folder)}
-      />
-
       {/* Move Files Modal */}
       <MoveModal
         open={moveModalOpen}
@@ -1359,6 +1506,7 @@ export const Browse: React.FC = () => {
           new Set([
             ...roots.map((r) => r.alias || r.relPath),
             ...files.map((f) => f.parentPath).filter(Boolean),
+            ...(folders ? folders.map((f) => f.path) : []),
           ])
         )}
         onConfirmMove={handleRequestMove}
@@ -1371,7 +1519,10 @@ export const Browse: React.FC = () => {
         onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
         targetFile={contextMenu.targetFile}
         selectedCount={selectedIds.size}
-        onViewDetails={(file) => setDetailFile(file)}
+        onViewDetails={(file) => {
+          selectOnly(file);
+          if (!panelOpen) togglePanel();
+        }}
         onRename={(file) => {
           if (selectedIds.size > 1) {
             setBatchRenameOpen(true);
@@ -1404,3 +1555,86 @@ export const Browse: React.FC = () => {
     </div>
   );
 };
+
+// ---------- Small building blocks for the toolbars ----------
+
+const BarButton: React.FC<{ id?: string; icon: React.ReactNode; label: string; title?: string; onClick: () => void }> = ({
+  id,
+  icon,
+  label,
+  title,
+  onClick,
+}) => (
+  <button
+    type="button"
+    id={id}
+    onClick={onClick}
+    title={title}
+    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 text-xs font-medium transition-colors"
+  >
+    {icon}
+    <span>{label}</span>
+  </button>
+);
+
+/** Small dropdown menu; closes on outside click and Escape. */
+const Menu: React.FC<{ onClose: () => void; align?: "left" | "right"; children: React.ReactNode }> = ({
+  onClose,
+  align = "left",
+  children,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.parentElement?.contains(e.target as Node)) onClose();
+    };
+    // Escape closes just this menu; stopping it keeps the page from also clearing the selection.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      className={`absolute top-full mt-1.5 z-50 min-w-[230px] p-1 rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl ${
+        align === "right" ? "right-0" : "left-0"
+      }`}
+    >
+      {children}
+    </div>
+  );
+};
+
+const MenuItem: React.FC<{
+  id?: string;
+  icon: React.ReactNode;
+  label: string;
+  hint?: string;
+  shortcut?: string;
+  onClick: () => void;
+}> = ({ id, icon, label, hint, shortcut, onClick }) => (
+  <button
+    type="button"
+    role="menuitem"
+    id={id}
+    onClick={onClick}
+    className="w-full flex items-start gap-2.5 px-2.5 py-1.5 rounded-md text-left text-xs text-neutral-200 hover:bg-neutral-800 focus:bg-neutral-800 focus:outline-hidden"
+  >
+    <span className="mt-0.5 text-neutral-400">{icon}</span>
+    <span className="flex-1 min-w-0">
+      <span className="block">{label}</span>
+      {hint && <span className="block text-[11px] text-neutral-500">{hint}</span>}
+    </span>
+    {shortcut && <kbd className="mt-0.5 text-[10px] text-neutral-500 font-sans">{shortcut}</kbd>}
+  </button>
+);

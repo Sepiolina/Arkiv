@@ -46,5 +46,6 @@
 ## 4. Verification Workflow
 Before completing tasks:
 1. Run `lint_applet` (`npm run lint` / `tsc --noEmit`) to verify zero TypeScript or syntax errors.
-2. Run `compile_applet` (`npm run build`) to ensure successful Vite bundling.
-3. Keep documentation (`docs/instruction.md`, `docs/STATE.md`, `docs/Skill.md`) up to date with any architectural changes.
+2. Run `npm test` (Vitest) and `cargo test -p arkiv-core -p arkiv-cli`.
+3. Run `compile_applet` (`npm run build`) to ensure successful Vite bundling.
+4. Keep documentation (`docs/instruction.md`, `docs/STATE.md`, `docs/Skill.md`) up to date with any architectural changes.

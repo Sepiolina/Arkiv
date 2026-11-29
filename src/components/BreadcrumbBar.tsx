@@ -324,7 +324,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
         {/* Quiet Unboxed Folder Metrics */}
         <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-neutral-400 border-l border-neutral-800 pl-2.5">
           <span>
-            {filesCount} {filesCount === 1 ? "file" : "files"}
+            {filesCount.toLocaleString()} {filesCount === 1 ? "file" : "files"}
           </span>
           {totalBytes > 0 && (
             <>

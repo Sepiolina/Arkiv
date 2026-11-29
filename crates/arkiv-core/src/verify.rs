@@ -24,11 +24,13 @@ pub struct VerifyReport {
     pub unreadable_ids: Vec<i64>,
 }
 
-/// Computes BLAKE3 hash of a file on disk. Read-only operation.
+/// Computes the BLAKE3 hash of a file on disk (hex). This is the one content
+/// hash used everywhere in Arkiv. Read-only operation.
 pub fn compute_file_blake3<P: AsRef<Path>>(path: P) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
-    let mut buffer = [0u8; 65536];
+    // 1 MiB heap buffer: measurably faster than 64 KiB on large files.
+    let mut buffer = vec![0u8; 1 << 20];
     loop {
         let n = file.read(&mut buffer)?;
         if n == 0 {

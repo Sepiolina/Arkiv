@@ -50,9 +50,46 @@ pub struct FileRow {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FolderEntry {
+    pub name: String,
+    /// Volume-relative path of the folder.
+    pub path: String,
+    /// Files anywhere below this folder.
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FilePage {
     pub rows: Vec<FileRow>,
     pub cursor: Option<String>,
+    /// Total matching rows (all pages).
+    #[serde(default)]
+    pub total: u64,
+    /// Total bytes of all matching rows (all pages).
+    #[serde(default)]
+    pub total_bytes: u64,
+    /// Immediate sub-folders (browse only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Vec<FolderEntry>>,
+}
+
+/// Rows per page sent to the UI. Large catalogs are streamed page by page
+/// instead of serialising hundreds of thousands of rows at once.
+pub const PAGE_SIZE: usize = 1000;
+
+fn parse_cursor(c: Option<&str>) -> usize {
+    c.and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0)
+}
+
+/// Takes one page of already-sorted references and clones only that page.
+fn paginate(refs: &[&FileRow], cursor: Option<&str>, online: &HashMap<i64, bool>) -> (Vec<FileRow>, Option<String>) {
+    let start = parse_cursor(cursor).min(refs.len());
+    let end = (start + PAGE_SIZE).min(refs.len());
+    let rows = refs[start..end].iter().map(|f| decorate((*f).clone(), online)).collect();
+    let next = if end < refs.len() { Some(end.to_string()) } else { None };
+    (rows, next)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -68,6 +105,8 @@ pub struct Filters {
     pub tag_ids: Option<Vec<i64>>,
     /// "any" (default) or "all"
     pub tag_mode: Option<String>,
+    /// Only files without any tag.
+    pub untagged: Option<bool>,
     pub volume_id: Option<i64>,
 }
 
@@ -177,35 +216,67 @@ fn decorate(mut f: FileRow, online: &HashMap<i64, bool>) -> FileRow {
     f
 }
 
-pub fn sort_rows(rows: &mut [FileRow], sort: &str) {
-    match sort {
-        "size" => rows.sort_by(|a, b| b.size.cmp(&a.size)),
-        "mtime" | "modified" => rows.sort_by(|a, b| b.mtime_ns.cmp(&a.mtime_ns)),
-        "kind" => rows.sort_by(|a, b| {
-            format!("{:?}", a.kind)
-                .cmp(&format!("{:?}", b.kind))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        }),
-        "ext" => rows.sort_by(|a, b| {
-            a.ext
+/// Parses "key" or "key:asc|desc". Without a direction, sizes and dates sort
+/// largest/newest first and everything else A→Z.
+fn parse_sort(sort: &str) -> (&str, bool) {
+    let (key, dir) = match sort.split_once(':') {
+        Some((k, d)) => (k.trim(), Some(d.trim())),
+        None => (sort.trim(), None),
+    };
+    let default_desc = matches!(key, "size" | "mtime" | "modified");
+    let desc = match dir {
+        Some("desc") => true,
+        Some("asc") => false,
+        _ => default_desc,
+    };
+    (key, desc)
+}
+
+fn kind_rank(k: Option<Kind>) -> u8 {
+    k.map(|k| k as u8).unwrap_or(u8::MAX)
+}
+
+pub fn sort_refs(rows: &mut [&FileRow], sort: &str) {
+    let (key, desc) = parse_sort(sort);
+    let by_name = |a: &FileRow, b: &FileRow| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.abs_path.cmp(&b.abs_path))
+    };
+    rows.sort_by(|a, b| {
+        let primary = match key {
+            "size" => a.size.cmp(&b.size),
+            "mtime" | "modified" => a.mtime_ns.cmp(&b.mtime_ns),
+            "kind" => kind_rank(a.kind).cmp(&kind_rank(b.kind)),
+            "ext" => a
+                .ext
                 .as_deref()
                 .unwrap_or("")
                 .to_lowercase()
-                .cmp(&b.ext.as_deref().unwrap_or("").to_lowercase())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        }),
-        _ => rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-    }
+                .cmp(&b.ext.as_deref().unwrap_or("").to_lowercase()),
+            _ => std::cmp::Ordering::Equal,
+        };
+        let ord = primary.then_with(|| by_name(a, b));
+        if desc { ord.reverse() } else { ord }
+    });
 }
 
-/// All indexed files of a volume at or below `path` (volume-relative).
-///
-/// `volume_id` may also be a root id (older frontends pass root ids here).
-pub fn browse_files(volume_id: i64, path: &str, sort: &str, _cursor: Option<&str>) -> FilePage {
+pub fn sort_rows(rows: &mut Vec<FileRow>, sort: &str) {
+    let mut refs: Vec<&FileRow> = rows.iter().collect();
+    sort_refs(&mut refs, sort);
+    let sorted: Vec<FileRow> = refs.into_iter().cloned().collect();
+    *rows = sorted;
+}
+
+/// Files directly inside `path` (volume-relative) plus a summary of its
+/// immediate sub-folders. `volume_id` may also be a root id (older frontends).
+pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>) -> FilePage {
     let norm_path = path.trim().replace('\\', "/").trim_matches('/').to_string();
+    let prefix = if norm_path.is_empty() { String::new() } else { format!("{}/", norm_path) };
     let online = online_volumes();
 
-    let mut rows: Vec<FileRow> = with_store(|s| {
+    with_store(|s| {
         let mut allowed: HashSet<i64> = HashSet::new();
         if volume_id != 0 {
             if s.drives.iter().any(|d| d.id == volume_id) {
@@ -214,29 +285,50 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, _cursor: Option<&str
                 allowed.insert(r.volume_id);
             }
         }
-        s.files
-            .iter()
-            .filter(|f| volume_id == 0 || allowed.contains(&f.volume_id))
-            .filter(|f| {
-                if norm_path.is_empty() {
-                    return true;
-                }
-                let parent = f.parent_path.trim_matches('/');
-                parent == norm_path
-                    || (parent.len() > norm_path.len()
-                        && parent.starts_with(&norm_path)
-                        && parent.as_bytes()[norm_path.len()] == b'/')
-            })
-            .cloned()
-            .collect()
-    });
 
-    rows = rows.into_iter().map(|f| decorate(f, &online)).collect();
-    sort_rows(&mut rows, sort);
-    FilePage { rows, cursor: None }
+        let mut here: Vec<&FileRow> = Vec::new();
+        let mut folders: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut total_bytes = 0u64;
+
+        for f in s.files.iter() {
+            if volume_id != 0 && !allowed.contains(&f.volume_id) {
+                continue;
+            }
+            let parent = f.parent_path.trim_matches('/');
+            if parent == norm_path {
+                total_bytes += f.size;
+                here.push(f);
+            } else if norm_path.is_empty() || parent.starts_with(&prefix) {
+                let rest = if norm_path.is_empty() { parent } else { &parent[prefix.len()..] };
+                let first = rest.split('/').next().unwrap_or("");
+                if !first.is_empty() {
+                    let e = folders.entry(first.to_string()).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += f.size;
+                }
+            }
+        }
+
+        sort_refs(&mut here, sort);
+        let total = here.len() as u64;
+        let (rows, next) = paginate(&here, cursor, &online);
+
+        let mut folder_list: Vec<FolderEntry> = folders
+            .into_iter()
+            .map(|(name, (count, bytes))| FolderEntry {
+                path: format!("{}{}", prefix, name),
+                name,
+                file_count: count,
+                total_bytes: bytes,
+            })
+            .collect();
+        folder_list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+        FilePage { rows, cursor: next, total, total_bytes, folders: Some(folder_list) }
+    })
 }
 
-pub fn search_files(text: &str, filters: &Filters, sort: &str, _cursor: Option<&str>) -> FilePage {
+pub fn search_files(text: &str, filters: &Filters, sort: &str, cursor: Option<&str>) -> FilePage {
     let q = text.trim().to_lowercase();
     let ext = filters.ext.as_ref().map(|e| e.trim().trim_start_matches('.').to_lowercase());
     let mut tag_ids: Vec<i64> = filters.tag_ids.clone().unwrap_or_default();
@@ -246,11 +338,12 @@ pub fn search_files(text: &str, filters: &Filters, sort: &str, _cursor: Option<&
         }
     }
     let all_mode = filters.tag_mode.as_deref() == Some("all");
+    let untagged_only = filters.untagged.unwrap_or(false);
     let modified_after_ns = filters.modified_after.map(|ms| ms.saturating_mul(1_000_000));
     let online = online_volumes();
 
-    let mut rows: Vec<FileRow> = with_store(|s| {
-        s.files
+    with_store(|s| {
+        let mut refs: Vec<&FileRow> = s.files
             .iter()
             .filter(|f| {
                 if !q.is_empty()
@@ -291,6 +384,9 @@ pub fn search_files(text: &str, filters: &Filters, sort: &str, _cursor: Option<&
                         return false;
                     }
                 }
+                if untagged_only && !f.tag_ids.is_empty() {
+                    return false;
+                }
                 if !tag_ids.is_empty() {
                     let ok = if all_mode {
                         tag_ids.iter().all(|t| f.tag_ids.contains(t))
@@ -303,13 +399,13 @@ pub fn search_files(text: &str, filters: &Filters, sort: &str, _cursor: Option<&
                 }
                 true
             })
-            .cloned()
-            .collect()
-    });
-
-    rows = rows.into_iter().map(|f| decorate(f, &online)).collect();
-    sort_rows(&mut rows, sort);
-    FilePage { rows, cursor: None }
+            .collect();
+        sort_refs(&mut refs, sort);
+        let total = refs.len() as u64;
+        let total_bytes = refs.iter().map(|f| f.size).sum();
+        let (rows, next) = paginate(&refs, cursor, &online);
+        FilePage { rows, cursor: next, total, total_bytes, folders: None }
+    })
 }
 
 const PARTIAL_BLOCK: u64 = 64 * 1024;
@@ -502,10 +598,15 @@ pub fn calculate_stats() -> Stats {
             })
             .collect();
 
-        let mut largest: Vec<FileRow> = files.iter().map(|f| (*f).clone()).collect();
-        largest.sort_by(|a, b| b.size.cmp(&a.size));
-        largest.truncate(50);
-        let largest = largest.into_iter().map(|f| decorate(f, &online)).collect();
+        // Partial selection: O(n) instead of sorting/cloning the whole catalog.
+        let mut refs: Vec<&FileRow> = files;
+        const TOP: usize = 50;
+        if refs.len() > TOP {
+            refs.select_nth_unstable_by(TOP - 1, |a, b| b.size.cmp(&a.size));
+            refs.truncate(TOP);
+        }
+        refs.sort_by(|a, b| b.size.cmp(&a.size));
+        let largest = refs.into_iter().map(|f| decorate(f.clone(), &online)).collect();
 
         Stats { total_files, total_bytes, by_kind, largest }
     })
@@ -683,7 +784,37 @@ mod tests {
         });
         let page = browse_files(1, "photos", "name", None);
         let ids: Vec<i64> = page.rows.iter().map(|f| f.id).collect();
-        assert_eq!(ids, vec![1, 3]);
+        assert_eq!(ids, vec![1], "only direct children, and not photos2/");
+        let folders = page.folders.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].name, "x");
+        assert_eq!(folders[0].path, "photos/x");
+        assert_eq!(folders[0].file_count, 1);
+
+        let root = browse_files(1, "", "name", None);
+        assert!(root.rows.is_empty());
+        let names: Vec<String> = root.folders.unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, vec!["photos", "photos2"]);
+    }
+
+    #[test]
+    fn search_is_paged_and_sorted_both_ways() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        with_store_mut(|s| {
+            for i in 0..(PAGE_SIZE as i64 + 5) {
+                s.files.push(FileRow { id: i + 1, name: format!("f{:05}", i), size: i as u64, ..Default::default() });
+            }
+        });
+        let p1 = search_files("", &Filters::default(), "size:asc", None);
+        assert_eq!(p1.rows.len(), PAGE_SIZE);
+        assert_eq!(p1.total, PAGE_SIZE as u64 + 5);
+        assert_eq!(p1.rows[0].size, 0);
+        let p2 = search_files("", &Filters::default(), "size:asc", p1.cursor.as_deref());
+        assert_eq!(p2.rows.len(), 5);
+        assert!(p2.cursor.is_none());
+        let d = search_files("", &Filters::default(), "size:desc", None);
+        assert_eq!(d.rows[0].size, PAGE_SIZE as u64 + 4);
     }
 
     #[test]
@@ -700,5 +831,19 @@ mod tests {
         assert_eq!(search_files("", &f, "name", None).rows.len(), 1);
         f.tag_mode = Some("any".into());
         assert_eq!(search_files("", &f, "name", None).rows.len(), 2);
+    }
+
+    #[test]
+    fn search_untagged_only() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        with_store_mut(|s| {
+            s.files.push(FileRow { id: 1, name: "a".into(), tag_ids: vec![1], ..Default::default() });
+            s.files.push(FileRow { id: 2, name: "b".into(), ..Default::default() });
+        });
+        let f = Filters { untagged: Some(true), ..Default::default() };
+        let rows = search_files("", &f, "name", None).rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, 2);
     }
 }

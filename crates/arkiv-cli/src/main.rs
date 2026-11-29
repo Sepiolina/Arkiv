@@ -8,7 +8,7 @@ use arkiv_core::{ScanOptions, Scanner};
 #[derive(Parser, Debug)]
 #[command(
     name = "arkiv-cli",
-    version = "0.1.0",
+    version,
     about = "Arkiv High-Performance File Manager & Deduplication CLI"
 )]
 struct Cli {
@@ -18,7 +18,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Scan a directory, compute file SHA-256 integrity hashes, and detect duplicates
+    /// Scan a directory, compute BLAKE3 content hashes, and detect duplicates
     Scan {
         /// Directory or volume path to scan
         path: PathBuf,
