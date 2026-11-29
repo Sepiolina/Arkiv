@@ -302,7 +302,51 @@ impl FileTable {
     /// Insert a row (or replace the row with the same id). Returns its id.
     pub fn push(&mut self, row: FileRow) -> i64 {
         let id = row.id;
-        self.write_row(&row, true);
+        // Fast path for new rows (every file of a first scan): a plain INSERT,
+        // and no clearing of tags that cannot exist yet. An existing id fails
+        // the INSERT and takes the replace path instead.
+        let res = (|| -> rusqlite::Result<bool> {
+            let c = self.db.conn();
+            let inserted = c
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO files(id, volume_id, root_id, rel_path, parent_path, name, ext, kind,
+                        size, mtime_ns, has_thumb, missing, offline, abs_path, content_hash)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                )?
+                .execute(params![
+                    row.id,
+                    row.volume_id,
+                    row.root_id,
+                    row.rel_path,
+                    row.parent_path,
+                    row.name,
+                    row.ext,
+                    kind_str(row.kind),
+                    row.size as i64,
+                    row.mtime_ns,
+                    row.has_thumb as i64,
+                    row.missing as i64,
+                    row.offline as i64,
+                    row.abs_path,
+                    row.content_hash
+                ])?
+                == 1;
+            if inserted && !row.tag_ids.is_empty() {
+                let mut ins = c.prepare_cached("INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES (?1, ?2)")?;
+                for t in &row.tag_ids {
+                    ins.execute(params![row.id, t])?;
+                }
+            }
+            Ok(inserted)
+        })();
+        match res {
+            Ok(true) => {
+                self.writes += 1;
+                self.max_id = self.max_id.max(row.id);
+            }
+            Ok(false) => self.write_row(&row, true),
+            Err(e) => self.fail(e),
+        }
         id
     }
 

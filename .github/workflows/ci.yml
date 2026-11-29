@@ -7,8 +7,8 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run lint
@@ -17,11 +17,13 @@ jobs:
 
   rust:
     strategy:
+      # Report every OS: a failure on one should not hide the others.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       # The engine and CLI have no GUI dependencies, so no WebKit/GTK is needed.
       - run: cargo test -p arkiv-core -p arkiv-cli

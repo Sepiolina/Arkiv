@@ -134,6 +134,15 @@
 - **Editor** (`RulesEditor.tsx` in the Sort dialog): rule cards with on/off, reorder, delete, placeholder chips, one-line summaries; live preview as you type. **Saved chains** are stored in the app settings (`Config.ruleChains`, `arkiv_config.json`), so they survive restarts and travel with portable installs.
 - **Engines**: Rust `crates/arkiv-core/src/rules.rs` (desktop) and `src/rules.ts` (browser preview), with mirrored test cases so both agree. Known difference: browser preview patterns use JavaScript regex syntax; look-around/back-references are rejected on desktop.
 
+## 2i. Speed and reliability pass (November 2026)
+
+- **Fixed: scan exclusions failed through symlinks.** Exempt paths were stored resolved (`/var/…` → `/private/var/…`) but walked paths were compared as written, so an excluded folder was still scanned whenever the scan root was reached through a symlink or junction (every temp folder on macOS; users' symlinked folders; potentially Arkiv's own data folder). Exemptions are now kept in both spellings and walked paths are checked in both, without extra disk lookups. Regression test added; this was the CI failure on macOS.
+- **CI:** every OS reports its own result (`fail-fast: false`); actions moved to their Node 24 versions.
+- **First scans write ~30% faster** (300k new files: 2.74 s → 1.91 s; 20k: 129 → 62 ms): new rows take a plain `INSERT` without clearing tags that cannot exist yet.
+- **Text search** checks the relative path once (the name is its last segment) instead of name and path separately: plain 87 → 72 ms, repeat searches ~60 ms.
+- **Encrypted catalogs** keep up to 96 MB of decrypted pages (plain stays 32 MB, the OS caches that file). Repeat searches while typing: ~185 → 45 ms; search-all sorted by size 196 → 74 ms. Resident memory after a full scan of a 300k-file encrypted catalog: ~68 MB (plain ~38 MB).
+- **Not done, on purpose:** multi-threaded hashing. BLAKE3 already hashes ~3 GB/s on one core, faster than most disks, so threads would mainly help NVMe drives while hurting the USB hard disks Arkiv targets (seeking). Worth revisiting with measurements on real hardware.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
