@@ -10,7 +10,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Deduplication Engine**: Identifies identical files across directories and external drives, grouping by hash and file size.
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
-- **Safe File Operations**: Organize (by kind / date / extension / size), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
 - **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
 - **Dual Runtime Support**:

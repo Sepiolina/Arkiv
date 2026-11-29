@@ -13,6 +13,9 @@ pub struct Config {
     pub exempt_self_home_dir: Option<bool>,
     pub custom_home_dir: Option<String>,
     pub custom_exempt_paths: Option<Vec<String>>,
+    /// Saved "Sort into folders" rule chains.
+    #[serde(default)]
+    pub rule_chains: Option<Vec<crate::rules::RuleChain>>,
 }
 
 impl Default for Config {
@@ -25,6 +28,7 @@ impl Default for Config {
             exempt_self_home_dir: Some(true),
             custom_home_dir: None,
             custom_exempt_paths: None,
+            rule_chains: None,
         }
     }
 }

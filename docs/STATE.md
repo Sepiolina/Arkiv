@@ -125,11 +125,20 @@
   Encrypted: text search ~170 ms (the 68 MB catalog exceeds the 32 MB page cache, so a full scan re-decrypts pages; `cache_size` in `persist.rs` trades memory for speed). Text search is the one read that got slower: it now reads names from disk instead of RAM. If it matters later, an FTS5 trigram index would make it indexed, at the cost of a larger file and SQLite's (slightly different) case folding.
 - **Still in memory:** the undo log (bounded by the 500-batch history; snapshot rows of trashed files) and the SQLite page cache (≤ 32 MB).
 
+## 2h. Rule chains for "Sort into folders" (November 2026)
+
+- **New organize mode "Your rules"** (`OrganizeMode::ByRules`). An ordered chain of rules; each file goes to the folder of the **first enabled rule it matches**. Files matching no rule stay put or go to an optional catch-all folder.
+- **Conditions** (all optional, combined with AND): name pattern (regular expression, case-insensitive), extensions, kinds, size range, modified-date range, tags (any of).
+- **Folder templates**: `/`-separated with `{year}`, `{month}`, `{day}`, `{ext}`, `{kind}`, `{size}`, `{tag}`, `{category}` (e.g. `Photos/{year}/{month}`, `{category}/{tag}`). Every segment is sanitised, so a template can never leave the destination (`..` → `_`).
+- **Safety**: patterns use the `regex` crate (linear-time matching, size-limited), so no pattern can hang the app; every rule is checked before planning and errors name the rule (`Rule 2 ("Bills"): invalid name pattern: …`). Plans go through the existing preview → apply → undo pipeline (collisions skipped, one undoable batch).
+- **Editor** (`RulesEditor.tsx` in the Sort dialog): rule cards with on/off, reorder, delete, placeholder chips, one-line summaries; live preview as you type. **Saved chains** are stored in the app settings (`Config.ruleChains`, `arkiv_config.json`), so they survive restarts and travel with portable installs.
+- **Engines**: Rust `crates/arkiv-core/src/rules.rs` (desktop) and `src/rules.ts` (browser preview), with mirrored test cases so both agree. Known difference: browser preview patterns use JavaScript regex syntax; look-around/back-references are rejected on desktop.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
 - [x] **Export Comparison Reports:** Dual-folder diff results exportable directly to CSV, JSON, and styled printable HTML reports.
 - [x] **Extended Multi-Tier Auto-Organize:** Added `BySize` tiered organization alongside `ByKind`, `ByDate`, and `ByExt`, backed by full file path tracking and batch undo restoration.
-- [ ] **Advanced Rule-based Auto-Organize Chains:** User-configurable custom regex and metadata rule chains. *(Deferred: refine existing features first.)*
+- [x] **Advanced Rule-based Auto-Organize Chains:** user-configurable regex and metadata rule chains with folder templates and saved chains (§2h).
 - [x] **Catalog phase 2, step 1:** dirty-row tracking at the mutation sites, O(1) id lookups (§2f).
 - [x] **Catalog phase 2, step 2:** SQL-side queries and no in-memory file index (§2g).

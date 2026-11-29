@@ -1,4 +1,5 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { compileRules } from "./rules";
 import {
   BatchInfo,
   BatchMoveRecord,
@@ -160,7 +161,7 @@ export const errorMessage = (err: unknown): string => {
 const normalizeOrganizeMode = (m: string): string => {
   const k = m.trim().toLowerCase().replace(/^by/, "");
   return (
-    { kind: "ByKind", date: "ByDate", ext: "ByExt", extension: "ByExt", size: "BySize", tag: "ByTag", tags: "ByTag" } as Record<
+    { kind: "ByKind", date: "ByDate", ext: "ByExt", extension: "ByExt", size: "BySize", tag: "ByTag", tags: "ByTag", rules: "ByRules" } as Record<
       string,
       string
     >
@@ -615,6 +616,13 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       }
       const untaggedFolder = options.untaggedFolder?.trim() ? safeFolderName(options.untaggedFolder) : null;
       const planned = new Set<string>();
+      // ByRules: compile once so a bad pattern is reported before planning.
+      const compiled = mode === "ByRules" ? compileRules(options.rules || []) : [];
+      const catchAll =
+        mode === "ByRules" && options.unmatchedFolder?.trim()
+          ? compileRules([{ name: "Everything else", enabled: true, folder: options.unmatchedFolder }])[0]
+          : null;
+      const tagMap = new Map(allTags.map((t) => [t.id, t]));
 
       const plan: PlanItem[] = fileIds.map((id) => {
         const file = allFiles.find((f) => f.id === id);
@@ -650,9 +658,17 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
             const from = file?.relPath || `file_${id}`;
             return { fileId: id, from, to: from, status: "skipNoTag" as const };
           }
+        } else if (mode === "ByRules") {
+          const rule = (file && compiled.find((r) => r.matches(file))) || (file ? catchAll : null);
+          if (!rule || !file) {
+            const from = file?.relPath || `file_${id}`;
+            return { fileId: id, from, to: from, status: "skipNoRule" as const };
+          }
+          subfolder = rule.folderFor(file, tagMap);
         }
 
-        const targetPath = cleanDest ? `${cleanDest}/${subfolder}/${fileName}` : `${subfolder}/${fileName}`;
+        const inner = subfolder ? `${subfolder}/${fileName}` : fileName;
+        const targetPath = cleanDest ? `${cleanDest}/${inner}` : inner;
         const from = file?.relPath || `file_${id}`;
         let status: PlanItem["status"] = "move";
         if (from === targetPath) status = "skipSameName";

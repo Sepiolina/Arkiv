@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod organize;
 pub mod query;
+pub mod rules;
 pub mod scan;
 pub mod persist;
 pub mod store;
@@ -45,6 +46,7 @@ pub use tags::{
     create_new_tag, delete_existing_tag, list_all_tags, tag_file_ids, untag_file_ids,
     update_existing_tag, Tag,
 };
+pub use rules::{compile_rules, OrganizeRule, RuleChain};
 pub use table::{FileTable, OpLog, OpLogChanges, RowMut};
 pub use thumbs::{
     generate_thumbnail, is_supported_image, ThumbnailConfig, ThumbnailError, ThumbnailResult,

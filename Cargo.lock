@@ -194,6 +194,7 @@ dependencies = [
  "hex",
  "image",
  "rand",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

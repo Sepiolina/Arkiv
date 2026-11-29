@@ -25,6 +25,8 @@ pub enum OrganizeMode {
     BySize,
     /// One folder per tag (optionally nested under the tag's category).
     ByTag,
+    /// A user-defined chain of rules (see [`crate::rules`]).
+    ByRules,
 }
 
 impl OrganizeMode {
@@ -35,6 +37,7 @@ impl OrganizeMode {
             "byext" | "ext" | "byextension" | "extension" => Some(OrganizeMode::ByExt),
             "bysize" | "size" => Some(OrganizeMode::BySize),
             "bytag" | "tag" | "tags" => Some(OrganizeMode::ByTag),
+            "byrules" | "rules" => Some(OrganizeMode::ByRules),
             _ => None,
         }
     }
@@ -48,9 +51,11 @@ pub enum PlanStatus {
     SkipExists,
     /// ByTag only: the file has none of the tags chosen for organizing.
     SkipNoTag,
+    /// ByRules only: no rule matches the file (and there is no catch-all folder).
+    SkipNoRule,
 }
 
-/// Extra settings for organize rules. Only `ByTag` uses them today.
+/// Extra settings for the `ByTag` and `ByRules` modes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OrganizeOptions {
@@ -62,6 +67,10 @@ pub struct OrganizeOptions {
     pub nest_by_category: bool,
     /// Folder for files that have none of the tags. `None` leaves them in place.
     pub untagged_folder: Option<String>,
+    /// ByRules: the chain, first matching rule wins.
+    pub rules: Vec<crate::rules::OrganizeRule>,
+    /// ByRules: folder (template) for files no rule matches. `None` leaves them in place.
+    pub unmatched_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,8 +187,14 @@ pub fn get_kind_folder(ext: Option<&str>, kind: Option<Kind>) -> &'static str {
 
 /// Converts unix timestamp seconds to (year, month).
 pub fn timestamp_to_year_month(seconds: i64) -> (i32, u32) {
+    let (y, m, _) = timestamp_to_ymd(seconds);
+    (y, m)
+}
+
+/// Converts unix timestamp seconds to (year, month, day), UTC.
+pub fn timestamp_to_ymd(seconds: i64) -> (i32, u32, u32) {
     if seconds <= 0 {
-        return (1970, 1);
+        return (1970, 1, 1);
     }
     let mut days = seconds / 86400;
     let mut year = 1970;
@@ -206,11 +221,11 @@ pub fn timestamp_to_year_month(seconds: i64) -> (i32, u32) {
         days -= dim;
         month += 1;
     }
-    (year, month.min(12) as u32)
+    (year, month.min(12) as u32, (days + 1) as u32)
 }
 
 
-fn size_folder(size: u64) -> &'static str {
+pub(crate) fn size_folder(size: u64) -> &'static str {
     const MB: u64 = 1024 * 1024;
     match size {
         s if s < MB => "Small (under 1 MB)",
@@ -453,6 +468,26 @@ pub fn plan_organization_with_options(
     if mode == OrganizeMode::ByTag && tag_folders.is_empty() {
         return Err("Choose at least one tag to organize by".into());
     }
+    // ByRules: compile once (bad patterns are reported before anything moves).
+    let (rules, catch_all, tag_map): (Vec<crate::rules::CompiledRule>, Option<crate::rules::CompiledRule>, HashMap<i64, crate::tags::Tag>) =
+        if mode == OrganizeMode::ByRules {
+            let compiled = crate::rules::compile_rules(&options.rules)?;
+            let catch_all = match options.unmatched_folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+                Some(f) => crate::rules::compile_rules(&[crate::rules::OrganizeRule {
+                    name: "Everything else".into(),
+                    enabled: true,
+                    folder: f.to_string(),
+                    ..Default::default()
+                }])?
+                .pop(),
+                None => None,
+            };
+            let tags = with_store(|s| s.tags.iter().map(|t| (t.id, t.clone())).collect());
+            (compiled, catch_all, tags)
+        } else {
+            (Vec::new(), None, HashMap::new())
+        };
+    let tag_refs: HashMap<i64, &crate::tags::Tag> = tag_map.iter().map(|(k, v)| (*k, v)).collect();
     let untagged_folder = options
         .untagged_folder
         .as_deref()
@@ -499,6 +534,18 @@ pub fn plan_organization_with_options(
                 _ => "no_ext".into(),
             },
             OrganizeMode::BySize => size_folder(row.size).into(),
+            OrganizeMode::ByRules => match crate::rules::first_match(&rules, &row).or(catch_all.as_ref()) {
+                Some(rule) => rule.folder_for(&row, &tag_refs),
+                None => {
+                    plan.push(PlanItem {
+                        file_id: row.id,
+                        from: from.to_string_lossy().to_string(),
+                        to: from.to_string_lossy().to_string(),
+                        status: PlanStatus::SkipNoRule,
+                    });
+                    continue;
+                }
+            },
             OrganizeMode::ByTag => {
                 let hit = tag_folders.iter().find(|(id, _)| row.tag_ids.contains(id));
                 match (hit, &untagged_folder) {
@@ -1062,6 +1109,48 @@ mod tests {
     }
 
     #[test]
+    fn organize_by_rule_chain_apply_and_undo() {
+        use crate::rules::OrganizeRule;
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let vol = t.path().join("vol");
+        fs::create_dir_all(&vol).unwrap();
+        let ids = setup(&vol, &["Screenshot 01.png", "trip.jpg", "invoice-2024.pdf", "notes.txt"]);
+        with_store_mut(|s| { s.files.update_where(|_| true, |f| f.kind = f.ext.as_deref().map(determine_kind)); });
+        let opts = OrganizeOptions {
+            rules: vec![
+                OrganizeRule { name: "Screens".into(), enabled: true, name_pattern: Some("^screenshot".into()), folder: "Screenshots".into(), ..Default::default() },
+                OrganizeRule { name: "Photos".into(), enabled: true, kinds: vec![Kind::Image], folder: "Photos/{year}".into(), ..Default::default() },
+                OrganizeRule { name: "Bills".into(), enabled: true, name_pattern: Some(r"invoice-\d{4}".into()), folder: "Bills/{ext}".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let plan = plan_organization_with_options(&ids, "rules", "sorted", &opts).unwrap();
+        let status = |i: usize| plan.iter().find(|p| p.file_id == ids[i]).unwrap().status;
+        assert_eq!(status(3), PlanStatus::SkipNoRule, "no rule matches notes.txt");
+        let rep = apply_organization(&plan);
+        assert_eq!(rep.ok, 3, "{:?}", rep.messages);
+        let year = timestamp_to_year_month(with_store(|s| s.files.get(ids[1]).unwrap().mtime_ns) / 1_000_000_000).0;
+        assert!(vol.join("sorted/Screenshots/Screenshot 01.png").exists());
+        assert!(vol.join(format!("sorted/Photos/{year}/trip.jpg")).exists());
+        assert!(vol.join("sorted/Bills/pdf/invoice-2024.pdf").exists());
+        assert!(vol.join("notes.txt").exists());
+
+        // A catch-all folder picks up the rest.
+        let opts2 = OrganizeOptions { unmatched_folder: Some("Other/{kind}".into()), ..opts.clone() };
+        let plan2 = plan_organization_with_options(&[ids[3]], "rules", "sorted", &opts2).unwrap();
+        assert!(plan2[0].to.replace('\\', "/").ends_with("sorted/Other/Documents/notes.txt"), "{}", plan2[0].to);
+
+        // A bad pattern is refused before anything is planned.
+        let bad = OrganizeOptions { rules: vec![OrganizeRule { enabled: true, name_pattern: Some("[".into()), ..Default::default() }], ..Default::default() };
+        assert!(plan_organization_with_options(&ids, "rules", "sorted", &bad).unwrap_err().contains("invalid name pattern"));
+
+        let undo = undo_operation_batch(&rep.batch);
+        assert_eq!(undo.ok, 3, "{:?}", undo.messages);
+        assert!(vol.join("trip.jpg").exists() && vol.join("Screenshot 01.png").exists());
+    }
+
+    #[test]
     fn organize_by_kind_and_undo() {
         let t = tempdir().unwrap();
         let _g = isolated_store(t.path());
@@ -1102,6 +1191,7 @@ mod tests {
             tag_ids: vec![fav.id, trip.id],
             nest_by_category: true,
             untagged_folder: None,
+            ..Default::default()
         };
         let plan = plan_organization_with_options(&ids, "tag", "sorted", &opts).unwrap();
         let by_id = |id: i64| plan.iter().find(|p| p.file_id == id).unwrap().clone();

@@ -12,10 +12,13 @@ import {
   Plus,
   Ruler,
   Tag as TagIcon,
+  Workflow,
   X,
 } from "lucide-react";
 import { applyOrganize, errorMessage, planOrganize } from "../api";
-import { FileRow, OrganizeMode, PlanItem, Report, Tag } from "../types";
+import { newRule } from "../rules";
+import { FileRow, OrganizeMode, OrganizeOptions, OrganizeRule, PlanItem, Report, Tag } from "../types";
+import { RulesEditor } from "./RulesEditor";
 
 interface OrganizeModalProps {
   open: boolean;
@@ -35,12 +38,14 @@ const RULES: { mode: OrganizeMode; label: string; hint: string; icon: React.Comp
   { mode: "ByDate", label: "Month", hint: "2026-09, 2026-10…", icon: CalendarDays },
   { mode: "ByExt", label: "Extension", hint: "jpg, pdf, mp4…", icon: FileType2 },
   { mode: "BySize", label: "Size", hint: "Small, Medium, Large, Huge", icon: Ruler },
+  { mode: "ByRules", label: "Your rules", hint: "Name patterns, types, sizes, dates, tags → folders", icon: Workflow },
 ];
 
 const SKIP_TEXT: Record<string, string> = {
   skipSameName: "Already in the right folder",
   skipExists: "A file with the same name is already there",
   skipNoTag: "Has none of the chosen tags — stays where it is",
+  skipNoRule: "Matches no rule — stays where it is",
 };
 
 /** Splits on either separator so Windows and POSIX paths both work. */
@@ -65,6 +70,12 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   const [nestByCategory, setNestByCategory] = useState(false);
   const [collectUntagged, setCollectUntagged] = useState(false);
   const [untaggedName, setUntaggedName] = useState("Untagged");
+  // ByRules: kept while the dialog component lives, so reopening keeps the chain.
+  const [rules, setRules] = useState<OrganizeRule[]>(() => [
+    { ...newRule(1), name: "Photos", kinds: ["image"], folder: "Photos/{year}/{month}" },
+  ]);
+  const [unmatchedFolder, setUnmatchedFolder] = useState<string | null>(null);
+  const rulesKey = JSON.stringify([rules, unmatchedFolder]);
 
   const [plan, setPlan] = useState<PlanItem[] | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -116,18 +127,13 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     setPlanning(true);
     const timer = setTimeout(async () => {
       try {
-        const p = await planOrganize(
-          fileIds,
-          mode,
-          dest,
+        const options: OrganizeOptions | null =
           mode === "ByTag"
-            ? {
-                tagIds: priority,
-                nestByCategory,
-                untaggedFolder: collectUntagged ? untaggedName : null,
-              }
-            : null
-        );
+            ? { tagIds: priority, nestByCategory, untaggedFolder: collectUntagged ? untaggedName : null }
+            : mode === "ByRules"
+              ? { rules, unmatchedFolder }
+              : null;
+        const p = await planOrganize(fileIds, mode, dest, options);
         if (!cancelled) {
           setPlan(p);
           setPlanError(null);
@@ -146,7 +152,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, idsKey, mode, dest, priority, nestByCategory, collectUntagged, untaggedName, tagUsage.size]);
+  }, [open, idsKey, mode, dest, priority, nestByCategory, collectUntagged, untaggedName, tagUsage.size, rulesKey]);
 
   // Group planned moves by destination folder; collect skips by reason.
   const { groups, base, skips, moveCount } = useMemo(() => {
@@ -252,7 +258,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                         active
                           ? "bg-emerald-950/50 border-emerald-700 text-emerald-200"
                           : "bg-neutral-950/40 border-neutral-800 text-neutral-300 hover:border-neutral-700"
-                      } ${r.mode === "ByTag" ? "col-span-2" : ""}`}
+                      } ${r.mode === "ByTag" || r.mode === "ByRules" ? "col-span-2" : ""}`}
                     >
                       <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${active ? "text-emerald-400" : "text-neutral-500"}`} />
                       <span className="min-w-0">
@@ -383,6 +389,16 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                   )}
                 </div>
               </div>
+            )}
+
+            {mode === "ByRules" && (
+              <RulesEditor
+                rules={rules}
+                onRulesChange={setRules}
+                unmatchedFolder={unmatchedFolder}
+                onUnmatchedChange={setUnmatchedFolder}
+                tags={tags}
+              />
             )}
 
             <div>

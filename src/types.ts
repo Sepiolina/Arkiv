@@ -139,8 +139,36 @@ export interface ScanProgress {
   jobId?: string;
 }
 
-export type OrganizeMode = "ByKind" | "ByDate" | "ByExt" | "BySize" | "ByTag";
-export type PlanStatus = "move" | "skipSameName" | "skipExists" | "skipNoTag";
+export type OrganizeMode = "ByKind" | "ByDate" | "ByExt" | "BySize" | "ByTag" | "ByRules";
+export type PlanStatus = "move" | "skipSameName" | "skipExists" | "skipNoTag" | "skipNoRule";
+
+/** One rule of a "Sort into folders" chain; empty conditions match everything. */
+export interface OrganizeRule {
+  name: string;
+  enabled: boolean;
+  /** Regular expression on the file name, case-insensitive. */
+  namePattern?: string | null;
+  /** Any of these extensions (no dot needed). */
+  extensions?: string[];
+  kinds?: Kind[];
+  minSize?: number | null;
+  maxSize?: number | null;
+  /** Epoch milliseconds, inclusive. */
+  modifiedAfter?: number | null;
+  /** Epoch milliseconds, exclusive. */
+  modifiedBefore?: number | null;
+  /** The file has any of these tags. */
+  tagIds?: number[];
+  /** Folder template, e.g. "Photos/{year}/{month}". */
+  folder: string;
+}
+
+export interface RuleChain {
+  name: string;
+  rules: OrganizeRule[];
+  /** Folder for files no rule matches; null leaves them in place. */
+  unmatchedFolder?: string | null;
+}
 export interface OrganizeOptions {
   /** Tags that become folders, highest priority first (empty = all tags). */
   tagIds?: number[];
@@ -148,6 +176,10 @@ export interface OrganizeOptions {
   nestByCategory?: boolean;
   /** Folder for files with none of the tags; null/empty leaves them in place. */
   untaggedFolder?: string | null;
+  /** ByRules: the chain, first matching rule wins. */
+  rules?: OrganizeRule[];
+  /** ByRules: folder template for files no rule matches. */
+  unmatchedFolder?: string | null;
 }
 export interface PlanItem { fileId: number; from: string; to: string; status: PlanStatus; }
 export interface Report { ok: number; skipped: number; failed: number; batch: string; messages: string[]; }
@@ -178,6 +210,8 @@ export interface Config {
   exemptSelfHomeDir?: boolean;
   customHomeDir?: string | null;
   customExemptPaths?: string[];
+  /** Saved "Sort into folders" rule chains. */
+  ruleChains?: RuleChain[] | null;
 }
 
 export interface StorageInfo {

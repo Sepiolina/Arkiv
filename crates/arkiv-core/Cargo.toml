@@ -21,6 +21,7 @@ fs2 = "0.4"
 base64 = "0.22"
 # Encrypted catalog. SQLCipher with a vendored OpenSSL needs no system libraries
 # (build prerequisites: a C compiler and Perl; see README).
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
 
 [dev-dependencies]
