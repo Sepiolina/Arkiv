@@ -1,6 +1,7 @@
 //! Load test with a large synthetic catalog. Run with:
 //!   cargo test --release -p arkiv-core --test perf -- --ignored --nocapture
-//! Set ARKIV_PERF_ENCRYPT=1 to run the same load against an encrypted catalog.
+//! Set ARKIV_PERF_ENCRYPT=1 to run the same load against an encrypted catalog
+//! (leave it unset, not empty, for a plain one).
 
 use std::time::Instant;
 
@@ -62,6 +63,9 @@ fn large_catalog_operations_stay_fast() {
     }));
     worst = worst.max(time("search 'file_12' (page 1)", &mut || {
         search_files("file_12", &Filters::default(), "name", None).rows.len()
+    }));
+    worst = worst.max(time("search 'file_99' (typing, warm cache)", &mut || {
+        search_files("file_99", &Filters::default(), "name", None).rows.len()
     }));
     worst = worst.max(time("search all, sorted by size", &mut || {
         search_files("", &Filters::default(), "size:desc", None).rows.len()

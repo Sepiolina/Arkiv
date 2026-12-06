@@ -94,12 +94,17 @@ pub struct ExemptSet {
 }
 
 impl ExemptSet {
+    /// Each path is kept both as written and with symlinks resolved, so it
+    /// matches however the scanned folder was reached.
     pub fn new(paths: &[PathBuf]) -> Self {
-        let keys = paths
-            .iter()
-            .map(|p| path_key(&canonical(p)))
-            .filter(|k| !k.is_empty())
-            .collect();
+        let mut keys: Vec<String> = Vec::new();
+        for p in paths {
+            for k in [path_key(p), path_key(&canonical(p))] {
+                if !k.is_empty() && !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
         Self { keys }
     }
 
@@ -117,7 +122,23 @@ impl ExemptSet {
 
     /// True when the scan root itself is exempted (scanning would find nothing).
     pub fn covers_root(&self, root: &Path) -> bool {
-        self.contains(root)
+        self.contains(root) || self.contains(&canonical(root))
+    }
+
+    /// `p` lies under the walked `root`; check it as written and as it reads
+    /// under the root's resolved location (`canon_root`), without touching
+    /// the disk again.
+    fn contains_walked(&self, root: &Path, canon_root: &Path, p: &Path) -> bool {
+        if self.keys.is_empty() {
+            return false;
+        }
+        if self.contains(p) {
+            return true;
+        }
+        match p.strip_prefix(root) {
+            Ok(rel) => self.contains(&canon_root.join(rel)),
+            Err(_) => false,
+        }
     }
 }
 
@@ -132,6 +153,8 @@ pub fn walk_files<'a>(
     exempt: &'a ExemptSet,
 ) -> impl Iterator<Item = DirEntry> + 'a {
     let honour_exempt = !exempt.covers_root(root);
+    let canon_root = canonical(root);
+    let canon_root2 = canon_root.clone();
     WalkDir::new(root)
         .follow_links(false)
         .into_iter()
@@ -144,7 +167,7 @@ pub fn walk_files<'a>(
                 if is_skipped_dir_name(&name) {
                     return false;
                 }
-                if honour_exempt && exempt.contains(entry.path()) {
+                if honour_exempt && exempt.contains_walked(root, &canon_root, entry.path()) {
                     return false;
                 }
             }
@@ -159,7 +182,7 @@ pub fn walk_files<'a>(
             if is_skipped_file_name(&name) {
                 return false;
             }
-            !(honour_exempt && exempt.contains(entry.path()))
+            !(honour_exempt && exempt.contains_walked(root, &canon_root2, entry.path()))
         })
 }
 
@@ -204,6 +227,28 @@ mod tests {
         // When the root itself is exempt, the user explicitly asked for it.
         let ex_root = ExemptSet::new(&[root.to_path_buf()]);
         assert_eq!(walk_files(root, &ex_root).count(), 2);
+    }
+
+    /// Regression: exemptions must hold when the scan root is reached through
+    /// a symlink (macOS temp folders are /var -> /private/var; users have
+    /// symlinked or junctioned folders), in either direction.
+    #[cfg(unix)]
+    #[test]
+    fn exemptions_hold_through_symlinked_roots() {
+        let t = tempdir().unwrap();
+        let real = t.path().join("real");
+        fs::create_dir_all(real.join("skip")).unwrap();
+        fs::write(real.join("skip/x.txt"), b"x").unwrap();
+        fs::write(real.join("keep.txt"), b"k").unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        // Exempt given via the real path, scan via the link.
+        assert_eq!(walk_files(&link, &ExemptSet::new(&[real.join("skip")])).count(), 1);
+        // Exempt given via the link, scan via the real path.
+        assert_eq!(walk_files(&real, &ExemptSet::new(&[link.join("skip")])).count(), 1);
+        // Root exempt through the other spelling: still scanned (explicit request).
+        assert_eq!(walk_files(&link, &ExemptSet::new(&[real.clone()])).count(), 2);
     }
 
     #[test]

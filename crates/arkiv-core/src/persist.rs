@@ -172,21 +172,29 @@ fn open_connection(path: &Path, key: Option<&str>) -> Result<Connection, ArkivEr
         }
         Err(e) => return Err(e.into()),
     }
-    configure(&conn)?;
+    configure(&conn, key.is_some())?;
     Ok(conn)
 }
 
+/// Page cache of a plain catalog. The OS also caches the file, so re-reading
+/// a page that fell out of this cache is a cheap memory copy.
+const CACHE_KIB_PLAIN: i64 = 32 * 1024;
+/// Page cache of an encrypted catalog. A page that falls out of the cache
+/// must be decrypted and authenticated again on the next read, so a larger
+/// cache keeps full scans (text search, stats) fast. Only pages actually
+/// read count against it: a 300k-file catalog is ~68 MB.
+const CACHE_KIB_ENCRYPTED: i64 = 96 * 1024;
+
 /// Pragmas and SQL functions every catalog connection needs.
-fn configure(conn: &Connection) -> Result<(), ArkivError> {
-    // The page cache is the only part of the catalog kept in memory; 32 MB
-    // holds the hot pages of a few-hundred-thousand-file catalog.
-    conn.execute_batch(
+fn configure(conn: &Connection, encrypted: bool) -> Result<(), ArkivError> {
+    let cache = if encrypted { CACHE_KIB_ENCRYPTED } else { CACHE_KIB_PLAIN };
+    conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = FULL;
          PRAGMA temp_store = MEMORY;
          PRAGMA busy_timeout = 5000;
-         PRAGMA cache_size = -32768;",
-    )?;
+         PRAGMA cache_size = -{cache};"
+    ))?;
     register_functions(conn)?;
     Ok(())
 }
@@ -205,6 +213,15 @@ fn register_functions(conn: &Connection) -> Result<(), ArkivError> {
         let hay = ctx.get_raw(0).as_str_or_null().ok().flatten().unwrap_or("");
         let needle = ctx.get_raw(1).as_str().unwrap_or("");
         Ok(contains_ci(hay, needle) as i64)
+    })?;
+    // text_match(name, rel_path, needle_lowercase) -> 0/1: the search-box
+    // rule "name or relative path contains the text". The name is normally
+    // the last segment of the relative path, so one check covers both.
+    conn.create_scalar_function("text_match", 3, flags, |ctx| {
+        let name = ctx.get_raw(0).as_str_or_null().ok().flatten().unwrap_or("");
+        let rel = ctx.get_raw(1).as_str_or_null().ok().flatten().unwrap_or("");
+        let needle = ctx.get_raw(2).as_str().unwrap_or("");
+        Ok(text_match(name, rel, needle) as i64)
     })?;
     // path_within(abs_path, parent_key) -> 0/1, same rule as walk::is_within.
     conn.create_scalar_function("path_within", 2, flags, |ctx| {
@@ -226,6 +243,17 @@ pub(crate) fn contains_ci(hay: &str, needle: &str) -> bool {
         return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
     }
     hay.to_lowercase().contains(needle)
+}
+
+/// "`name` or `rel` contains `needle`" (case-insensitive, `needle` already
+/// lowercase). When `rel` ends with `name` (always, for cataloged files), a
+/// match in the name is also a match in the path, so only the path is read.
+pub(crate) fn text_match(name: &str, rel: &str, needle: &str) -> bool {
+    if rel.ends_with(name) {
+        contains_ci(rel, needle)
+    } else {
+        contains_ci(name, needle) || contains_ci(rel, needle)
+    }
 }
 
 /// Checks a passphrase against the database on disk without disturbing the
@@ -941,6 +969,23 @@ mod tests {
             ("İstanbul", "i̇stanbul"),
         ] {
             assert_eq!(contains_ci(hay, needle), hay.to_lowercase().contains(needle), "{hay:?} / {needle:?}");
+        }
+    }
+
+    #[test]
+    fn text_match_equals_name_or_path_contains() {
+        use super::text_match;
+        let cases = [
+            ("a.txt", "docs/a.txt", "docs"),
+            ("a.txt", "docs/a.txt", "a.t"),
+            ("a.txt", "docs/a.txt", "s/a"), // across the boundary: path only
+            ("a.txt", "docs/a.txt", "zzz"),
+            ("b.txt", "elsewhere/x.txt", "b.t"), // name is not the path's tail
+            ("ÄPFEL.txt", "Obst/ÄPFEL.txt", "äpfel"),
+        ];
+        for (name, rel, needle) in cases {
+            let want = contains_ci(name, needle) || contains_ci(rel, needle);
+            assert_eq!(text_match(name, rel, needle), want, "{name:?} {rel:?} {needle:?}");
         }
     }
 }

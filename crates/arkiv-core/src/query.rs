@@ -313,7 +313,7 @@ fn query_page(
     // once instead of twice. For cheap conditions that would force every row
     // to be materialized, so the totals come from their own (index-only)
     // query and the page read can stop after LIMIT rows of an index.
-    let single_pass = cond.contains("contains_ci(");
+    let single_pass = cond.contains("text_match(");
     let totals_cols = if single_pass { ", count(*) OVER (), ifnull(sum(files.size) OVER (), 0)" } else { ", 0, 0" };
     let sql = format!(
         "SELECT {}{} FROM files WHERE {} ORDER BY {} LIMIT {} OFFSET {}",
@@ -469,7 +469,7 @@ fn search_condition(text: &str, filters: &Filters) -> (String, Vec<Value>) {
     let q = text.trim().to_lowercase();
     if !q.is_empty() {
         let p = arg(Value::Text(q), &mut args);
-        conds.push(format!("(contains_ci(files.name, {p}) OR contains_ci(files.rel_path, {p}))"));
+        conds.push(format!("text_match(files.name, files.rel_path, {p})"));
     }
     if let Some(k) = filters.kind {
         let p = arg(Value::Text(kind_str(Some(k)).unwrap_or("other").into()), &mut args);
