@@ -258,8 +258,8 @@ export const Settings: React.FC = () => {
       setStorageInfo(res.storageInfo);
       setSettingsNotice({
         text: nextPortable
-          ? "เปิดใช้งานโหมดพกพา (Portable USB Mode) เรียบร้อยแล้ว: ข้อมูล ดัชนี และแคชจะถูกบันทึกลงในไดรฟ์ USB โดยตรง"
-          : "ปิดโหมดพกพาแล้ว: กลับสู่โหมดจัดเก็บข้อมูลมาตรฐานของระบบ",
+          ? "Portable mode on: the catalog, index and thumbnails are saved next to the app (e.g. on your USB drive)."
+          : "Portable mode off: data is saved in the standard app data folder again.",
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
@@ -278,7 +278,7 @@ export const Settings: React.FC = () => {
       setStorageInfo(res.storageInfo);
       setCustomStoragePathInput(res.config.dataDir);
       setSettingsNotice({
-        text: `อัปเดตตำแหน่งจัดเก็บข้อมูล (Local Storage Location) เป็น "${targetPath}" เรียบร้อยแล้ว`,
+        text: `Data folder changed to "${targetPath}"`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
@@ -309,8 +309,8 @@ export const Settings: React.FC = () => {
       setStorageInfo(res.storageInfo);
       setSettingsNotice({
         text: trimmed
-          ? `ตั้งค่า Application Home Directory เป็น "${trimmed}" แล้ว`
-          : "รีเซ็ต Application Home Directory กลับสู่ค่าเริ่มต้นที่ระบบตรวจพบ",
+          ? `App folder set to "${trimmed}"`
+          : "App folder reset to the detected location",
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 4000);
@@ -327,8 +327,8 @@ export const Settings: React.FC = () => {
       setStorageInfo(res.storageInfo);
       setSettingsNotice({
         text: nextExempt
-          ? "เปิดการยกเว้นโฟลเดอร์ของตัวเอง (Self Home Dir Exemption) แล้ว — ระบบจะไม่สแกนโฟลเดอร์โปรแกรมและฐานข้อมูลซ้ำ"
-          : "ปิดการยกเว้นโฟลเดอร์ของตัวเองแล้ว (คำเตือน: การสแกนไดรฟ์อาจเข้าถึงโฟลเดอร์ของโปรแกรม)",
+          ? "Arkiv's own folders are now skipped when scanning."
+          : "Arkiv's own folders are no longer skipped. Scanning a whole drive may now catalog Arkiv's data too.",
         type: nextExempt ? "info" : "error",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
@@ -347,7 +347,7 @@ export const Settings: React.FC = () => {
       setStorageInfo(res.storageInfo);
       setNewCustomExemptInput("");
       setSettingsNotice({
-        text: `เพิ่มเส้นทางยกเว้น "${p}" ในรายการป้องกันการสแกนแล้ว`,
+        text: `"${p}" will be skipped when scanning`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 4000);
@@ -362,7 +362,7 @@ export const Settings: React.FC = () => {
       setConfigState(res.config);
       setStorageInfo(res.storageInfo);
       setSettingsNotice({
-        text: `ลบเส้นทางยกเว้น "${p}" ออกจากรายการแล้ว`,
+        text: `"${p}" will be scanned again`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 3000);
@@ -382,13 +382,13 @@ export const Settings: React.FC = () => {
       }
 
       setSettingsNotice({
-        text: `เปิดโฟลเดอร์ของโปรแกรมเรียบร้อยแล้ว: "${resolved}" (คัดลอกเส้นทางลงคลิปบอร์ดแล้ว)`,
+        text: `Opened "${resolved}" (path copied to the clipboard)`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 6000);
     } catch (err) {
       setSettingsNotice({
-        text: `ไม่สามารถเปิดโฟลเดอร์โปรแกรมอัตโนมัติ: ${String(err)}`,
+        text: `Couldn't open the app folder: ${String(err)}`,
         type: "error",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
@@ -406,13 +406,13 @@ export const Settings: React.FC = () => {
       }
 
       setSettingsNotice({
-        text: `เปิดโฟลเดอร์: "${cleanPath}" เรียบร้อยแล้ว`,
+        text: `Opened "${cleanPath}"`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
     } catch (err) {
       setSettingsNotice({
-        text: `ไม่สามารถเปิดโฟลเดอร์ "${cleanPath}": ${String(err)}`,
+        text: `Couldn't open "${cleanPath}": ${String(err)}`,
         type: "error",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
@@ -437,7 +437,7 @@ export const Settings: React.FC = () => {
       const est = await getStorageEstimate();
       if (est) setStorageEstimate(est);
       setSettingsNotice({
-        text: `ตรวจพบและอัปเดตไดรฟ์ในระบบแล้ว ${found.length} ไดรฟ์`,
+        text: `Found ${found.length} drive${found.length === 1 ? "" : "s"}`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 4000);
@@ -467,7 +467,7 @@ export const Settings: React.FC = () => {
         const filesRes = await searchFiles();
         if (filesRes && filesRes.rows) setCatalogFiles(filesRes.rows);
         setSettingsNotice({
-          text: `เชื่อมต่อและทำดัชนีโฟลเดอร์/ไดรฟ์จริง "${dir.name}" สำเร็จ! (${dir.fileCount} ไฟล์, ${formatBytes(dir.totalSize)})`,
+          text: `Added and scanned "${dir.name}": ${dir.fileCount} files, ${formatBytes(dir.totalSize)}`,
           type: "info",
         });
         setTimeout(() => setSettingsNotice(null), 5000);
@@ -500,7 +500,7 @@ export const Settings: React.FC = () => {
     const filesRes = await searchFiles();
     if (filesRes && filesRes.rows) setCatalogFiles(filesRes.rows);
     setSettingsNotice({
-      text: `เชื่อมต่อและนำเข้าโฟลเดอร์จริง "${topDir}" แล้ว! (${res.count} ไฟล์, ${formatBytes(res.totalSize)})`,
+      text: `Added "${topDir}": ${res.count} files, ${formatBytes(res.totalSize)}`,
       type: "info",
     });
     setTimeout(() => setSettingsNotice(null), 5000);
@@ -527,7 +527,7 @@ export const Settings: React.FC = () => {
         const filesRes = await searchFiles();
         if (filesRes && filesRes.rows) setCatalogFiles(filesRes.rows);
         setSettingsNotice({
-          text: `เพิ่ม Catalog Root "${dir.name}" (${dir.path}) สำเร็จ! ตรวจพบ ${dir.fileCount} ไฟล์`,
+          text: `Added folder "${dir.name}" (${dir.path}): ${dir.fileCount} files`,
           type: "info",
         });
         setTimeout(() => setSettingsNotice(null), 4000);
@@ -556,7 +556,7 @@ export const Settings: React.FC = () => {
     const filesRes = await searchFiles();
     if (filesRes && filesRes.rows) setCatalogFiles(filesRes.rows);
     setSettingsNotice({
-      text: `เพิ่ม Catalog Root "${topDir}" (${fileList.length} ไฟล์) สำเร็จ!`,
+      text: `Added folder "${topDir}": ${fileList.length} files`,
       type: "info",
     });
     setTimeout(() => setSettingsNotice(null), 4000);
@@ -573,7 +573,7 @@ export const Settings: React.FC = () => {
       link.click();
       URL.revokeObjectURL(url);
       setSettingsNotice({
-        text: "ส่งออกไฟล์สำรองฐานข้อมูล (JSON Database Backup) สำเร็จเรียบร้อย",
+        text: "Backup saved as a JSON file",
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 4000);
@@ -593,13 +593,13 @@ export const Settings: React.FC = () => {
         if (ok) {
           await loadAll();
           setSettingsNotice({
-            text: "นำเข้าฐานข้อมูลและกู้คืนการตั้งค่า ไดรฟ์ และแท็กเรียบร้อยแล้ว!",
+            text: "Backup restored: catalog, drives, tags and settings",
             type: "info",
           });
           setTimeout(() => setSettingsNotice(null), 5000);
         } else {
           setSettingsNotice({
-            text: "นำเข้าไม่สำเร็จ: รูปแบบไฟล์ JSON ไม่ถูกต้อง",
+            text: "Couldn't restore: that file is not an Arkiv backup",
             type: "error",
           });
         }
@@ -622,13 +622,13 @@ export const Settings: React.FC = () => {
       const updatedDrives = await listDrives();
       setDrives(updatedDrives);
       setSettingsNotice({
-        text: `เชื่อมต่อไดรฟ์ "${label}" (${path}) สำเร็จแล้ว! สามารถกด "+ Add as Catalog Root" เพื่อเริ่มสแกนไฟล์ได้`,
+        text: `Added drive "${label}" (${path}). Click "+ Add as Catalog Root" to scan it.`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 5000);
     } catch (err) {
       setSettingsNotice({
-        text: `เชื่อมต่อไดรฟ์ไม่สำเร็จ: ${errorMessage(err)}`,
+        text: `Couldn't add the drive: ${errorMessage(err)}`,
         type: "error",
       });
     } finally {
@@ -642,7 +642,7 @@ export const Settings: React.FC = () => {
       const updatedDrives = await listDrives();
       setDrives(updatedDrives);
       setSettingsNotice({
-        text: "ถอดการเชื่อมต่อไดรฟ์เรียบร้อยแล้ว",
+        text: "Drive removed from the catalog",
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 3000);
@@ -658,7 +658,7 @@ export const Settings: React.FC = () => {
       const r = await listRoots();
       setRoots(r);
       setSettingsNotice({
-        text: `เพิ่ม "${mountPath}" เข้าสู่ Catalog Roots แล้ว!`,
+        text: `Added "${mountPath}" to the cataloged folders`,
         type: "info",
       });
       setTimeout(() => setSettingsNotice(null), 4000);
@@ -696,7 +696,7 @@ export const Settings: React.FC = () => {
     const count = tags.filter((t) => (t.category || "").trim() === catToDelete).length;
     if (count > 0) {
       setSettingsNotice({
-        text: `ไม่สามารถลบหมวดหมู่ "${catToDelete}" ได้ เนื่องจากยังมีแท็กอยู่ ${count} รายการ — ต้องลบแท็กข้างในออกให้หมดก่อน`,
+        text: `Can't delete "${catToDelete}": it still has ${count} tag${count === 1 ? "" : "s"}. Delete them or move them to another category first.`,
         type: "error",
       });
       return;
@@ -713,7 +713,7 @@ export const Settings: React.FC = () => {
       setActiveTagCategory("ALL");
     }
     setSettingsNotice({
-      text: `ลบหมวดหมู่ "${catToDelete}" เรียบร้อยแล้ว`,
+      text: `Deleted category "${catToDelete}"`,
       type: "info",
     });
     setTimeout(() => {
@@ -861,7 +861,7 @@ export const Settings: React.FC = () => {
 
       if (ids.length === 0) {
         setSettingsNotice({
-          text: "ไม่มีไฟล์ในแคตตาล็อกให้จัดระเบียบ กรุณาสแกนหรือเลือกโฟลเดอร์ใน Catalog Roots ด้านบนก่อน",
+          text: "There are no cataloged files to organize yet. Add and scan a folder first.",
           type: "error",
         });
         setTimeout(() => setSettingsNotice(null), 4500);
@@ -976,10 +976,10 @@ export const Settings: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <Sliders className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-base font-semibold text-neutral-100">Settings & System Management</h2>
+            <h2 className="text-base font-semibold text-neutral-100">Settings</h2>
           </div>
           <p className="text-xs text-neutral-400 mt-0.5">
-            Drives, mount points, catalog roots, categorized taxonomies, automated organizer & encrypted archives
+            Drives and folders, tags, sorting, archives and preferences
           </p>
         </div>
 
@@ -1060,7 +1060,7 @@ export const Settings: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <RefreshCw className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
             <span>
-              กำลังสแกนและจัดทำแคตตาล็อก: <strong className="text-white font-mono">{indexingProgress.current}</strong> ({indexingProgress.done} ไฟล์, {formatBytes(indexingProgress.bytesDone)})
+              Scanning <strong className="text-white font-mono">{indexingProgress.current}</strong> ({indexingProgress.done} files, {formatBytes(indexingProgress.bytesDone)})
             </span>
           </div>
           <span className="font-mono text-[10px] uppercase tracking-wider bg-emerald-900/80 px-2 py-0.5 rounded text-emerald-300">
@@ -1106,16 +1106,16 @@ export const Settings: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[11px] font-medium uppercase tracking-wider">Self Protection</span>
+            <span className="text-[11px] font-medium uppercase tracking-wider">Scan protection</span>
             <ShieldCheck className={`w-3.5 h-3.5 ${config.exemptSelfHomeDir !== false ? "text-emerald-400" : "text-amber-500"}`} />
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-sm font-semibold text-neutral-100">
-              {config.exemptSelfHomeDir !== false ? "Self-Exempt: ON" : "Exemption: OFF"}
+              {config.exemptSelfHomeDir !== false ? "Arkiv's folders skipped" : "Not skipping Arkiv's folders"}
             </span>
           </div>
           <div className="text-[11px] text-neutral-500 truncate mt-0.5">
-            {storageInfo ? `${storageInfo.exemptedPaths.length} paths protected` : "Scanning protection"}
+            {storageInfo ? `${storageInfo.exemptedPaths.length} paths skipped when scanning` : "Folders skipped when scanning"}
           </div>
         </button>
 
@@ -1153,7 +1153,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[11px] font-medium uppercase tracking-wider">Catalog Roots</span>
+            <span className="text-[11px] font-medium uppercase tracking-wider">Cataloged folders</span>
             <FolderTree className={`w-3.5 h-3.5 ${activeTab === "drives" ? "text-emerald-400" : "text-neutral-500"}`} />
           </div>
           <div className="mt-1 flex items-baseline gap-2">
@@ -1167,7 +1167,7 @@ export const Settings: React.FC = () => {
       </div>
 
       {/* Sub-Navigation Tabs */}
-      <div className="flex items-center gap-1.5 p-1 bg-neutral-900/90 border border-neutral-800 rounded-xl overflow-x-auto shrink-0 sticky top-0 z-20 backdrop-blur-sm">
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-neutral-900/90 border border-neutral-800 rounded-xl shrink-0 sticky top-0 z-20 backdrop-blur-sm">
         <button
           type="button"
           id="settings-tab-storage"
@@ -1179,7 +1179,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <Usb className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Storage & USB Portable</span>
+          <span>Storage</span>
           {config.portable && (
             <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">
               Portable
@@ -1198,7 +1198,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Drives & Roots</span>
+          <span>Drives & folders</span>
           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-neutral-800 text-neutral-400">
             {drives.length + roots.length}
           </span>
@@ -1215,7 +1215,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <TagIcon className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Tags & Taxonomies</span>
+          <span>Tags</span>
           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-neutral-800 text-neutral-400">
             {tags.length}
           </span>
@@ -1232,7 +1232,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <FolderTree className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Organizer & Trash</span>
+          <span>Sort & trash</span>
         </button>
 
         <button
@@ -1246,7 +1246,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <Archive className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Encrypted Archive</span>
+          <span>Archives</span>
         </button>
 
         <button
@@ -1260,7 +1260,7 @@ export const Settings: React.FC = () => {
           }`}
         >
           <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Preferences & History</span>
+          <span>Preferences & history</span>
           {batches.filter((b) => !b.undone).length > 0 && (
             <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-amber-950 text-amber-300 border border-amber-800">
               {batches.filter((b) => !b.undone).length} undo
@@ -1280,7 +1280,7 @@ export const Settings: React.FC = () => {
           title="Show all sections together"
         >
           <Layers className="w-3.5 h-3.5" />
-          <span>All Views</span>
+          <span>Show all</span>
         </button>
       </div>
 
@@ -1297,10 +1297,10 @@ export const Settings: React.FC = () => {
                 <Usb className="w-4 h-4 text-emerald-400" />
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
-                    Local Storage Location & USB Portability (ตำแหน่งจัดเก็บข้อมูลและโหมดพกพาบน USB)
+                    Data folder & portable mode
                   </h3>
                   <p className="text-[11px] text-neutral-400">
-                    กำหนดตำแหน่งโฟลเดอร์สำหรับจัดเก็บฐานข้อมูล SQLite, แคชดัชนี และรูปขนาดย่อ พร้อมโหมด Portable สำหรับทำงานบน Flash Drive หรือ External SSD
+                    Where Arkiv keeps its catalog, settings and thumbnails. Portable mode keeps everything next to the app, for running from a USB drive.
                   </p>
                 </div>
               </div>
@@ -1355,7 +1355,7 @@ export const Settings: React.FC = () => {
                   <ExternalLink className="w-3 h-3 text-neutral-500 group-hover:text-emerald-400 shrink-0" />
                 </button>
                 <div className="flex items-center justify-between text-[11px] text-neutral-500 pt-0.5">
-                  <span className="truncate">{storageInfo?.storageExists ? "โฟลเดอร์มีอยู่จริงบนระบบ" : "จะสร้างขึ้นอัตโนมัติเมื่อเริ่มบันทึกข้อมูล"}</span>
+                  <span className="truncate">{storageInfo?.storageExists ? "Folder exists" : "Created automatically on first save"}</span>
                   <button
                     type="button"
                     onClick={() => handleOpenDirectory(storageInfo?.resolvedStoragePath || config.dataDir)}
@@ -1381,7 +1381,7 @@ export const Settings: React.FC = () => {
                   {config.portable ? "Isolated on External Drive" : "Standard Application Directory"}
                 </div>
                 <div className="text-[11px] text-neutral-500">
-                  {config.portable ? "ไฟล์ตั้งค่า portable.txt ทำงานสมบูรณ์" : "จัดเก็บตามโฟลเดอร์โปรแกรมบนเครื่อง"}
+                  {config.portable ? "Portable: data stays next to the app" : "Stored in this computer's app data folder"}
                 </div>
               </div>
 
@@ -1410,7 +1410,7 @@ export const Settings: React.FC = () => {
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-neutral-200 flex items-center gap-1.5">
                   <FolderCog className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Choose Custom Local Storage Directory (เลือกหรือระบุโฟลเดอร์สำหรับจัดเก็บข้อมูล)</span>
+                  <span>Choose a different data folder</span>
                 </label>
               </div>
 
@@ -1516,7 +1516,7 @@ export const Settings: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Usb className="w-4 h-4 text-emerald-400" />
                   <span className="text-xs font-semibold text-neutral-100">
-                    Enable Portable USB Mode (เปิดใช้งานโหมดพกพาบนแฟลชไดรฟ์)
+                    Portable mode
                   </span>
                   {config.portable && (
                     <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono">
@@ -1525,7 +1525,7 @@ export const Settings: React.FC = () => {
                   )}
                 </div>
                 <p className="text-[11px] text-neutral-400 leading-relaxed">
-                  เมื่อเปิดโหมดนี้ การตั้งค่าทั้งหมด (<code className="font-mono text-neutral-300">arkiv_config.json</code>), ฐานข้อมูลแคตตาล็อก และรูปขนาดย่อจะถูกเก็บไว้บนไดรฟ์ USB โดยตรง ทำให้คุณสามารถถอด Flash Drive ไปเสียบเปิดใช้งานบนเครื่องอื่นได้ทันทีโดยไม่ทิ้งไฟล์ตกค้างในเครื่องโฮสต์
+                  Settings (<code className="font-mono text-neutral-300">arkiv_config.json</code>), the catalog and thumbnails are kept in a <code className="font-mono text-neutral-300">data</code> folder next to the app. Unplug the USB drive and carry on on another computer; nothing is left behind on this one.
                 </p>
               </div>
 
@@ -1554,10 +1554,10 @@ export const Settings: React.FC = () => {
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
-                    Home Directory Protection & Scan Exemption (การยกเว้นโฟลเดอร์ของตัวเองเพื่อป้องกันการสแกนซ้ำ)
+                    Folders skipped when scanning
                   </h3>
                   <p className="text-[11px] text-neutral-400">
-                    ยกเว้นโฟลเดอร์โปรแกรมของ Arkiv, ฐานข้อมูล และแคช ไม่ให้ถูกสแกนซ้ำเมื่อสแกนทั้งไดรฟ์หรือโฟลเดอร์หลัก
+                    Keep Arkiv's own files, and anything else you list here, out of the catalog when scanning a whole drive.
                   </p>
                 </div>
               </div>
@@ -1579,11 +1579,11 @@ export const Settings: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <FolderLock className="w-4 h-4 text-emerald-400" />
                   <span className="text-xs font-semibold text-neutral-100">
-                    Exempt Arkiv Home Directory and Storage from Scans (ยกเว้นโฟลเดอร์โปรแกรมและฐานข้อมูลอัตโนมัติ)
+                    Skip Arkiv's own folders
                   </span>
                 </div>
                 <p className="text-[11px] text-neutral-400 leading-relaxed">
-                  สำคัญมากสำหรับการใช้งานบน USB: เมื่อคุณนำ Arkiv ใส่ใน Flash Drive และทำการสแกนทั้งไดรฟ์ (เช่น ไดรฟ์ <code className="text-neutral-300 font-mono">E:\</code>) Arkiv จะข้ามโฟลเดอร์ของตัวเอง ฐานข้อมูล SQLite และแคชรูป เพื่อป้องกันการวนลูปสแกนตัวเอง และไม่ทำให้ฐานข้อมูลแคตตาล็อกปนเปื้อน
+                  Recommended, especially on a USB drive: when you scan the whole drive (e.g. <code className="text-neutral-300 font-mono">E:\</code>), Arkiv skips its app folder, catalog and thumbnail cache instead of cataloging itself.
                 </p>
               </div>
 
@@ -1609,7 +1609,7 @@ export const Settings: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-neutral-300 font-medium">
                   <Folder className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Detected Application Home Directory (โฟลเดอร์ที่ตั้งของโปรแกรม):</span>
+                  <span>App folder (detected):</span>
                 </div>
                 <span className="text-[10px] text-neutral-500 font-mono">Auto-detected from runtime</span>
               </div>
@@ -1649,7 +1649,7 @@ export const Settings: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-neutral-400">
                 <span>
-                  หากต้องการระบุโฟลเดอร์ Home ด้วยตนเอง (Override Home Dir):
+                  Use a different app folder:
                 </span>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -1690,7 +1690,7 @@ export const Settings: React.FC = () => {
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-neutral-300 flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Active Exempted Paths (รายการเส้นทางที่ได้รับการยกเว้นจากการสแกน):</span>
+                  <span>Skipped when scanning:</span>
                 </span>
                 <span className="text-[11px] text-neutral-400 font-mono">
                   {storageInfo ? storageInfo.exemptedPaths.length : 0} items
@@ -1767,7 +1767,7 @@ export const Settings: React.FC = () => {
             {/* Add Custom Exemption Input Form */}
             <form onSubmit={handleAddCustomExemption} className="space-y-2 pt-2 border-t border-neutral-800/80">
               <label className="text-xs font-medium text-neutral-300 block">
-                Add Custom Exemption Rule (เพิ่มโฟลเดอร์หรือชื่อที่ไม่ต้องการให้สแกน)
+                Skip another folder or name
               </label>
               <div className="flex gap-2">
                 <input
@@ -1824,10 +1824,10 @@ export const Settings: React.FC = () => {
             <HardDrive className="w-4 h-4 text-emerald-400" />
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
-                Storage Drives & Mount Points (การเลือกและเชื่อมต่อไดรฟ์จริง)
+                Drives
               </h3>
               <p className="text-[11px] text-neutral-400">
-                เลือกและเชื่อมต่อไดรฟ์จริงของเครื่อง (Internal Storage, External USB SSD, Flash Drive) เพื่อนำเข้าสู่ระบบแคตตาล็อก
+                Internal disks, external SSDs and USB sticks whose files you want in the catalog.
               </p>
             </div>
           </div>
@@ -1860,16 +1860,16 @@ export const Settings: React.FC = () => {
         <div className="p-3 rounded-lg bg-neutral-950/60 border border-neutral-800/80 text-[11px] space-y-1.5 text-neutral-400 leading-relaxed">
           <div className="flex items-center gap-1.5 text-neutral-200 font-medium">
             <Info className="w-3.5 h-3.5 text-emerald-400" />
-            <span>วิธีเชื่อมต่อ Drive จริง และนำเข้า Catalog:</span>
+            <span>How to add a drive:</span>
           </div>
           <p>
-            1. กดปุ่ม <span className="text-emerald-400 font-medium">Browse Folder/Drive from PC</span> เพื่อเปิดหน้าต่างเลือกโฟลเดอร์หรือไดรฟ์จริงจากระบบของคุณ (เช่น แฟลชไดรฟ์, External SSD หรือโฟลเดอร์งานในเครื่อง)
+            1. Click <span className="text-emerald-400 font-medium">Browse Folder/Drive from PC</span> and pick a drive or folder (a USB stick, an external SSD or a folder on this computer).
           </p>
           <p>
-            2. หรือพิมพ์ Mount Path จากระบบปฏิบัติการโดยตรง (เช่น <code className="text-neutral-300 font-mono">D:\</code>, <code className="text-neutral-300 font-mono">/Volumes/SSD</code>, <code className="text-neutral-300 font-mono">/mnt/storage</code>) แล้วกด <span className="text-neutral-200 font-medium">Mount Drive</span>
+            2. Or type its path (for example <code className="text-neutral-300 font-mono">D:\</code>, <code className="text-neutral-300 font-mono">/Volumes/SSD</code>, <code className="text-neutral-300 font-mono">/mnt/storage</code>) and click <span className="text-neutral-200 font-medium">Mount Drive</span>.
           </p>
           <p>
-            3. หลังจากไดรฟ์แสดงในรายการ สามารถกด <span className="text-emerald-400 font-medium">+ Add as Catalog Root</span> เพื่อให้ Arkiv เริ่มสแกนและจัดทำดัชนีค้นหาไฟล์
+            3. When the drive appears in the list, click <span className="text-emerald-400 font-medium">+ Add as Catalog Root</span> to scan its files.
           </p>
         </div>
 
@@ -1890,9 +1890,9 @@ export const Settings: React.FC = () => {
                 <HardDrive className="w-5 h-5 text-neutral-500" />
               </div>
               <div className="space-y-1">
-                <p className="text-xs font-medium text-neutral-200">ยังไม่มีไดรฟ์หรือโฟลเดอร์ที่เชื่อมต่อไว้ (No storage volumes mounted)</p>
+                <p className="text-xs font-medium text-neutral-200">No drives added yet</p>
                 <p className="text-[11px] text-neutral-400 max-w-md mx-auto">
-                  เลือกโฟลเดอร์หรือไดรฟ์จริงจากเครื่องคอมพิวเตอร์ของคุณเพื่อเริ่มต้นจัดเก็บและจัดการไฟล์ในแคตตาล็อก
+                  Pick a drive or folder on this computer to start cataloging its files.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1902,7 +1902,7 @@ export const Settings: React.FC = () => {
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer transition-colors"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  <span>เลือกโฟลเดอร์หรือไดรฟ์จากเครื่อง (Browse Folder on PC)</span>
+                  <span>Browse for a folder or drive</span>
                 </button>
                 <button
                   type="button"
@@ -2014,7 +2014,7 @@ export const Settings: React.FC = () => {
                   <span>Browse & Mount Real Folder or Drive from PC</span>
                 </div>
                 <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">
-                  เลือกโฟลเดอร์หรือไดรฟ์จริงจากเครื่องคอมพิวเตอร์ของคุณ (Local Drive / Flash Drive / External SSD) เพื่อเชื่อมต่อและอ่านไฟล์จริงเข้าสู่แคตตาล็อกทันที
+                  Pick a drive or folder on this computer (internal disk, USB stick, external SSD) and its files are cataloged right away.
                 </p>
               </div>
 
@@ -2025,7 +2025,7 @@ export const Settings: React.FC = () => {
                   className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
                 >
                   <HardDriveDownload className="w-4 h-4" />
-                  <span>เลือกโฟลเดอร์หรือไดรฟ์จริงจากเครื่อง (Select Local Folder/Drive)</span>
+                  <span>Browse for a folder or drive</span>
                 </button>
               </div>
             </div>
@@ -2036,7 +2036,7 @@ export const Settings: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-medium text-neutral-200">
                     <Database className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Device Storage Quota (ความจุจริงของเครื่อง)</span>
+                    <span>Space on this device</span>
                   </div>
                   <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/80">
                     Hardware API Active
@@ -2091,7 +2091,7 @@ export const Settings: React.FC = () => {
           <div className="p-3 rounded-lg bg-neutral-950/40 border border-neutral-800/70 space-y-2">
             <div className="text-xs font-medium text-neutral-300 flex items-center gap-1.5">
               <Usb className="w-3.5 h-3.5 text-neutral-400" />
-              <span>Or Mount by OS Path (หรือระบุพาธของไดรฟ์โดยตรง):</span>
+              <span>Or type a drive path:</span>
             </div>
             <form onSubmit={handleMountCustomDrive} className="flex flex-wrap gap-2 items-center">
               <input
@@ -2129,10 +2129,10 @@ export const Settings: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Cataloged Root Folders (โฟลเดอร์หลักในแคตตาล็อก)
+              Cataloged folders
             </h3>
             <p className="text-[11px] text-neutral-400">
-              โฟลเดอร์ที่ Arkiv เฝ้าติดตาม ทำแฮชไฟล์ และค้นหาไฟล์ซ้ำ
+              Folders Arkiv scans, checks for changes and searches for duplicates.
             </p>
           </div>
         </div>
@@ -2165,7 +2165,7 @@ export const Settings: React.FC = () => {
         <div className="divide-y divide-neutral-800/80 font-mono text-xs">
           {roots.length === 0 ? (
             <div className="py-4 text-center text-xs text-neutral-500 font-sans">
-              ยังไม่มี Catalog Root — กรุณากดเลือกจาก Storage Volumes ด้านบน หรือกรอกพาธโฟลเดอร์เพื่อเริ่มต้น
+              No folders yet. Add one from a drive above, or type a folder path.
             </div>
           ) : (
             roots.map((r) => (
@@ -2401,12 +2401,12 @@ export const Settings: React.FC = () => {
                     <span className="text-[10px] font-mono opacity-80">({count})</span>
                     {cat !== "ALL" && cat !== "" && (
                       count > 0 ? (
-                        <span title={`หมวดหมู่ "${cat}" มีแท็กอยู่ ${count} รายการ (ไม่สามารถลบได้)`} className="inline-flex items-center">
+                        <span title={`"${cat}" has ${count} tag${count === 1 ? "" : "s"}; delete or move them first`} className="inline-flex items-center">
                           <Lock className="w-2.5 h-2.5 text-neutral-500 shrink-0" />
                         </span>
                       ) : (
                         <span
-                          title={`ลบหมวดหมู่ "${cat}" (ไม่มีแท็กข้างใน)`}
+                          title={`Delete category "${cat}" (it has no tags)`}
                           className="inline-flex items-center hover:opacity-100 opacity-75"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2448,10 +2448,10 @@ export const Settings: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs">
               <div className="flex items-center gap-2">
                 <span className="text-neutral-300 font-medium">
-                  หมวดหมู่: <span className="text-emerald-400 font-semibold">"{activeTagCategory}"</span>
+                  Category: <span className="text-emerald-400 font-semibold">"{activeTagCategory}"</span>
                 </span>
                 <span className="text-[11px] text-neutral-400">
-                  (มี {tags.filter((t) => (t.category || "").trim() === activeTagCategory).length} แท็กที่จัดอยู่ในหมวดนี้)
+                  ({tags.filter((t) => (t.category || "").trim() === activeTagCategory).length} tags)
                 </span>
               </div>
 
@@ -2459,11 +2459,11 @@ export const Settings: React.FC = () => {
                 {tags.filter((t) => (t.category || "").trim() === activeTagCategory).length > 0 ? (
                   <div
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-950/40 border border-amber-800/60 text-amber-300 text-[11px]"
-                    title="ต้องลบแท็กข้างในออกให้หมดก่อนจึงจะลบหมวดหมู่นี้ได้"
+                    title="Delete or move this category's tags first"
                   >
                     <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span>
-                      ต้องลบแท็กข้างใน ({tags.filter((t) => (t.category || "").trim() === activeTagCategory).length}) ให้หมดก่อน จึงจะลบหมวดหมู่ได้
+                      Move or delete its {tags.filter((t) => (t.category || "").trim() === activeTagCategory).length} tags before deleting the category
                     </span>
                   </div>
                 ) : (
@@ -2473,7 +2473,7 @@ export const Settings: React.FC = () => {
                     className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-red-950/60 hover:bg-red-900 border border-red-800 text-red-300 text-xs font-medium cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>ลบหมวดหมู่ "{activeTagCategory}"</span>
+                    <span>Delete category "{activeTagCategory}"</span>
                   </button>
                 )}
               </div>
@@ -2606,7 +2606,7 @@ export const Settings: React.FC = () => {
             <Archive className="w-4 h-4 text-emerald-400" />
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
-                Encrypted Archive Engine (ระบบบีบอัดและสำรองไฟล์ .arkiv)
+                Encrypted archives (.arkiv)
               </h3>
               <p className="text-[11px] text-neutral-400">
                 ARKIV1 container · tar + zstd level 10 + AES-256-GCM authenticated chunks · Argon2id key derivation
@@ -2619,26 +2619,26 @@ export const Settings: React.FC = () => {
         <div className="p-3 rounded-lg bg-neutral-950/60 border border-neutral-800/80 text-[11px] space-y-1.5 text-neutral-400 leading-relaxed">
           <div className="flex items-center gap-1.5 text-neutral-200 font-medium">
             <Info className="w-3.5 h-3.5 text-emerald-400" />
-            <span>วิธีใช้งานระบบ Archive (บีบอัด/สำรองไฟล์):</span>
+            <span>How archives work:</span>
           </div>
           <p>
-            • <strong className="text-neutral-300">สร้างไฟล์ (.arkiv):</strong> ป้อนหมายเลข ID ของไฟล์ที่ต้องการ (เช่น 1, 2 หรือกดปุ่มตัวช่วย) กำหนดที่อยู่ไฟล์ปลายทาง เช่น <code className="text-neutral-300 font-mono">data/backup.arkiv</code> และตั้งรหัสผ่านสำหรับเข้ารหัส (หากไม่ใส่จะเป็นการบีบอัดแบบไม่ตั้งรหัส)
+            • <strong className="text-neutral-300">Create:</strong> choose the files, where to save the archive (e.g. <code className="text-neutral-300 font-mono">data/backup.arkiv</code>) and a password. Without a password the archive is compressed but not encrypted.
           </p>
           <p>
-            • <strong className="text-neutral-300">แตกไฟล์ (.arkiv):</strong> ระบุที่อยู่ไฟล์ <code className="text-neutral-300 font-mono">.arkiv</code> และโฟลเดอร์ปลายทางที่ต้องการนำไฟล์ออกมา พร้อมรหัสผ่านที่ตั้งไว้
+            • <strong className="text-neutral-300">Extract:</strong> give the <code className="text-neutral-300 font-mono">.arkiv</code> file, the folder to extract into, and its password.
           </p>
         </div>
 
         {/* Create Archive */}
         <div className="space-y-3">
           <div className="text-xs font-medium text-neutral-200 flex items-center justify-between">
-            <span>1. Create Archive (สร้างไฟล์สำรองข้อมูลที่เข้ารหัส)</span>
+            <span>1. Create an archive</span>
             <span className="text-[10px] text-neutral-500 font-mono">Stream: tar → zstd → AES-256-GCM</span>
           </div>
 
           {/* Real File Selection Mode */}
           <div className="flex items-center justify-between text-xs bg-neutral-950/60 p-2 rounded-lg border border-neutral-800">
-            <span className="text-neutral-300 font-medium">ไฟล์ที่จะนำมาสร้าง Archive:</span>
+            <span className="text-neutral-300 font-medium">Files to include:</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -2669,7 +2669,7 @@ export const Settings: React.FC = () => {
             <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800 max-h-40 overflow-y-auto space-y-1.5">
               {catalogFiles.length === 0 ? (
                 <p className="text-xs text-neutral-500 text-center py-2">
-                  ยังไม่มีไฟล์ในแคตตาล็อก กรุณาสแกนหรือเลือกโฟลเดอร์ใน Catalog Roots ก่อน
+                  No cataloged files yet. Add and scan a folder first.
                 </p>
               ) : (
                 catalogFiles.map((f) => {
@@ -2701,7 +2701,7 @@ export const Settings: React.FC = () => {
           <form onSubmit={handleCreateArchive} className="space-y-2">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Output Path (ที่อยู่ไฟล์ .arkiv ปลายทาง)</label>
+                <label className="text-[11px] text-neutral-400 block mb-1">Save archive as</label>
                 <input
                   type="text"
                   value={createOutPath}
@@ -2711,7 +2711,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Encryption Password (รหัสผ่านป้องกัน)</label>
+                <label className="text-[11px] text-neutral-400 block mb-1">Password (optional)</label>
                 <input
                   type="password"
                   value={createPassword}
@@ -2725,8 +2725,8 @@ export const Settings: React.FC = () => {
             <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-neutral-400">
                 {archiveSelectionMode === "all"
-                  ? `จะทำการเข้ารหัสและบีบอัดไฟล์ทั้งหมดในแคตตาล็อก (${catalogFiles.length} ไฟล์)`
-                  : `เลือกไว้ ${selectedArchiveFileIds.length} ไฟล์`}
+                  ? `All ${catalogFiles.length} cataloged files will be archived`
+                  : `${selectedArchiveFileIds.length} files selected`}
               </span>
               <button
                 type="submit"
@@ -2750,13 +2750,13 @@ export const Settings: React.FC = () => {
         {/* Extract Archive */}
         <div className="space-y-3 pt-3 border-t border-neutral-800/80">
           <div className="text-xs font-medium text-neutral-200 flex items-center justify-between">
-            <span>2. Extract Archive (แตกไฟล์ออกจากไฟล์สำรอง)</span>
+            <span>2. Extract an archive</span>
             <span className="text-[10px] text-neutral-500 font-mono">Atomic write to &lt;dest&gt;.tmp</span>
           </div>
           <form onSubmit={handleExtractArchive} className="space-y-2">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Archive Path (ที่อยู่ไฟล์ .arkiv)</label>
+                <label className="text-[11px] text-neutral-400 block mb-1">Archive file (.arkiv)</label>
                 <input
                   type="text"
                   value={archivePath}
@@ -2766,7 +2766,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Destination Directory (โฟลเดอร์นำไฟล์ออก)</label>
+                <label className="text-[11px] text-neutral-400 block mb-1">Extract into folder</label>
                 <input
                   type="text"
                   value={extractDest}
@@ -2776,7 +2776,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Decryption Password (รหัสผ่าน)</label>
+                <label className="text-[11px] text-neutral-400 block mb-1">Password</label>
                 <input
                   type="password"
                   value={extractPassword}
@@ -2789,7 +2789,7 @@ export const Settings: React.FC = () => {
 
             {/* Quick Helpers */}
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400 pt-1">
-              <span>ตัวช่วยกรอก:</span>
+              <span>Quick fill:</span>
               <button
                 type="button"
                 onClick={() => setArchivePath(createOutPath || "data/archives/backup.arkiv")}
@@ -2836,10 +2836,10 @@ export const Settings: React.FC = () => {
             <FolderTree className="w-4 h-4 text-emerald-400" />
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
-                File Organizer (ระบบจัดหมวดหมู่และแยกไฟล์อัตโนมัติ)
+                Sort files into folders
               </h3>
               <p className="text-[11px] text-neutral-400">
-                จัดระเบียบไฟล์เข้าโครงสร้างโฟลเดอร์ตามประเภท, วันที่ หรือนามสกุล พร้อมระบบ Dry-Run จำลองผลก่อนย้ายจริง
+                Move files into folders by type, date or extension. You see a preview first; nothing moves until you confirm.
               </p>
             </div>
           </div>
@@ -2852,26 +2852,26 @@ export const Settings: React.FC = () => {
         <div className="p-3 rounded-lg bg-neutral-950/60 border border-neutral-800/80 text-[11px] space-y-1.5 text-neutral-400 leading-relaxed">
           <div className="flex items-center gap-1.5 text-neutral-200 font-medium">
             <Info className="w-3.5 h-3.5 text-emerald-400" />
-            <span>วิธีใช้งานระบบ File Organizer:</span>
+            <span>How it works:</span>
           </div>
           <p>
-            1. เลือกโหมดจัดระเบียบ: <strong className="text-neutral-300">ByKind</strong> (แยกตามประเภท เช่น รูปภาพ, เอกสาร, วิดีโอ), <strong className="text-neutral-300">ByDate</strong> (แยกโฟลเดอร์ตามปี-เดือน YYYY-MM), หรือ <strong className="text-neutral-300">ByExt</strong> (แยกตามนามสกุล .jpg, .pdf)
+            1. Choose how to sort: <strong className="text-neutral-300">By kind</strong> (Images, Documents, Videos…), <strong className="text-neutral-300">By date</strong> (one folder per month, YYYY-MM) or <strong className="text-neutral-300">By extension</strong> (.jpg, .pdf…).
           </p>
           <p>
-            2. ระบุโฟลเดอร์ปลายทางที่ต้องการให้ย้ายไฟล์ไปรวมไว้ (เช่น <code className="text-neutral-300 font-mono">data/organized</code>)
+            2. Choose the folder to sort into (e.g. <code className="text-neutral-300 font-mono">data/organized</code>).
           </p>
           <p>
-            3. กดปุ่ม <span className="text-emerald-400 font-medium">Plan (Dry-Run Preview)</span> — ระบบจะแสดงผลการจำลองย้ายไฟล์ให้ตรวจทานโดย <em>ไม่แตะต้องไฟล์จริง</em>
+            3. Click <span className="text-emerald-400 font-medium">Plan (Dry-Run Preview)</span> to see where every file would go. <em>Nothing is moved yet.</em>
           </p>
           <p>
-            4. หากผลการจำลองถูกต้อง ให้กด <span className="text-emerald-400 font-medium">Apply Organization</span> เพื่อดำเนินการย้ายไฟล์จริง (และสามารถกดปุ่ม Undo ย้อนกลับได้ที่ประวัติด้านล่าง)
+            4. If it looks right, click <span className="text-emerald-400 font-medium">Apply Organization</span>. You can undo it from the history below.
           </p>
         </div>
 
         {/* Mode Selector */}
         <div className="space-y-2">
           <label className="text-xs font-medium text-neutral-300">
-            Organization Mode (เลือกรูปแบบการจัดระเบียบ)
+            Sort by
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
@@ -2959,7 +2959,7 @@ export const Settings: React.FC = () => {
         {/* Real File Selection for Organization */}
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-neutral-300">Target Files to Organize (ไฟล์ที่ต้องการจัดระเบียบ):</span>
+            <span className="font-medium text-neutral-300">Files to sort:</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -2990,7 +2990,7 @@ export const Settings: React.FC = () => {
             <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800 max-h-40 overflow-y-auto space-y-1.5">
               {catalogFiles.length === 0 ? (
                 <p className="text-xs text-neutral-500 text-center py-2">
-                  ยังไม่มีไฟล์ในแคตตาล็อก กรุณาสแกนหรือเลือกโฟลเดอร์ใน Catalog Roots ก่อน
+                  No cataloged files yet. Add and scan a folder first.
                 </p>
               ) : (
                 catalogFiles.map((f) => {
@@ -3023,7 +3023,7 @@ export const Settings: React.FC = () => {
         {/* Destination Path & Plan Controls */}
         <div className="space-y-2">
           <label className="text-xs font-medium text-neutral-300">
-            Target Destination Directory (โฟลเดอร์ผลลัพธ์ปลายทาง)
+            Sort into folder
           </label>
           <div className="flex gap-2">
             <input
@@ -3156,10 +3156,10 @@ export const Settings: React.FC = () => {
             <div>
               <div className="text-xs font-medium text-neutral-200 flex items-center gap-1.5">
                 <Trash2 className="w-3.5 h-3.5 text-red-400" />
-                <span>Safe Trash System (ถังขยะปลอดภัยกู้คืนได้)</span>
+                <span>Safe trash</span>
               </div>
               <div className="text-[11px] text-neutral-400">
-                ย้ายไฟล์ไปเก็บที่ <code className="font-mono text-emerald-400">data/trash/&lt;timestamp&gt;/</code> โดยไม่ลบถาวร และบันทึกรหัส Batch เพื่อให้กดยกเลิก (Undo) กู้คืนกลับมาได้ทันที
+                Trashed files are moved aside (to <code className="font-mono text-emerald-400">.arkiv_trash</code> on the same drive), never deleted, and can be put back with Undo.
               </div>
             </div>
           </div>
@@ -3167,9 +3167,9 @@ export const Settings: React.FC = () => {
           {/* Interactive Catalog File Selection for Trashing */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-neutral-300">เลือกไฟล์จากแคตตาล็อกเพื่อย้ายไปถังขยะ:</span>
+              <span className="text-neutral-300">Choose files to move to the trash:</span>
               <span className="text-[11px] text-neutral-400">
-                เลือกไว้ {selectedTrashFileIds.length} ไฟล์
+                {selectedTrashFileIds.length} selected
               </span>
             </div>
 
@@ -3247,10 +3247,10 @@ export const Settings: React.FC = () => {
             <div className="border-b border-neutral-800/80 pb-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
                 <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Application Preferences & Data Backup (การตั้งค่าทั่วไปและสำรองฐานข้อมูล)</span>
+                <span>Preferences & backup</span>
               </h3>
               <p className="text-[11px] text-neutral-400 mt-0.5">
-                ปรับแต่งธีมการแสดงผล, สแกนอัตโนมัติเมื่อเชื่อมต่ออุปกรณ์ และสำรองฐานข้อมูลระบบ
+                Theme, automatic scanning, and a backup of your catalog.
               </p>
             </div>
 
@@ -3258,7 +3258,7 @@ export const Settings: React.FC = () => {
               <div>
                 <div className="text-xs font-medium text-neutral-200">Theme Mode</div>
                 <div className="text-[11px] text-neutral-400">
-                  สลับชุดสีธีมของโปรแกรม (Dark Mode / Light Mode)
+                  Dark or light colors (shortcut: T)
                 </div>
               </div>
               <button
@@ -3285,7 +3285,7 @@ export const Settings: React.FC = () => {
               <div>
                 <div className="text-xs font-medium text-neutral-200">Auto Scan on Mount</div>
                 <div className="text-[11px] text-neutral-400">
-                  สแกนและสร้างดัชนีไฟล์อัตโนมัติทันทีเมื่อเสียบไดรฟ์หรือ External Storage เข้าสู่เครื่อง
+                  Scan a drive automatically when it is plugged in.
                 </div>
               </div>
               <button
@@ -3308,7 +3308,7 @@ export const Settings: React.FC = () => {
               <div>
                 <div className="text-xs font-medium text-neutral-200">Catalog Database Backup & Restore</div>
                 <div className="text-[11px] text-neutral-400">
-                  สำรองหรือนำเข้าฐานข้อมูลแคตตาล็อกไฟล์ทั้งหมดเป็นไฟล์ JSON เพื่อกู้คืนบนเครื่องอื่น
+                  Save the whole catalog as a JSON file, or restore one (e.g. on another computer).
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -3337,16 +3337,16 @@ export const Settings: React.FC = () => {
             <div className="border-b border-neutral-800/80 pb-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
                 <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Batch Action History & Undo (ประวัติการทำงานและการกู้คืน)</span>
+                <span>History & undo</span>
               </h3>
               <p className="text-[11px] text-neutral-400 mt-0.5">
-                บันทึกประวัติการย้ายและจัดระเบียบไฟล์ทุกครั้ง หากต้องการยกเลิกการเปลี่ยนแปลง สามารถกดปุ่ม Undo เพื่อย้ายไฟล์ทุกไฟล์ในชุดนั้นกลับคืนที่เดิมทันที
+                Every move, sort, rename and trash is recorded here. Undo puts all files of that action back where they were.
               </p>
             </div>
 
             {batches.length === 0 ? (
               <div className="text-xs text-neutral-500 italic py-2">
-                ยังไม่มีประวัติการย้ายไฟล์ที่สามารถย้อนกลับได้ (เมื่อทำการ Organize หรือ Move to Trash จะปรากฏที่นี่)
+                Nothing to undo yet. Moves, sorts and trashed files will appear here.
               </div>
             ) : (
               <div className="divide-y divide-neutral-800/80 font-mono text-xs">

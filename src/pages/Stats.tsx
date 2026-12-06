@@ -8,8 +8,21 @@ import { IntegrityHistoryPanel } from "../components/IntegrityHistoryPanel";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import { FileRow, Stats as StatsType } from "../types";
 
+const KIND_LABELS: Record<string, string> = {
+  image: "Images",
+  video: "Videos",
+  audio: "Audio",
+  pdf: "PDFs",
+  doc: "Documents",
+  archive: "Archives",
+  code: "Code",
+  other: "Other",
+};
+
 export const Stats: React.FC = () => {
   const [stats, setStats] = useState<StatsType | null>(null);
+  // Only kinds that have files, biggest first.
+  const usedKinds = (stats?.byKind || []).filter((k) => k.count > 0).sort((a, b) => b.bytes - a.bytes);
   const [loading, setLoading] = useState(true);
   const [detailFile, setDetailFile] = useState<FileRow | null>(null);
 
@@ -97,10 +110,10 @@ export const Stats: React.FC = () => {
             </div>
             <div>
               <div className="text-[11px] font-mono text-neutral-400 uppercase tracking-wider">
-                Categories
+                File types
               </div>
               <div className="text-xl font-bold font-mono text-neutral-100">
-                {stats.byKind.length} Types
+                {usedKinds.length}
               </div>
             </div>
           </div>
@@ -112,8 +125,8 @@ export const Stats: React.FC = () => {
         <h3 className="text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-3">
           Storage Breakdown by Kind
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {stats.byKind.map((k) => {
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          {usedKinds.map((k) => {
             const Icon = getKindIcon(k.kind);
             const percent = stats.totalBytes > 0 ? (k.bytes / stats.totalBytes) * 100 : 0;
             return (
@@ -124,10 +137,10 @@ export const Stats: React.FC = () => {
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-1.5 capitalize font-medium text-neutral-200">
                     <Icon className="w-3.5 h-3.5 text-neutral-400" />
-                    <span>{k.kind}</span>
+                    <span>{KIND_LABELS[k.kind] || k.kind}</span>
                   </div>
                   <span className="text-[10px] font-mono text-neutral-500">
-                    {percent.toFixed(1)}%
+                    {percent > 0 && percent < 0.1 ? "<0.1" : percent.toFixed(1)}%
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-neutral-800 rounded-full overflow-hidden">
@@ -169,7 +182,7 @@ export const Stats: React.FC = () => {
             <div className="flex-1 px-2 truncate">Name</div>
             <div className="w-20 px-2 uppercase text-[10px]">Kind</div>
             <div className="w-28 text-right px-2">Size</div>
-            <div className="w-36 hidden sm:block text-right px-2">Modified</div>
+            <div className="w-48 hidden sm:block text-right px-2 whitespace-nowrap">Modified</div>
             <div className="w-16 text-right px-2">Actions</div>
           </div>
 
@@ -222,7 +235,7 @@ export const Stats: React.FC = () => {
                       {formatBytes(file.size)}
                     </div>
 
-                    <div className="w-36 hidden sm:block text-right px-2 text-neutral-400 text-[11px] font-mono tabular-nums">
+                    <div className="w-48 hidden sm:block text-right px-2 text-neutral-400 text-[11px] font-mono tabular-nums whitespace-nowrap">
                       {formatDate(file.mtimeNs)}
                     </div>
 

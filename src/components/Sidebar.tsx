@@ -173,9 +173,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
         {!isCollapsed ? (
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 font-mono text-[10px]">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse" />
-              Offline DB
+            <span
+              className="flex items-center gap-1.5 text-[10px]"
+              title="Your catalog is stored on this computer and works without an internet connection. Every change is saved as you make it."
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+              Saved locally
             </span>
             <div className="flex items-center gap-1">
               <button

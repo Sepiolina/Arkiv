@@ -214,7 +214,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
             )}
           </div>
           <p className="text-xs text-neutral-400 mt-0.5">
-            Chronological cryptographic checksum audit logs for indexed directories
+            Check that your files haven't changed or been corrupted since they were cataloged
           </p>
         </div>
 
@@ -229,7 +229,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
               disabled={isVerifying}
             >
               <option value="all" className="bg-neutral-900 text-neutral-200">
-                All Directories ({roots.length > 0 ? `${roots.length} roots` : "workspace"})
+                All folders ({roots.length > 0 ? `${roots.length}` : "none yet"})
               </option>
               {roots.map((r) => (
                 <option key={r.id} value={r.id.toString()} className="bg-neutral-900 text-neutral-200">
@@ -253,7 +253,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Verify Directory</span>
+                <span>Check files</span>
               </>
             )}
           </button>
@@ -374,10 +374,10 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                   <ShieldCheck className="w-5 h-5 text-neutral-400" />
                 </div>
                 <h4 className="text-xs font-semibold text-neutral-300 mb-1">
-                  No Integrity Verifications Yet
+                  No checks yet
                 </h4>
                 <p className="text-xs text-neutral-500 max-w-sm mb-3">
-                  Run a cryptographic verification scan to check directory file records against their BLAKE3 checksums.
+                  The first check records a fingerprint of every file. Later checks report any file whose content changed, went missing or can't be read.
                 </p>
                 <button
                   type="button"
@@ -386,7 +386,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                   className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 rounded-lg text-xs font-medium cursor-pointer transition-colors inline-flex items-center gap-1.5"
                 >
                   <Play className="w-3 h-3 fill-current text-emerald-400" />
-                  <span>Run First Verification</span>
+                  <span>Run the first check</span>
                 </button>
               </>
             ) : (

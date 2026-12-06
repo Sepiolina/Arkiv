@@ -375,6 +375,8 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       return {
         rows: filtered,
         cursor: null,
+        total: filtered.length,
+        totalBytes: filtered.reduce((sum, f) => sum + f.size, 0),
       } as unknown as T;
     }
 
@@ -407,9 +409,10 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const allFiles = getStoredFiles();
       const totalFiles = allFiles.length;
       const totalBytes = allFiles.reduce((sum, f) => sum + f.size, 0);
-      const kinds = ["image", "doc", "video", "audio", "archive", "code"] as const;
+      // Every kind, like the desktop engine (files without a kind count as "other").
+      const kinds = ["image", "video", "audio", "pdf", "doc", "archive", "code", "other"] as const;
       const byKind = kinds.map((kind) => {
-        const matching = allFiles.filter((f) => f.kind === kind);
+        const matching = allFiles.filter((f) => (f.kind || "other") === kind);
         return {
           kind,
           count: matching.length,

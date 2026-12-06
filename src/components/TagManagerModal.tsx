@@ -199,10 +199,10 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
     if (!catToDelete || catToDelete === "ALL") return;
 
     const count = categoryCounts[catToDelete] || 0;
-    // Strict requirement: "แต่ต้องลบ tag ข้างในให้หมดก่อน"
+    // Rule: a category can only be deleted once it has no tags left.
     if (count > 0) {
       setCategoryNotice({
-        text: `ไม่สามารถลบหมวดหมู่ "${catToDelete}" ได้ เนื่องจากยังมีแท็กอยู่ ${count} รายการ — กรุณาลบหรือย้ายแท็กข้างในออกให้หมดก่อน`,
+        text: `Can't delete "${catToDelete}": it still has ${count} tag${count === 1 ? "" : "s"}. Delete them or move them to another category first.`,
         type: "error",
       });
       return;
@@ -221,7 +221,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
       setSelectedCategory("ALL");
     }
     setCategoryNotice({
-      text: `ลบหมวดหมู่ "${catToDelete}" เรียบร้อยแล้ว`,
+      text: `Deleted category "${catToDelete}"`,
       type: "info",
     });
     setTimeout(() => {
@@ -429,8 +429,8 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                           }}
                           title={
                             isDeletable
-                              ? `ลบหมวดหมู่ "${cat}"`
-                              : `ไม่สามารถลบได้: มี ${count} แท็ก (ต้องลบแท็กข้างในออกให้หมดก่อน)`
+                              ? `Delete category "${cat}"`
+                              : `Has ${count} tag${count === 1 ? "" : "s"}: delete or move them first`
                           }
                           className={`p-1 rounded transition-colors ${
                             isDeletable
@@ -487,21 +487,21 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                 <div className="flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span className="text-xs font-semibold text-neutral-200">
-                    หมวดหมู่: <span className="text-emerald-300">{selectedCategory}</span>
+                    Category: <span className="text-emerald-300">{selectedCategory}</span>
                   </span>
                   <span className="text-[11px] text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-full">
-                    {categoryCounts[selectedCategory] || 0} แท็ก
+                    {categoryCounts[selectedCategory] || 0} tags
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2">
                   {(categoryCounts[selectedCategory] || 0) > 0 ? (
                     <div
-                      title="ไม่สามารถลบหมวดหมู่ได้ ต้องลบหรือย้ายแท็กข้างในออกให้หมดก่อน"
+                      title="Delete or move this category's tags first"
                       className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 px-2.5 py-1 rounded-md"
                     >
                       <Lock className="w-3 h-3 text-amber-400" />
-                      <span>ต้องลบแท็กข้างในให้หมดก่อน ({categoryCounts[selectedCategory]} แท็ก)</span>
+                      <span>Move or delete its {categoryCounts[selectedCategory]} tags first</span>
                     </div>
                   ) : (
                     <button
@@ -511,7 +511,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                       className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-950/60 hover:bg-red-900/60 border border-red-800 text-red-300 hover:text-red-200 text-xs font-medium transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>ลบหมวดหมู่นี้ (Delete Category)</span>
+                      <span>Delete category</span>
                     </button>
                   )}
                 </div>

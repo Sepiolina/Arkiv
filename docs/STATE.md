@@ -143,6 +143,16 @@
 - **Encrypted catalogs** keep up to 96 MB of decrypted pages (plain stays 32 MB, the OS caches that file). Repeat searches while typing: ~185 → 45 ms; search-all sorted by size 196 → 74 ms. Resident memory after a full scan of a 300k-file encrypted catalog: ~68 MB (plain ~38 MB).
 - **Not done, on purpose:** multi-threaded hashing. BLAKE3 already hashes ~3 GB/s on one core, faster than most disks, so threads would mainly help NVMe drives while hurting the USB hard disks Arkiv targets (seeking). Worth revisiting with measurements on real hardware.
 
+## 2j. Ease-of-use pass (December 2026)
+
+Found by walking every page with a realistic catalog (and an empty one) in the browser preview.
+
+- **First run**: Browse used to say "Folder is empty… Run a scan" with a *Start Scan* button that, with nothing added yet, only pointed to a "Settings › Roots" tab that does not exist. It now explains what Arkiv does and offers **Add a folder**, which picks the folder, adds it, scans it and shows it (desktop: native picker; preview: browser folder picker). Folders that exist but have nothing cataloged offer *Scan now*.
+- **One language**: Settings, the tag manager and Compare mixed Thai and English (120 lines). Everything is English now, with plain wording instead of jargon ("Data folder & portable mode", "Folders skipped when scanning", "Drives & folders", "Sort & trash", "History & undo"). The Settings tab bar no longer hides its last tab.
+- **Stats** left PDFs and "Other" files out of the breakdown in the preview (137 of 155 files shown) and always reported "8 types" on desktop. It now shows only kinds that have files, largest first, with readable names; tiny shares read "<0.1%"; dates no longer wrap.
+- **Honest wording**: Search no longer promises content search ("Search file and folder names…") and shows how many files matched in the preview too. Preview duplicates (grouped by size, since the browser can't read contents) say "same size (contents not compared)" instead of "identical". The integrity panel explains what a check does instead of "cryptographic checksum audit logs".
+- **Smaller things**: no "root" step in the breadcrumb (Home › Photos › Inbox); the always-pulsing "Offline DB" badge became a plain "Saved locally" with an explanation; scan hints name the real Settings tab.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

@@ -115,7 +115,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
           title={
             isAtRoot
               ? "Already at root folder"
-              : `Go up to parent folder: "${pathParts[pathParts.length - 2] || "root"}" (Alt+Up)`
+              : `Up to "${pathParts[pathParts.length - 2] || volumeLabel || "the top"}" (Alt+Up)`
           }
           className={`p-1.5 rounded-lg border transition-all flex items-center justify-center shrink-0 ${
             isAtRoot
@@ -196,25 +196,6 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                 }`}
               />
               <span className="font-medium truncate max-w-36">{volumeLabel || "Volume"}</span>
-            </button>
-
-            {/* Separator after Volume */}
-            <ChevronRight className="w-3.5 h-3.5 text-neutral-600 shrink-0" />
-
-            {/* Root "/" Level */}
-            <button
-              type="button"
-              id="breadcrumb-item-slash-root"
-              onClick={() => onNavigate("")}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer shrink-0 font-mono ${
-                isAtRoot
-                  ? "text-emerald-300 font-semibold"
-                  : "text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/50"
-              }`}
-              title="Root directory (/)"
-            >
-              <Home className="w-3 h-3 text-neutral-500" />
-              <span>root</span>
             </button>
 
             {/* Intermediate and Current Nested Folders */}

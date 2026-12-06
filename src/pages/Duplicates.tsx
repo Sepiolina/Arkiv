@@ -27,6 +27,9 @@ interface GroupCardProps {
   onToggle: (group: DupGroup, fileId: number) => void;
 }
 
+/** Browser preview can't read file contents, so its groups only share a size. */
+const isSizeOnly = (g: DupGroup) => g.hash.startsWith("size-");
+
 /** One duplicate set. Memoised so selecting in one group doesn't re-render the others' rows. */
 const GroupCard = memo(function GroupCard({ group, selected, onToggle }: GroupCardProps) {
   const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
@@ -42,7 +45,9 @@ const GroupCard = memo(function GroupCard({ group, selected, onToggle }: GroupCa
             {title}
           </span>
           <span className="shrink-0 text-neutral-500">
-            {group.count} identical {group.count === 1 ? "file" : "files"}
+            {isSizeOnly(group)
+              ? `${group.count} files of the same size (contents not compared)`
+              : `${group.count} identical ${group.count === 1 ? "file" : "files"}`}
             {names.size > 1 && ` · ${names.size} different names`}
           </span>
         </div>
@@ -279,6 +284,11 @@ export const Duplicates: React.FC = () => {
           <span className="text-xs text-neutral-400 tabular-nums truncate">
             {groups.length.toLocaleString()} sets · {formatBytes(totalWasted)} recoverable
           </span>
+          {groups.some(isSizeOnly) && (
+            <span className="text-[11px] text-amber-300/90 truncate" title="The desktop app compares the actual contents (BLAKE3).">
+              Preview: matched by size only
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

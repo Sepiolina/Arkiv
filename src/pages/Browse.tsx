@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  addRoot,
   batchRenameFiles,
   browse,
   createArchive,
@@ -32,7 +33,9 @@ import {
   listDrives,
   listRoots,
   listTags,
+  mountDrive,
   moveFiles,
+  pickLocalDirectory,
   openFile,
   renameFile,
   revealFile,
@@ -545,7 +548,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const handleRescan = async () => {
     const volumeRoots = roots.filter((r) => r.volumeId === selectedVolumeId);
     if (volumeRoots.length === 0) {
-      flash("No indexed folders on this volume yet. Add a folder in Settings › Roots first.", 6000);
+      flash("Nothing to scan on this drive yet. Use “Add a folder” first.", 6000);
       return;
     }
     setScanMessage(`Scanning…`);
@@ -568,6 +571,48 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     }
   };
 
+  /** First-run flow: pick a folder, add it to the catalog, scan it, show it. */
+  const [addingFolder, setAddingFolder] = useState(false);
+  const handleAddFolder = async () => {
+    setAddingFolder(true);
+    try {
+      const dir = await pickLocalDirectory((p) => setScanMessage(`Reading ${p.current}…`));
+      setScanMessage(null);
+      if (!dir) {
+        if (!isTauri()) {
+          flash("This browser can't open folders. Use Chrome or Edge, or the desktop app.", 7000);
+        }
+        return;
+      }
+      // Browser preview: files are indexed under volume 1; make sure it exists.
+      if (!isTauri() && (await listDrives()).length === 0) {
+        await mountDrive("/", "This browser");
+      }
+      const root = await addRoot(dir.path);
+      const [d, r] = await Promise.all([listDrives(), listRoots()]);
+      setDrives(d);
+      setRoots(r);
+      setSelectedVolumeId(root.volumeId);
+      setCurrentPath("");
+      let count = dir.fileCount;
+      if (isTauri()) {
+        setScanMessage(`Scanning ${dir.name}…`);
+        const res = await scanRootWithProgress(root.id, (p) => {
+          if (p.done) setScanMessage(`Scanning ${dir.name}: ${p.done.toLocaleString()} files`);
+        });
+        count = res.scannedFiles;
+      }
+      setScanMessage(null);
+      await loadFiles(true);
+      toast.success(`Added “${dir.name}”: ${count.toLocaleString()} files`);
+    } catch (e) {
+      setScanMessage(null);
+      flash(`Couldn't add the folder: ${errorMessage(e)}`, 8000);
+    } finally {
+      setAddingFolder(false);
+    }
+  };
+
   const handleOpenSelectiveScan = (pathOverride?: string) => {
     setSelectiveSubpath(pathOverride !== undefined ? pathOverride : currentPath);
     setSelectiveScanModalOpen(true);
@@ -576,7 +621,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const handleStartSelectiveScan = async () => {
     const root = roots.find((r) => r.volumeId === selectedVolumeId);
     if (!root) {
-      flash("Add a folder on this volume in Settings › Roots before scanning.", 6000);
+      flash("Add a folder on this drive first (Settings › Drives & folders).", 6000);
       setSelectiveScanModalOpen(false);
       return;
     }
@@ -1162,7 +1207,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       {/* Breadcrumb Navigation Bar in Main Content Area */}
       <BreadcrumbBar
         currentPath={currentPath}
-        volumeLabel={activeDrive?.label || activeDrive?.uuid || "Storage Volume"}
+        volumeLabel={activeDrive?.label || activeDrive?.uuid || "No drive yet"}
         volumeMountPath={activeDrive?.mountPath || "/"}
         onNavigate={(newPath) => setCurrentPath(newPath)}
         filesCount={
@@ -1194,12 +1239,25 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
           <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
             No files directly in this folder. Open a sub-folder above.
           </div>
+        ) : files.length === 0 && roots.length === 0 ? (
+          <Empty
+            icon={FolderPlus}
+            title="Add your first folder"
+            description="Arkiv keeps a catalog of the folders you choose (photos, documents, a whole USB drive) so you can browse, tag, search and find duplicates, even when the drive is unplugged."
+            action={{
+              label: addingFolder ? "Adding…" : "Add a folder",
+              onClick: handleAddFolder,
+              primary: true,
+              disabled: addingFolder,
+            }}
+            note="Your files are only read. Nothing is moved, renamed or deleted unless you ask."
+          />
         ) : files.length === 0 ? (
           <Empty
-            title="Folder is empty"
-            description="No cataloged files match this location. Run a scan to discover files on your drive."
+            title="Nothing cataloged here yet"
+            description="Scan to add the files in this drive's cataloged folders."
             action={{
-              label: "Start Scan",
+              label: "Scan now",
               onClick: handleRescan,
             }}
           />

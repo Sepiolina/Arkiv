@@ -18,3 +18,19 @@ describe("Empty", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Empty (primary call to action)", () => {
+  it("renders a primary, disable-able action with a note", () => {
+    render(
+      <Empty
+        title="Add your first folder"
+        action={{ label: "Adding…", onClick: () => {}, primary: true, disabled: true }}
+        note="Nothing is moved."
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Adding…" });
+    expect(btn).toBeDisabled();
+    expect(btn.className).toContain("bg-emerald-600");
+    expect(screen.getByText("Nothing is moved.")).toBeInTheDocument();
+  });
+});
