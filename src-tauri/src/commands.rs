@@ -369,8 +369,21 @@ pub fn open_directory(path: String) -> CmdResult<String> {
     Ok(path)
 }
 
-/// Make sure the catalog is flushed before a drive is removed.
+/// Get ready to unplug the drive the catalog lives on: write everything into
+/// the catalog file and close it, so nothing keeps the drive busy.
 #[tauri::command(async)]
-pub fn eject() {
-    core::store::flush();
+pub fn prepare_unplug() -> CmdResult<()> {
+    core::store::close_for_unplug().map_err(|e| e.to_string())
+}
+
+/// Open the catalog again after `prepare_unplug`.
+#[tauri::command(async)]
+pub fn reopen_catalog() {
+    core::store::reopen_catalog();
+}
+
+/// Older frontends: same as `prepare_unplug`.
+#[tauri::command(async)]
+pub fn eject() -> CmdResult<()> {
+    prepare_unplug()
 }

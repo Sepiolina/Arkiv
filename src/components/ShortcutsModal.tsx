@@ -13,14 +13,15 @@ interface ShortcutItem {
 }
 
 const SHORTCUTS: ShortcutItem[] = [
-  { keys: ["1"], description: "Jump to Browse", category: "Navigation" },
-  { keys: ["2"], description: "Jump to Tags", category: "Navigation" },
-  { keys: ["3"], description: "Jump to Search", category: "Navigation" },
-  { keys: ["4"], description: "Jump to Duplicates", category: "Navigation" },
-  { keys: ["5"], description: "Jump to Folder Compare", category: "Navigation" },
-  { keys: ["6"], description: "Jump to Statistics", category: "Navigation" },
-  { keys: ["7"], description: "Jump to Settings & System", category: "Navigation" },
-  { keys: ["["], description: "Toggle Sidebar Collapse / Expand", category: "Navigation" },
+  { keys: ["1"], description: "Library", category: "Navigation" },
+  { keys: ["2"], description: "Search", category: "Navigation" },
+  { keys: ["3"], description: "Tags", category: "Navigation" },
+  { keys: ["4"], description: "Clean up (duplicates, big files)", category: "Navigation" },
+  { keys: ["5"], description: "Compare two folders", category: "Navigation" },
+  { keys: ["6"], description: "Drives", category: "Navigation" },
+  { keys: ["7"], description: "History (undo)", category: "Navigation" },
+  { keys: ["8"], description: "Settings", category: "Navigation" },
+  { keys: ["["], description: "Show or hide the sidebar", category: "Navigation" },
   { keys: ["Shift", "Click"], description: "Range select multiple files", category: "Actions" },
   { keys: ["Ctrl/⌘", "A"], description: "Select all files in current view", category: "Actions" },
   { keys: ["Right", "Click"], description: "Context menu (Delete, Rename, Move, Details)", category: "Actions" },

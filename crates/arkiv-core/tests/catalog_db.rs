@@ -402,6 +402,9 @@ fn schema_1_catalogs_are_upgraded_in_place() {
         c.execute_batch(
             "DROP INDEX files_volume_parent; DROP INDEX files_stats;
              CREATE INDEX files_volume_parent ON files(volume_id, parent_path);
+             ALTER TABLE drives DROP COLUMN volume_key;
+             ALTER TABLE drives DROP COLUMN subpath;
+             ALTER TABLE drives DROP COLUMN last_seen;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -421,6 +424,14 @@ fn schema_1_catalogs_are_upgraded_in_place() {
         )
         .unwrap();
     assert_eq!(n, 2, "v2 covering indexes are in place");
+    let cols: i64 = c
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('drives') WHERE name IN ('volume_key', 'subpath', 'last_seen')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cols, 3, "v3 drive identity columns are in place");
 }
 
 fn log_entry(ts: i64) -> OpLogEntry {
@@ -494,4 +505,26 @@ fn rescanning_an_unchanged_folder_writes_nothing() {
     fs::remove_file(data.join("sub/f4.txt")).unwrap();
     let s4 = arkiv_core::scan_root_into_catalog(root.id, None, &job.1, |_| {}).unwrap();
     assert_eq!(s4.missing, 1);
+}
+
+#[test]
+fn prepare_to_unplug_writes_everything_and_releases_the_files() {
+    let t = tempfile::tempdir().unwrap();
+    let _g = isolated(t.path());
+    add_files(&["a.txt", "b.txt"]);
+    let wal = t.path().join("catalog.db-wal");
+    assert!(wal.exists(), "an open catalog has a write-ahead log beside it");
+
+    store::close_for_unplug().unwrap();
+    assert!(!wal.exists(), "everything is in the main file; no side files left on the drive");
+    assert!(!t.path().join("catalog.db-shm").exists());
+    let st = store::catalog_status();
+    assert!(st.closed);
+    assert!(names().is_empty(), "closed: nothing is read");
+    store::with_store_mut(|s| s.files.push(file(99, "lost.txt")));
+    assert!(!t.path().join("catalog.db-wal").exists(), "closed: nothing is written or reopened");
+
+    store::reopen_catalog();
+    assert_eq!(names(), vec!["a.txt", "b.txt"]);
+    assert!(!store::catalog_status().closed);
 }

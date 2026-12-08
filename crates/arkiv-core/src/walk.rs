@@ -33,6 +33,7 @@ pub fn is_skipped_file_name(name: &str) -> bool {
         || name.eq_ignore_ascii_case("dumpstack.log")
         || name.eq_ignore_ascii_case("dumpstack.log.tmp")
         || name == ".arkiv_cache.json"
+        || name == crate::volume::VOLUME_MARKER
         || name == ".DS_Store"
 }
 

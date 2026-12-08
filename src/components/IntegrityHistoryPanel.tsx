@@ -205,7 +205,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <h3 className="text-sm font-semibold text-neutral-100 tracking-tight">
-              Integrity History
+              Past checks
             </h3>
             {totalScans > 0 && (
               <span className="text-[11px] font-mono text-neutral-400">

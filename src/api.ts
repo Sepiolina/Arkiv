@@ -236,7 +236,9 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
   // Graceful development fallbacks when running in web preview
   switch (cmd) {
     case "list_drives":
-      return getStoredDrives() as unknown as T;
+      // The preview has no real drives to check: stored ones count as connected
+      // unless the demo data says otherwise.
+      return getStoredDrives().map((d) => ({ connected: true, ...d })) as unknown as T;
 
     case "scan_system_drives": {
       // In web preview, return user-mounted drives without fabricating fake system drives
@@ -2023,7 +2025,8 @@ export const get_config = getConfig;
 export const setConfig = (c: Config) => invoke<void>("set_config", { c });
 export const set_config = setConfig;
 
-export const eject = () => invoke<void>("eject");
+/** Older name for `prepareUnplug`. */
+export const eject = () => prepareUnplug();
 
 export const exportDatabaseBackup = (): string => {
   const data = {
@@ -2173,11 +2176,31 @@ const BROWSER_CATALOG: CatalogStatus = {
 export const CATALOG_LOCK_EVENT = "arkiv-catalog-locked";
 
 export const getCatalogStatus = async (): Promise<CatalogStatus> =>
-  isTauri() ? tauriInvoke<CatalogStatus>("catalog_status") : { ...BROWSER_CATALOG };
+  isTauri() ? tauriInvoke<CatalogStatus>("catalog_status") : { ...BROWSER_CATALOG, closed: browserClosed };
 
 export const unlockCatalog = async (passphrase: string): Promise<void> => {
   if (!isTauri()) return;
   await tauriInvoke<void>("unlock_catalog", { passphrase });
+};
+
+/** Browser preview: simulated "closed for unplugging" state. */
+let browserClosed = false;
+
+/**
+ * Write everything into the catalog file and close it, so the drive it lives
+ * on (e.g. the USB stick Arkiv runs from) can be unplugged safely.
+ */
+export const prepareUnplug = async (): Promise<void> => {
+  if (isTauri()) await tauriInvoke<void>("prepare_unplug");
+  else browserClosed = true;
+  window.dispatchEvent(new Event(CATALOG_LOCK_EVENT));
+};
+
+/** Open the catalog again after `prepareUnplug`. */
+export const reopenCatalog = async (): Promise<void> => {
+  if (isTauri()) await tauriInvoke<void>("reopen_catalog");
+  else browserClosed = false;
+  window.dispatchEvent(new Event(CATALOG_LOCK_EVENT));
 };
 
 export const lockCatalog = async (): Promise<void> => {

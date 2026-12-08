@@ -1,25 +1,27 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  BarChart3,
   ChevronLeft,
   ChevronRight,
-  Copy,
   FolderOpen,
   FolderTree,
   GitCompare,
   HardDrive,
+  History,
   Keyboard,
+  Laptop,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings as SettingsIcon,
+  Sparkles,
   Sun,
   Tags,
+  Usb,
 } from "lucide-react";
-import { Page } from "../types";
+import { Page, StorageInfo } from "../types";
 import { useTheme } from "../context/ThemeContext";
-import { openAppDirectory } from "../api";
+import { getStorageInfo, isTauri, openAppDirectory, prepareUnplug } from "../api";
 
 interface SidebarProps {
   currentPage: Page;
@@ -36,15 +38,33 @@ interface NavItem {
   shortcut: string;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { id: "browse", label: "Browse", icon: FolderTree, shortcut: "1" },
-  { id: "tags", label: "Tags", icon: Tags, shortcut: "2" },
-  { id: "search", label: "Search", icon: Search, shortcut: "3" },
-  { id: "duplicates", label: "Duplicates", icon: Copy, shortcut: "4" },
-  { id: "compare", label: "Compare", icon: GitCompare, shortcut: "5" },
-  { id: "stats", label: "Stats", icon: BarChart3, shortcut: "6" },
-  { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "7" },
+/** Navigation grouped by what you are doing. */
+export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Files",
+    items: [
+      { id: "browse", label: "Library", icon: FolderTree, shortcut: "1" },
+      { id: "search", label: "Search", icon: Search, shortcut: "2" },
+      { id: "tags", label: "Tags", icon: Tags, shortcut: "3" },
+    ],
+  },
+  {
+    label: "Tidy up",
+    items: [
+      { id: "cleanup", label: "Clean up", icon: Sparkles, shortcut: "4" },
+      { id: "compare", label: "Compare", icon: GitCompare, shortcut: "5" },
+    ],
+  },
+  {
+    label: "Manage",
+    items: [
+      { id: "drives", label: "Drives", icon: HardDrive, shortcut: "6" },
+      { id: "history", label: "History", icon: History, shortcut: "7" },
+    ],
+  },
 ];
+
+const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "8" };
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentPage,
@@ -65,6 +85,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   });
 
   const isCollapsed = controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
+
+  // Where the catalog lives: on this computer, or portable (next to the app,
+  // e.g. on a USB stick or external SSD).
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  useEffect(() => {
+    getStorageInfo()
+      .then(setStorage)
+      .catch(() => setStorage(null));
+  }, []);
+  const portable = !!storage?.isPortable;
 
   const handleToggle = () => {
     if (controlledToggle) {
@@ -131,9 +161,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Navigation Items */}
-        <nav className="p-2 space-y-1">
-          {NAV_ITEMS.map((item) => {
+        {/* Navigation, grouped by task */}
+        <nav className="p-2 space-y-3" aria-label="Main">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="space-y-0.5">
+              {!isCollapsed ? (
+                <div className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {group.label}
+                </div>
+              ) : (
+                <div className="mx-3 border-t border-neutral-800" />
+              )}
+              {group.items.map(renderItem)}
+            </div>
+          ))}
+          <div className="pt-1 border-t border-neutral-800/80">{renderItem(SETTINGS_ITEM)}</div>
+        </nav>
+      </div>
+      {renderFooter()}
+    </aside>
+  );
+
+  function renderItem(item: NavItem) {
             const Icon = item.icon;
             const isActive = currentPage === item.id;
             return (
@@ -165,74 +214,102 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </button>
             );
-          })}
-        </nav>
-      </div>
+  }
 
-      {/* Footer / Controls */}
+  function renderFooter() {
+    const statusText = portable ? "Portable" : "On this computer";
+    const statusTitle = portable
+      ? `Arkiv and its catalog run from ${storage?.homeDir || "this drive"}. Everything is saved as you go; use “Unplug” before removing the drive.`
+      : "Your catalog is stored on this computer and works offline. Everything is saved as you go.";
+    const StatusIcon = portable ? Usb : Laptop;
+    return (
       <div className="p-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
         {!isCollapsed ? (
-          <div className="flex items-center justify-between">
-            <span
-              className="flex items-center gap-1.5 text-[10px]"
-              title="Your catalog is stored on this computer and works without an internet connection. Every change is saved as you make it."
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-              Saved locally
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => openAppDirectory().catch(() => {})}
-                id="sidebar-open-app-dir-button"
-                title="Open Application Directory in File Manager"
-                className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400 transition-colors cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-              </button>
-              {onOpenShortcuts && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2" title={statusTitle}>
+              <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-neutral-300">
+                <StatusIcon className={`w-3.5 h-3.5 shrink-0 ${portable ? "text-emerald-400" : "text-neutral-500"}`} />
+                <span className="truncate">
+                  {statusText}
+                  {portable && storage?.homeDir && (
+                    <span className="text-neutral-500"> · {shortPath(storage.homeDir)}</span>
+                  )}
+                </span>
+              </span>
+              {portable && (
                 <button
                   type="button"
-                  onClick={onOpenShortcuts}
-                  id="sidebar-shortcuts-button"
-                  title="Keyboard shortcuts (?)"
-                  className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
+                  id="sidebar-unplug"
+                  onClick={() => void prepareUnplug()}
+                  title="Save and close the catalog so this drive can be removed"
+                  className="shrink-0 px-2 py-0.5 rounded border border-neutral-700 text-[10px] text-neutral-300 hover:text-white hover:border-emerald-600"
                 >
-                  <Keyboard className="w-3.5 h-3.5" />
+                  Unplug
                 </button>
               )}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                id="sidebar-theme-toggle"
-                title={`Switch to ${theme === "dark" ? "Light" : "Dark"} mode (t)`}
-                className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
-              >
-                {theme === "dark" ? (
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                ) : (
-                  <Moon className="w-3.5 h-3.5 text-emerald-500" />
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                {isTauri() && (
+                  <button
+                    type="button"
+                    onClick={() => openAppDirectory().catch(() => {})}
+                    id="sidebar-open-app-dir-button"
+                    title="Open Arkiv's folder"
+                    className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400 transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
                 )}
-              </button>
-              <span className="font-mono text-[10px] text-neutral-400 ml-1">v0.2.0</span>
+                {onOpenShortcuts && (
+                  <button
+                    type="button"
+                    onClick={onOpenShortcuts}
+                    id="sidebar-shortcuts-button"
+                    title="Keyboard shortcuts (?)"
+                    className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  id="sidebar-theme-toggle"
+                  title={`Switch to ${theme === "dark" ? "light" : "dark"} colors (t)`}
+                  className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
+                >
+                  {theme === "dark" ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-emerald-500" />
+                  )}
+                </button>
+              </div>
+              <span className="font-mono text-[10px] text-neutral-500">v0.2.0</span>
             </div>
           </div>
         ) : (
           <div className="flex flex-col items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openAppDirectory().catch(() => {})}
-              id="sidebar-open-app-dir-button-collapsed"
-              title="Open Application Directory in File Manager"
-              className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400 transition-colors cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-            </button>
+            <span title={`${statusText}. ${statusTitle}`}>
+              <StatusIcon className={`w-3.5 h-3.5 ${portable ? "text-emerald-400" : "text-neutral-500"}`} />
+            </span>
+            {portable && (
+              <button
+                type="button"
+                id="sidebar-unplug-collapsed"
+                onClick={() => void prepareUnplug()}
+                title="Unplug: save and close the catalog so this drive can be removed"
+                className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400"
+              >
+                <Usb className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleTheme}
               id="sidebar-theme-toggle-collapsed"
-              title={`Switch to ${theme === "dark" ? "Light" : "Dark"} mode (t)`}
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} colors (t)`}
               className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
             >
               {theme === "dark" ? (
@@ -252,13 +329,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Keyboard className="w-3.5 h-3.5" />
               </button>
             )}
-            <span
-              title="Offline Catalog DB Active"
-              className="w-2 h-2 rounded-full bg-emerald-500 inline-block my-0.5"
-            />
           </div>
         )}
       </div>
-    </aside>
-  );
+    );
+  }
+};
+
+/** Last two parts of a path ("E:\Tools\Arkiv" -> "Tools/Arkiv"). */
+const shortPath = (p: string) => {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length <= 2 ? p : `…/${parts.slice(-2).join("/")}`;
 };

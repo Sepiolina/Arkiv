@@ -1,6 +1,6 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
 export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
-export type Page = "browse" | "tags" | "search" | "duplicates" | "compare" | "stats" | "settings";
+export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "history" | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
 
@@ -200,6 +200,14 @@ export interface DriveInfo {
   mountPath: string | null;
   totalBytes?: number;
   availableBytes?: number;
+  /** Registered by the user rather than detected. */
+  custom?: boolean;
+  /** Identity stored on the drive (recognised under any drive letter). */
+  volumeKey?: string | null;
+  /** Last time the drive was connected (epoch ms). */
+  lastSeen?: number | null;
+  /** Plugged in right now. */
+  connected?: boolean;
 }
 
 export interface Config {
@@ -224,6 +232,8 @@ export interface StorageInfo {
   exemptedPaths: string[];
   storageExists: boolean;
   storageWritable: boolean;
+  /** Why portable mode can't work from where the app runs, in plain words. */
+  locationWarning?: string | null;
 }
 
 export interface VerifyReport {
@@ -271,4 +281,6 @@ export interface CatalogStatus {
   error: string | null;
   /** True in the browser preview, which has no encrypted database. */
   browserPreview?: boolean;
+  /** Closed so its drive can be unplugged; reopen to continue. */
+  closed?: boolean;
 }
