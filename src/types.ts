@@ -328,3 +328,27 @@ export interface VaultCheck {
 
 export type VaultSuite = "standard" | "cascade";
 export type VaultStrength = "standard" | "maximum";
+
+// ==================== Safe delete ====================
+
+export type ShredMethod = "quick" | "thorough";
+
+export interface ShredReport {
+  files: number;
+  folders: number;
+  bytes: number;
+  failed: [string, string][];
+}
+
+export interface ShredPreview {
+  files: number;
+  folders: number;
+  bytes: number;
+  refused: [string, string][];
+}
+
+export interface TrashSummary {
+  files: number;
+  bytes: number;
+  locations: string[];
+}

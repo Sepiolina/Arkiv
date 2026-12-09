@@ -142,6 +142,17 @@ How it is protected:
 
 **Limits, honestly:** if you forget the password or lose the key file, nobody can recover the files. "Remove originals" overwrites and then deletes them, but SSDs and USB sticks can keep old copies in spare blocks, so for highly sensitive files also use full-drive encryption (BitLocker, FileVault, LUKS). Decrypted copies you save elsewhere are not protected. The catalog never indexes the contents of a secure folder.
 
+## Safe delete (shred)
+
+The trash keeps files recoverable. **Safe delete** destroys them, so undelete and recovery tools can't bring them back.
+
+- **In the Library:** select files, then press **Shift+Del** (or choose *More › Delete safely (shred)…*). They are removed from disk and from the catalog.
+- **Clean up › Safe delete:** shred any files or folders on disk, cataloged or not. You can also **empty Arkiv's trash safely**, which frees the space; those deletions can no longer be undone from History.
+- **Methods:** *Quick* is 1 pass of random data. *Thorough* is 3 passes: zeros, ones, random. After overwriting, each file is flushed to disk, truncated, renamed to a random name (so its old name isn't left in the folder), then deleted. Read-only files are handled; symbolic links are removed, never followed.
+- **Guard rails:** Arkiv refuses to shred whole drives, system folders, top-level personal folders (home, Documents, Desktop…), anything containing Arkiv itself, and its catalog. A dialog lists what will be destroyed and asks for an explicit acknowledgement.
+
+**Limits:** on SSDs and USB flash drives the drive's controller may keep old copies in spare blocks (wear leveling). Copy-on-write filesystems (APFS, Btrfs, ZFS), backups, snapshots and cloud sync can hold copies too. For data that must never be recovered, keep the drive encrypted (BitLocker, FileVault, LUKS), or keep such files in a secure folder from the start, so that only ciphertext ever touches the disk.
+
 ## Where Arkiv Stores Its Data
 
 | Mode | Location |

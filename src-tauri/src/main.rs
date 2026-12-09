@@ -76,7 +76,12 @@ fn main() {
             delete_from_vault,
             rename_in_vault,
             move_in_vault,
-            check_vault
+            check_vault,
+            preview_shred,
+            shred_paths,
+            shred_files,
+            trash_summary,
+            empty_trash
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

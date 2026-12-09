@@ -571,3 +571,54 @@ pub fn move_in_vault(path: String, ids: Vec<String>, folder: String) -> CmdResul
 pub fn check_vault(path: String) -> CmdResult<VaultCheck> {
     vault::check_vault(Path::new(&path)).map_err(|e| e.to_string())
 }
+
+// ==================== Safe delete ====================
+
+use core::shred::{self, ShredMethod, ShredPreview, ShredReport, TrashSummary};
+
+fn shred_progress(app: &AppHandle) -> impl FnMut(u64, u64, &str) + '_ {
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    move |done, total, name| {
+        // At most ~10 events a second.
+        if done == total || last.elapsed().as_millis() >= 100 {
+            last = std::time::Instant::now();
+            let _ = app.emit("shred-progress", serde_json::json!({ "done": done, "total": total, "name": name }));
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub fn preview_shred(paths: Vec<String>) -> ShredPreview {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    shred::preview_shred(&paths)
+}
+
+/// Shred files or folders picked from disk. Emits `shred-progress`.
+#[tauri::command(async)]
+pub fn shred_paths(app: AppHandle, paths: Vec<String>, method: String) -> CmdResult<ShredReport> {
+    let method = ShredMethod::parse(&method).map_err(|e| e.to_string())?;
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let mut p = shred_progress(&app);
+    Ok(shred::shred_and_forget(&paths, method, &mut p))
+}
+
+/// Shred cataloged files. Emits `shred-progress`.
+#[tauri::command(async)]
+pub fn shred_files(app: AppHandle, file_ids: Vec<i64>, method: String) -> CmdResult<ShredReport> {
+    require_unlocked()?;
+    let method = ShredMethod::parse(&method).map_err(|e| e.to_string())?;
+    let mut p = shred_progress(&app);
+    Ok(shred::shred_catalog_files(&file_ids, method, &mut p))
+}
+
+#[tauri::command(async)]
+pub fn trash_summary() -> TrashSummary {
+    shred::trash_summary()
+}
+
+#[tauri::command(async)]
+pub fn empty_trash(app: AppHandle, method: String) -> CmdResult<ShredReport> {
+    let method = ShredMethod::parse(&method).map_err(|e| e.to_string())?;
+    let mut p = shred_progress(&app);
+    Ok(shred::empty_trash(method, &mut p))
+}
