@@ -23,6 +23,10 @@ import {
   Stats,
   StorageInfo,
   Tag,
+  ShredMethod,
+  ShredPreview,
+  ShredReport,
+  TrashSummary,
   VaultAddReport,
   VaultCheck,
   VaultEntry,
@@ -2457,4 +2461,51 @@ export const moveInVault = async (path: string, ids: string[], folder: string): 
 export const checkVault = async (path: string): Promise<VaultCheck> => {
   if (isTauri()) return invoke<VaultCheck>("check_vault", { path });
   return { checked: pvOpen(path).entries.length, damaged: [] };
+};
+
+// ==================== Safe delete ====================
+
+type ShredProgress = (done: number, total: number, name: string) => void;
+
+/** Run a command while forwarding `shred-progress` events. */
+const withShredProgress = async <T>(cmd: string, args: Record<string, unknown>, onProgress?: ShredProgress) => {
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<{ done: number; total: number; name: string }>("shred-progress", (e) =>
+    onProgress?.(e.payload.done, e.payload.total, e.payload.name),
+  );
+  try {
+    return await invoke<T>(cmd, args);
+  } finally {
+    unlisten();
+  }
+};
+
+export const previewShred = async (paths: string[]): Promise<ShredPreview> =>
+  isTauri() ? invoke<ShredPreview>("preview_shred", { paths }) : { files: 0, folders: 0, bytes: 0, refused: [] };
+
+/** Shred files or folders picked from disk (desktop app only). */
+export const shredPaths = async (paths: string[], method: ShredMethod, onProgress?: ShredProgress): Promise<ShredReport> => {
+  if (!isTauri()) throw new Error("Safe delete of files on disk needs the desktop app.");
+  return withShredProgress<ShredReport>("shred_paths", { paths, method }, onProgress);
+};
+
+/** Shred cataloged files and drop them from the catalog. Cannot be undone. */
+export const shredFiles = async (fileIds: number[], method: ShredMethod, onProgress?: ShredProgress): Promise<ShredReport> => {
+  if (isTauri()) return withShredProgress<ShredReport>("shred_files", { fileIds, method }, onProgress);
+  // Browser preview: there are no real files; just drop them from the demo catalog.
+  const all = getStoredFiles();
+  const gone = all.filter((f) => fileIds.includes(f.id));
+  saveStoredFiles(all.filter((f) => !fileIds.includes(f.id)));
+  const bytes = gone.reduce((n, f) => n + (f.size || 0), 0);
+  onProgress?.(bytes, bytes, "");
+  return { files: gone.length, folders: 0, bytes, failed: [] };
+};
+
+export const trashSummary = async (): Promise<TrashSummary> =>
+  isTauri() ? invoke<TrashSummary>("trash_summary") : { files: 0, bytes: 0, locations: [] };
+
+/** Shred everything in Arkiv's trash; those deletions can no longer be undone. */
+export const emptyTrash = async (method: ShredMethod, onProgress?: ShredProgress): Promise<ShredReport> => {
+  if (!isTauri()) return { files: 0, folders: 0, bytes: 0, failed: [] };
+  return withShredProgress<ShredReport>("empty_trash", { method }, onProgress);
 };

@@ -21,6 +21,7 @@ import {
   Tag as TagIcon,
   Tags,
   Trash2,
+  Flame,
   X,
 } from "lucide-react";
 import {
@@ -44,12 +45,14 @@ import {
   startScan,
   tagFiles,
   trashFiles,
+  shredFiles,
   untagFiles,
   updateTag,
   errorMessage,
   isTauri,
 } from "../api";
 import { FolderStrip } from "../components/FolderStrip";
+import { ShredDialog, describeShred } from "../components/ShredDialog";
 import { Confirm } from "../components/Confirm";
 import { ContextMenu } from "../components/ContextMenu";
 import { Empty } from "../components/Empty";
@@ -116,6 +119,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
   // Dialogs
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
+  const [shredOpen, setShredOpen] = useState(false);
   const [confirmMoveOpen, setConfirmMoveOpen] = useState(false);
   const [pendingMoveDest, setPendingMoveDest] = useState<string>("");
   const [moveModalOpen, setMoveModalOpen] = useState(false);
@@ -401,6 +405,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
         selectedIds.size > 0 &&
         !tagPickerOpen &&
         !confirmTrashOpen &&
+        !shredOpen &&
         !confirmMoveOpen &&
         !moveModalOpen &&
         !renameModal.open &&
@@ -410,7 +415,9 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
         !selectiveScanModalOpen
       ) {
         e.preventDefault();
-        setConfirmTrashOpen(true);
+        // Shift+Delete: safe delete (shred) instead of the trash.
+        if (e.shiftKey && e.key === "Delete") setShredOpen(true);
+        else setConfirmTrashOpen(true);
       } else if (
         e.key === "Escape" &&
         selectedIds.size > 0 &&
@@ -439,6 +446,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     contextMenu.open,
     tagPickerOpen,
     confirmTrashOpen,
+    shredOpen,
     confirmMoveOpen,
     moveModalOpen,
     renameModal.open,
@@ -1181,6 +1189,16 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                   }}
                 />
                 <MenuItem
+                  id="btn-shred-selected"
+                  icon={<Flame className="w-3.5 h-3.5 text-red-400" />}
+                  label="Delete safely (shred)…"
+                  shortcut="⇧Del"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShredOpen(true);
+                  }}
+                />
+                <MenuItem
                   icon={<Archive className="w-3.5 h-3.5" />}
                   label="Pack into an archive…"
                   onClick={() => {
@@ -1377,6 +1395,22 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
           .map((f) => ({ name: f.name, size: f.size }))}
         onConfirm={handleTrashSelected}
         onCancel={() => setConfirmTrashOpen(false)}
+      />
+
+      <ShredDialog
+        open={shredOpen}
+        title={selectedIds.size === 1 ? "Delete this file safely?" : `Delete ${selectedIds.size.toLocaleString()} files safely?`}
+        items={files.filter((f) => selectedIds.has(f.id)).map((f) => ({ name: f.name, size: f.size }))}
+        run={(method, onProgress) => shredFiles(Array.from(selectedIds), method, onProgress)}
+        onClose={() => setShredOpen(false)}
+        onDone={(r) => {
+          setShredOpen(false);
+          setSelectedIds(new Set());
+          setLastSelectedId(null);
+          if (r.files) toast.success(describeShred(r));
+          if (r.failed.length) flash(`${r.failed.length} not deleted. ${r.failed[0][0]}: ${r.failed[0][1]}`, 9000);
+          loadFiles(true);
+        }}
       />
 
       {/* Confirm Bulk Move Modal */}

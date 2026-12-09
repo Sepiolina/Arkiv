@@ -6,6 +6,7 @@ pub mod organize;
 pub mod query;
 pub mod rules;
 pub mod scan;
+pub mod shred;
 pub mod persist;
 pub mod store;
 pub mod table;

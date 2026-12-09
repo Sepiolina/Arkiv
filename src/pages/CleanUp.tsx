@@ -1,13 +1,15 @@
 import React, { useState } from "react";
-import { Copy, PieChart } from "lucide-react";
+import { Copy, Flame, PieChart } from "lucide-react";
 import { Duplicates } from "./Duplicates";
+import { SafeDelete } from "./SafeDelete";
 import { Stats } from "./Stats";
 
-type View = "duplicates" | "space";
+type View = "duplicates" | "space" | "shred";
 
 const VIEWS: { id: View; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "duplicates", label: "Duplicates", hint: "Same file stored more than once", icon: Copy },
   { id: "space", label: "What takes space", hint: "By type, and the biggest files", icon: PieChart },
+  { id: "shred", label: "Safe delete", hint: "Destroy files so they can't be recovered", icon: Flame },
 ];
 
 const KEY = "arkiv_cleanup_view";
@@ -16,7 +18,8 @@ const KEY = "arkiv_cleanup_view";
 export const CleanUp: React.FC = () => {
   const [view, setView] = useState<View>(() => {
     try {
-      return localStorage.getItem(KEY) === "space" ? "space" : "duplicates";
+      const v = localStorage.getItem(KEY);
+      return v === "space" || v === "shred" ? v : "duplicates";
     } catch {
       return "duplicates";
     }
@@ -60,7 +63,7 @@ export const CleanUp: React.FC = () => {
           })}
         </div>
       </div>
-      {view === "duplicates" ? <Duplicates /> : <Stats />}
+      {view === "duplicates" ? <Duplicates /> : view === "space" ? <Stats /> : <SafeDelete />}
     </div>
   );
 };

@@ -957,25 +957,10 @@ pub fn list_vault(dir: &Path) -> Result<Vec<VaultEntry>, ArkivError> {
     Ok(out)
 }
 
-/// Best effort: overwrite with zeros, then delete. On SSDs and USB flash
-/// drives wear levelling may keep old copies of the data in spare blocks,
-/// so this cannot promise the original is unrecoverable there.
+/// Shred the original (overwrite, rename, delete). On SSDs and USB flash
+/// drives wear levelling may keep old copies in spare blocks; see `shred`.
 fn remove_original(p: &Path) -> io::Result<()> {
-    if let Ok(md) = fs::metadata(p) {
-        if let Ok(mut f) = OpenOptions::new().write(true).open(p) {
-            let zeros = vec![0u8; 1 << 20];
-            let mut left = md.len();
-            while left > 0 {
-                let n = left.min(zeros.len() as u64) as usize;
-                if f.write_all(&zeros[..n]).is_err() {
-                    break;
-                }
-                left -= n as u64;
-            }
-            let _ = f.sync_all();
-        }
-    }
-    fs::remove_file(p)
+    crate::shred::shred_file(p, crate::shred::ShredMethod::Quick).map(|_| ())
 }
 
 /// Encrypt files (and folders, recursively) into the secure folder under

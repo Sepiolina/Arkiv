@@ -178,6 +178,24 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
 - UI: `src/pages/Vault.tsx` (sidebar key 7; History moves to 8, Settings to 9). The browser preview has an unencrypted in-memory stand-in.
 - Tests: 11 Rust vault tests (round trips at chunk boundaries, wrong key, key file, tamper and truncation, header downgrade, header backup, folders, path traversal), one walk test, and `Vault.test.tsx`. Timing: `cargo test --release --lib vault::timing -- --ignored --nocapture`.
 
+## 2m. Safe delete (December 2026)
+
+- `crates/arkiv-core/src/shred.rs`: shredding has three stages. First, overwrite in place (Quick: 1 random pass; Thorough: 0x00, 0xFF, random), with `sync_all` after each pass. Then truncate. Then rename to a random sibling and remove. Folders are done contents first, then each directory is renamed and removed. Symlinks are never followed.
+- `refusal_reason` blocks:
+  - drive roots
+  - system and top-level personal folders
+  - anything containing the app home
+  - anything inside or containing the data dir
+- The catalog is kept in step. `shred_catalog_files(ids)` drops rows whose files are gone. `shred_and_forget(paths)` drops rows under the shredded paths that no longer exist.
+- Trash: `trash_summary` / `empty_trash` cover every volume's `.arkiv_trash` plus `<data>/trash`. The trash folders themselves are kept. Undoing an emptied batch reports nothing to restore.
+- Vault "remove originals" now uses `shred_file` (Quick).
+- Tauri commands: `preview_shred`, `shred_paths`, `shred_files`, `trash_summary`, `empty_trash`. Progress is sent as `shred-progress` events (throttled to about 10 per second).
+- UI:
+  - `components/ShredDialog.tsx`: method choice, acknowledgement, limits, progress.
+  - Browse: Shift+Del and *More › Delete safely*.
+  - `pages/SafeDelete.tsx` as a Clean up tab.
+- Tests: 4 unit tests in shred.rs, 3 integration tests in `tests/shred.rs` (catalog files, folder + catalog, empty trash then undo), and `ShredDialog.test.tsx`.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
