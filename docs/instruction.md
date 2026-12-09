@@ -98,6 +98,8 @@
 - **Locked catalog:** if the catalog is encrypted, the UI mounts only after `CatalogGate` sees it unlocked. Never call catalog commands before that; the core ignores them while locked.
 - **Content hash:** always BLAKE3 (`compute_file_blake3` in `arkiv-core`).
 - **Organize rule chains:** two engines that must agree: `crates/arkiv-core/src/rules.rs` (desktop) and `src/rules.ts` (browser preview). Change both together and keep their mirrored tests in sync. Saved chains live in `Config.ruleChains`.
+- **Pages and workflows:** Library (Browse), Search, Tags · Clean up (Duplicates + Stats), Compare · Drives, History · Settings. Keys 1–8 follow the sidebar (`PAGE_KEYS` in `App.tsx`, `NAV_GROUPS` in `Sidebar.tsx`). Drive and folder management lives on Drives, undo on History; Settings holds settings only.
+- **Portable:** drives are identified by `.arkiv-volume` (see README › Using Arkiv on a USB stick). Call `reconcile_volumes()` before resolving a drive by path; never write the marker to the OS drive.
 - **Catalog access:** the file index lives only in SQLite (`FileTable`, `crates/arkiv-core/src/table.rs`); drives, roots, tags, batches and the undo log are kept in memory. Every `with_store_mut` is one transaction, committed when it returns. See `docs/Skill.md` › Catalog Access.
 - **Versions:** `package.json`, `tauri.conf.json`, `src-tauri/Cargo.toml` and both crates must match (enforced by `src/project.test.ts`).
 

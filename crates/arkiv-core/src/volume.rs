@@ -17,6 +17,198 @@ pub struct DriveInfo {
     /// Registered by the user (folder / USB) rather than detected from the OS.
     #[serde(default)]
     pub custom: bool,
+    /// Identity written on the drive itself (`.arkiv-volume`), so the drive is
+    /// recognised at any drive letter or mount point, on any computer.
+    #[serde(default)]
+    pub volume_key: Option<String>,
+    /// Where the drive's folder sits below its OS mount root ("" for a whole
+    /// drive), used to look for it under a new mount point.
+    #[serde(default)]
+    pub subpath: Option<String>,
+    /// Last time the drive was seen connected (epoch milliseconds).
+    #[serde(default)]
+    pub last_seen: Option<i64>,
+    /// Connected right now. Computed when listing, never stored.
+    #[serde(default)]
+    pub connected: bool,
+}
+
+/// Name of the identity file written at the root of a cataloged drive.
+pub const VOLUME_MARKER: &str = ".arkiv-volume";
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The identity stored on the drive mounted at `dir`, if any.
+pub fn read_marker(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(VOLUME_MARKER)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("id")?.as_str().map(str::to_string).filter(|s| !s.trim().is_empty())
+}
+
+/// The operating system's own drive (`/`, or the Windows system drive). It
+/// never moves, and Arkiv does not write to its root.
+fn is_os_root(mount: &Path) -> bool {
+    let k = path_key(mount);
+    if k == "/" {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        if k.trim_end_matches('/').eq_ignore_ascii_case(sys.trim_end_matches(['\\', '/'])) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Make sure the drive carries an identity file, and remember its id.
+/// Adopts an existing one (the drive was cataloged elsewhere, or earlier).
+/// Read-only media and the OS drive keep path-based identity.
+fn ensure_marker(d: &mut DriveInfo) {
+    let Some(mount) = d.mount_path.clone() else { return };
+    let mount = PathBuf::from(mount);
+    if is_os_root(&mount) || !mount.is_dir() {
+        return;
+    }
+    if let Some(existing) = read_marker(&mount) {
+        d.volume_key = Some(existing);
+        return;
+    }
+    let id = d.volume_key.clone().unwrap_or_else(|| format!("{:032x}", rand::random::<u128>()));
+    let body = serde_json::json!({
+        "id": id,
+        "label": d.label,
+        "note": "Arkiv uses this file to recognise this drive at any drive letter or mount point. It is safe to delete; the drive is then matched by its path.",
+    });
+    if std::fs::write(mount.join(VOLUME_MARKER), serde_json::to_vec_pretty(&body).unwrap_or_default()).is_ok() {
+        d.volume_key = Some(id);
+    }
+}
+
+/// `child` relative to the deepest of `mounts` that contains it ("" for the mount itself).
+fn subpath_below(child: &Path, mounts: &[PathBuf]) -> String {
+    let ck = path_key(child);
+    mounts
+        .iter()
+        .filter(|m| is_within(&ck, &path_key(m)))
+        .max_by_key(|m| path_key(m).len())
+        .map(|m| crate::store::relative_to(m, child))
+        .unwrap_or_default()
+}
+
+/// Is `d` connected right now (mounted where we think, and the same drive)?
+fn is_connected(d: &DriveInfo) -> bool {
+    let Some(m) = d.mount_path.as_deref() else { return false };
+    let p = Path::new(m);
+    if !p.is_dir() {
+        return false;
+    }
+    match &d.volume_key {
+        Some(k) => read_marker(p).as_deref() == Some(k.as_str()),
+        None => true,
+    }
+}
+
+/// Find drives that came back at a different mount point (another drive
+/// letter, `/Volumes/Name 1`, another computer) and move their catalog
+/// there. `candidates` are the mount roots to look under. Returns
+/// `(drive id, old mount, new mount)` for every drive that moved.
+pub fn reconcile_volumes_with(candidates: &[PathBuf]) -> Vec<(i64, String, String)> {
+    let drives = with_store(|s| s.drives.clone());
+    let mut seen: Vec<i64> = Vec::new();
+    let mut moves: Vec<(i64, String, String)> = Vec::new();
+    for d in &drives {
+        if is_connected(d) {
+            seen.push(d.id);
+            continue;
+        }
+        let Some(key) = d.volume_key.as_deref() else { continue };
+        let sub = d.subpath.clone().unwrap_or_default();
+        let here = d.mount_path.as_deref().map(|m| path_key(Path::new(m)));
+        for root in candidates {
+            let cand = if sub.is_empty() { root.clone() } else { root.join(&sub) };
+            if Some(path_key(&cand)) == here {
+                continue;
+            }
+            if read_marker(&cand).as_deref() == Some(key) {
+                moves.push((d.id, d.mount_path.clone().unwrap_or_default(), cand.to_string_lossy().to_string()));
+                seen.push(d.id);
+                break;
+            }
+        }
+    }
+    if seen.is_empty() {
+        return moves;
+    }
+    let now = now_ms();
+    with_store_mut(|s| {
+        for (id, old, new) in &moves {
+            relocate_volume(s, *id, Path::new(old), Path::new(new));
+        }
+        for d in s.drives.iter_mut().filter(|d| seen.contains(&d.id)) {
+            d.last_seen = Some(now);
+        }
+    });
+    moves
+}
+
+/// Reconcile against the drives the OS reports right now.
+pub fn reconcile_volumes() -> Vec<(i64, String, String)> {
+    let mounts: Vec<PathBuf> = detect_system_drives()
+        .into_iter()
+        .filter_map(|d| d.mount_path.map(PathBuf::from))
+        .collect();
+    reconcile_volumes_with(&mounts)
+}
+
+/// Point drive `id` at `new` and rewrite the stored paths of its files and
+/// folders. A placeholder entry the OS detection made for `new` meanwhile
+/// (no folders, no files) is dropped.
+fn relocate_volume(s: &mut Store, id: i64, old: &Path, new: &Path) {
+    let new_s = new.to_string_lossy().to_string();
+    let new_key = path_key(new);
+    // Drop an empty duplicate created for the new mount point.
+    let dupes: Vec<i64> = s
+        .drives
+        .iter()
+        .filter(|d| d.id != id && d.mount_path.as_deref().map(|m| path_key(Path::new(m))) == Some(new_key.clone()))
+        .map(|d| d.id)
+        .collect();
+    for dup in dupes {
+        let used = s.roots.iter().any(|r| r.volume_id == dup)
+            || !s.files.ids_where("files.volume_id = ?1 LIMIT 1", &[&dup]).is_empty();
+        if !used {
+            s.drives.retain(|d| d.id != dup);
+        }
+    }
+    if let Some(d) = s.drives.iter_mut().find(|d| d.id == id) {
+        d.mount_path = Some(new_s.clone());
+        d.uuid = format!("vol-{}", new_key);
+    }
+    let ids = s.files.ids_where("files.volume_id = ?1", &[&id]);
+    s.files.update_ids(&ids, |f| {
+        f.abs_path = if f.rel_path.is_empty() {
+            new_s.clone()
+        } else {
+            new.join(&f.rel_path).to_string_lossy().to_string()
+        };
+        f.offline = false;
+    });
+    let old_key = path_key(old);
+    for r in s.roots.iter_mut() {
+        let rk = path_key(Path::new(&r.rel_path));
+        if r.volume_id == id || is_within(&rk, &old_key) {
+            let rel = crate::store::relative_to(old, Path::new(&r.rel_path));
+            r.rel_path = if rel.is_empty() { new_s.clone() } else { new.join(rel).to_string_lossy().to_string() };
+            r.volume_id = id;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -190,6 +382,7 @@ pub fn detect_system_drives() -> Vec<DriveInfo> {
                 total_bytes: space.map(|s| s.0),
                 available_bytes: space.map(|s| s.1),
                 custom: false,
+                ..Default::default()
             }
         })
         .collect()
@@ -229,6 +422,7 @@ fn ensure_system_drives_known() {
 }
 
 fn with_live_space(mut d: DriveInfo) -> DriveInfo {
+    d.connected = is_connected(&d);
     if let Some(mp) = d.mount_path.as_deref() {
         match get_disk_space_for_path(mp) {
             Some((t, a)) => {
@@ -243,9 +437,11 @@ fn with_live_space(mut d: DriveInfo) -> DriveInfo {
     d
 }
 
-/// Known volumes with live free-space numbers.
+/// Known volumes with live free-space numbers and connection status. Drives
+/// that came back at a new mount point are reconnected first.
 pub fn list_detected_drives() -> Vec<DriveInfo> {
     ensure_system_drives_known();
+    reconcile_volumes();
     with_store(|s| s.drives.clone())
         .into_iter()
         .map(with_live_space)
@@ -254,6 +450,7 @@ pub fn list_detected_drives() -> Vec<DriveInfo> {
 
 /// Re-detect connected volumes (new USB sticks etc.).
 pub fn scan_and_refresh_drives() -> Vec<DriveInfo> {
+    reconcile_volumes();
     let detected = detect_system_drives();
     let changed = with_store(|s| {
         let known: Vec<String> = s
@@ -313,7 +510,7 @@ pub fn register_drive(
             .or_else(|| p.file_name().map(|n| n.to_string_lossy().to_string()))
             .or_else(|| Some(mount.clone()));
         let id = s.alloc_drive_id();
-        let d = DriveInfo {
+        let mut d = DriveInfo {
             id,
             uuid: format!("vol-{}", key),
             label: inferred,
@@ -321,7 +518,17 @@ pub fn register_drive(
             total_bytes: total_bytes.or(space.map(|x| x.0)),
             available_bytes: available_bytes.or(space.map(|x| x.1)),
             custom: true,
+            ..Default::default()
         };
+        let mounts: Vec<PathBuf> = s
+            .drives
+            .iter()
+            .filter(|x| !x.custom)
+            .filter_map(|x| x.mount_path.as_deref().map(PathBuf::from))
+            .collect();
+        d.subpath = Some(subpath_below(&p, &mounts));
+        d.last_seen = Some(now_ms());
+        ensure_marker(&mut d);
         s.drives.push(d.clone());
 
         // Files already indexed under this folder now belong to the new volume.
@@ -385,6 +592,9 @@ pub fn add_new_root(path_str: &str) -> Result<Root, String> {
         return Err(format!("Folder not found or not accessible: {}", trimmed));
     }
     ensure_system_drives_known();
+    // A drive that came back under a new letter is the same drive: move its
+    // catalog first so this folder joins it instead of a duplicate.
+    reconcile_volumes();
 
     let abs = p.to_string_lossy().to_string();
     let key = path_key(&p);
@@ -404,6 +614,17 @@ pub fn add_new_root(path_str: &str) -> Result<Root, String> {
             return existing.clone();
         }
         let volume_id = s.volume_for_path(&p).map(|v| v.id).unwrap_or(0);
+        // Give the drive an identity of its own so it is recognised later
+        // under any drive letter or mount point.
+        if let Some(d) = s.drives.iter_mut().find(|d| d.id == volume_id) {
+            if d.volume_key.is_none() {
+                ensure_marker(d);
+            }
+            if d.subpath.is_none() {
+                d.subpath = Some(String::new());
+            }
+            d.last_seen = Some(now_ms());
+        }
         let alias = p
             .file_name()
             .map(|n| n.to_string_lossy().to_string())

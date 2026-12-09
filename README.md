@@ -125,7 +125,7 @@ target/release/arkiv-cli.exe
 | Mode | Location |
 | :--- | :--- |
 | Installed (default) | Windows: `%APPDATA%\Arkiv` · macOS: `~/Library/Application Support/Arkiv` · Linux: `~/.local/share/arkiv` |
-| Portable | A `data` folder next to the executable. Enabled from Settings, or by placing an empty `portable.txt` next to `arkiv.exe` (ideal for USB sticks). |
+| Portable | A `data` folder next to the app: next to `arkiv.exe`, next to `Arkiv.app` (macOS) or next to the `.AppImage` file (Linux). Enabled from Settings, or by placing an empty `portable.txt` there (ideal for USB sticks). |
 | Custom | Any folder chosen in Settings › Storage. |
 
 Inside the data folder:
@@ -134,7 +134,17 @@ Inside the data folder:
 - `arkiv_store.migrated.json` – only present if you upgraded from an older version: the previous JSON catalog, kept after import. It is **unencrypted**, so enabling encryption securely deletes it.
 - `arkiv_config.json` – settings.
 - `thumbs/` – cached image thumbnails (not covered by catalog encryption).
-- `trash/` – fallback safe trash. Normally trashed files go to a hidden `.arkiv_trash` folder on the **same drive** (fast, no copying); it is skipped by scans. Restore from Settings › History.
+- `trash/` – fallback safe trash. Normally trashed files go to a hidden `.arkiv_trash` folder on the **same drive** (fast, no copying); it is skipped by scans. Restore from **History**.
+
+### Using Arkiv on a USB stick or external SSD
+
+1. Copy the app to the drive (Windows: `arkiv.exe`; macOS: `Arkiv.app`; Linux: the `.AppImage`) and put an empty `portable.txt` next to it, or turn on *Portable mode* in Settings › Storage. Catalog, settings and thumbnails then live in a `data` folder beside the app; nothing is left on the computer.
+2. Plug the drive into any computer and start Arkiv from it. The sidebar shows **Portable** and where it runs from.
+3. Before removing the drive, click **Unplug** (sidebar) or **Prepare to unplug** (Drives). Arkiv writes everything into `arkiv_catalog.db`, closes it (no `-wal`/`-shm` files left behind) and shows *Safe to unplug*. Quitting the app does the same.
+
+**Drives that move between computers.** When you catalog a folder on an external drive, Arkiv writes a small hidden file, `.arkiv-volume`, at the root of that drive. Wherever the drive shows up next (`E:` today, `F:` tomorrow, `/Volumes/SSD 1`, another computer), Arkiv recognises it, moves its catalog to the new location and keeps tags and history; no rescan and no duplicates. Unplugged drives stay in the catalog: the **Drives** page shows when each was last seen, and you can still browse, search and tag them. Deleting `.arkiv-volume` is harmless: the drive is then matched by its path, as before. Arkiv never writes it to the system drive (`C:\`, `/`).
+
+**macOS:** if you open Arkiv straight from a download, macOS may run it from a temporary read-only copy, so portable data can't be saved. Arkiv says so; move `Arkiv.app` to another folder (or onto your drive) with Finder and open it again.
 
 ### Path conventions
 - **Move** destinations are relative to the file's volume (drive or registered folder), e.g. `Documents/Projects`.

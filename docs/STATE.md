@@ -153,6 +153,21 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
 - **Honest wording**: Search no longer promises content search ("Search file and folder names…") and shows how many files matched in the preview too. Preview duplicates (grouped by size, since the browser can't read contents) say "same size (contents not compared)" instead of "identical". The integrity panel explains what a check does instead of "cryptographic checksum audit logs".
 - **Smaller things**: no "root" step in the breadcrumb (Home › Photos › Inbox); the always-pulsing "Offline DB" badge became a plain "Saved locally" with an explanation; scan hints name the real Settings tab.
 
+## 2k. Portable use and workflow-based UI (December 2026)
+
+**Portable correctness**
+- **Drive identity.** Drives used to be known only by their mount path, so an external drive catalogued as `E:` came back as a new, empty drive at `F:` (and a rescan duplicated everything); Arkiv running from a stick stored paths that broke on the next computer. Each catalogued drive now carries `.arkiv-volume` (a random id) at its root; `reconcile_volumes()` finds it under any mount point and moves the drive's catalog there (drive mount, every file's path, folder paths), dropping the empty placeholder the OS scan created. A different drive at the old letter is not mistaken for it. Schema v3 stores `volume_key`, `subpath` and `last_seen` (upgrade adds only missing columns). Tests: `crates/arkiv-core/tests/portable.rs`.
+- **App folder.** Portable data goes beside `Arkiv.app` (not inside the signed bundle) and beside the `.AppImage` file (`$APPIMAGE`, not the read-only mount). macOS App Translocation and read-only app folders produce a plain warning (`StorageInfo.location_warning`, shown on Drives and Settings).
+- **Prepare to unplug.** `eject` only called a no-op `flush()`. Now `close_for_unplug()` checkpoints the WAL into the main file, closes the connection and keeps the catalog closed until reopened (Safe-to-unplug screen). Quitting the app does the same.
+
+**UI built around workflows**
+- Sidebar groups: **Files** (Library, Search, Tags) · **Tidy up** (Clean up, Compare) · **Manage** (Drives, History) · Settings. Keys 1–8 follow that order. The footer shows *Portable · where* with **Unplug**, or *On this computer*.
+- **Drives** (new): each drive with Connected / Not connected · last seen, catalog size, free space, its folders (Scan, Open, remove), *Catalog this drive* for detected drives, the portable card, and file checks (moved from Stats).
+- **History** (new): every move/sort/rename/trash in plain words, with Undo (moved from Settings).
+- **Clean up**: Duplicates and *What takes space* (former Stats) in one place.
+- **Library**: a notice when the open drive isn't connected; the drive picker marks it.
+- **Settings** keeps only settings (storage & portable, scan exclusions, encryption, archives, preferences): 3,418 → ~1,660 lines; drive, tag, sort/trash and history sections moved to their pages (tags are managed on the Tags page).
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

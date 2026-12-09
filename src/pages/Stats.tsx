@@ -4,7 +4,6 @@ import { BarChart3, ExternalLink, FileText, Folder, HardDrive } from "lucide-rea
 import { getStats, openFile, revealFile, trashFiles } from "../api";
 import { Empty } from "../components/Empty";
 import { FileDetailModal } from "../components/FileDetailModal";
-import { IntegrityHistoryPanel } from "../components/IntegrityHistoryPanel";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import { FileRow, Stats as StatsType } from "../types";
 
@@ -49,7 +48,7 @@ export const Stats: React.FC = () => {
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-xs text-neutral-500 bg-neutral-950">
-        Aggregating storage catalog statistics...
+        Adding up your catalog…
       </div>
     );
   }
@@ -57,13 +56,10 @@ export const Stats: React.FC = () => {
   if (!stats || stats.totalFiles === 0) {
     return (
       <div id="page-stats" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 overflow-y-auto">
-        <div className="p-4 border-b border-neutral-800">
-          <IntegrityHistoryPanel />
-        </div>
         <div className="flex-1 flex items-center justify-center p-6">
           <Empty
-            title="No catalog statistics"
-            description="Your catalog has no indexed files yet. Scan a volume to generate analytics."
+            title="Nothing cataloged yet"
+            description="Add a folder (Drives › Add a folder) to see what takes up space."
             icon={BarChart3}
           />
         </div>
@@ -157,11 +153,6 @@ export const Stats: React.FC = () => {
             );
           })}
         </div>
-      </div>
-
-      {/* Cryptographic Integrity Verification History Panel */}
-      <div className="p-4 border-b border-neutral-800 shrink-0">
-        <IntegrityHistoryPanel />
       </div>
 
       {/* Largest Files Table (Virtualized) */}

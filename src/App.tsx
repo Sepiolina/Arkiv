@@ -2,17 +2,30 @@ import React, { useEffect, useState } from "react";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
 import { Browse } from "./pages/Browse";
+import { CleanUp } from "./pages/CleanUp";
 import { Compare } from "./pages/Compare";
-import { Duplicates } from "./pages/Duplicates";
+import { Drives } from "./pages/Drives";
+import { History } from "./pages/History";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
-import { Stats } from "./pages/Stats";
 import { Tags } from "./pages/Tags";
 import { LiveJobBar } from "./components/LiveJobBar";
 import { CatalogGate } from "./components/CatalogGate";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider } from "./toast";
+
+/** Number keys follow the sidebar order. */
+export const PAGE_KEYS: Record<string, Page> = {
+  "1": "browse",
+  "2": "search",
+  "3": "tags",
+  "4": "cleanup",
+  "5": "compare",
+  "6": "drives",
+  "7": "history",
+  "8": "settings",
+};
 
 function MainLayout() {
   const [page, setPage] = useState<Page>("browse");
@@ -75,20 +88,8 @@ function MainLayout() {
           box.focus();
           box.select();
         }
-      } else if (e.key === "1") {
-        setPage("browse");
-      } else if (e.key === "2") {
-        setPage("tags");
-      } else if (e.key === "3") {
-        setPage("search");
-      } else if (e.key === "4") {
-        setPage("duplicates");
-      } else if (e.key === "5") {
-        setPage("compare");
-      } else if (e.key === "6") {
-        setPage("stats");
-      } else if (e.key === "7") {
-        setPage("settings");
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && PAGE_KEYS[e.key]) {
+        setPage(PAGE_KEYS[e.key]);
       }
     };
 
@@ -120,12 +121,21 @@ function MainLayout() {
         );
       case "search":
         return <Search />;
-      case "duplicates":
-        return <Duplicates />;
+      case "cleanup":
+        return <CleanUp />;
       case "compare":
         return <Compare />;
-      case "stats":
-        return <Stats />;
+      case "drives":
+        return (
+          <Drives
+            onOpen={(volumeId, path) => {
+              setBrowseJump({ volumeId, path, nonce: Date.now() });
+              setPage("browse");
+            }}
+          />
+        );
+      case "history":
+        return <History />;
       case "settings":
         return <Settings />;
       default:

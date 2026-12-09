@@ -54,14 +54,17 @@ fn main() {
             get_storage_info,
             open_app_directory,
             open_directory,
-            eject
+            eject,
+            prepare_unplug,
+            reopen_catalog
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
-            // Make sure the last catalog changes reach the disk.
+            // Close the catalog cleanly: everything lands in the main file and
+            // no side files are left behind (tidy on a USB stick).
             if let tauri::RunEvent::Exit = event {
-                arkiv_core::store::flush();
+                let _ = arkiv_core::store::close_for_unplug();
             }
         });
 }

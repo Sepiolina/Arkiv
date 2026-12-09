@@ -35,7 +35,8 @@ use crate::tags::Tag;
 use crate::volume::{DriveInfo, Root};
 
 /// 1: initial SQLite catalog. 2: covering indexes for SQL-side browse and stats.
-pub const SCHEMA_VERSION: i64 = 2;
+/// 3: drive identity (`volume_key`, `subpath`) and `last_seen`.
+pub const SCHEMA_VERSION: i64 = 3;
 pub const MIN_PASSPHRASE_CHARS: usize = 8;
 
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -44,7 +45,8 @@ const SCHEMA: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE drives(
     id INTEGER PRIMARY KEY, uuid TEXT NOT NULL, label TEXT, mount_path TEXT,
-    total_bytes INTEGER, available_bytes INTEGER, custom INTEGER NOT NULL DEFAULT 0);
+    total_bytes INTEGER, available_bytes INTEGER, custom INTEGER NOT NULL DEFAULT 0,
+    volume_key TEXT, subpath TEXT, last_seen INTEGER);
 CREATE TABLE roots(
     id INTEGER PRIMARY KEY, volume_id INTEGER NOT NULL, rel_path TEXT NOT NULL,
     alias TEXT, mounted INTEGER NOT NULL DEFAULT 0);
@@ -72,12 +74,38 @@ CREATE INDEX files_stats ON files(missing, kind, size);
 /// Upgrades, applied in order to databases created with an older schema.
 /// Version 2 makes folder browsing (counts and sizes per folder) and the
 /// statistics index-only scans.
-const MIGRATIONS: &[(i64, &str)] = &[(
-    2,
-    "DROP INDEX IF EXISTS files_volume_parent;
-     CREATE INDEX files_volume_parent ON files(volume_id, parent_path, size);
-     CREATE INDEX IF NOT EXISTS files_stats ON files(missing, kind, size);",
-)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        2,
+        "DROP INDEX IF EXISTS files_volume_parent;
+         CREATE INDEX files_volume_parent ON files(volume_id, parent_path, size);
+         CREATE INDEX IF NOT EXISTS files_stats ON files(missing, kind, size);",
+    ),
+    // 3: drive identity; columns are added by `add_missing_columns`.
+    (3, ""),
+];
+
+/// Columns added after version 1, per table. Added only where missing, so an
+/// upgrade can run again safely.
+const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("drives", "volume_key", "TEXT"),
+    ("drives", "subpath", "TEXT"),
+    ("drives", "last_seen", "INTEGER"),
+];
+
+fn add_missing_columns(conn: &Connection) -> Result<(), ArkivError> {
+    for (table, col, ty) in ADDED_COLUMNS {
+        let exists: bool = conn.query_row(
+            &format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+            [col],
+            |r| r.get::<_, i64>(0).map(|n| n > 0),
+        )?;
+        if !exists {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty};"))?;
+        }
+    }
+    Ok(())
+}
 
 // ---------------------------------------------------------------------------
 // File-level probing
@@ -279,6 +307,9 @@ fn ensure_schema(conn: &Connection) -> Result<(), ArkivError> {
             conn.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {}; COMMIT;", sql, to))?;
         }
     }
+    if v < SCHEMA_VERSION {
+        add_missing_columns(conn)?;
+    }
     Ok(())
 }
 
@@ -380,6 +411,9 @@ fn drive_fp(d: &DriveInfo, b: &mut Vec<u8>) -> u128 {
     w_i64(b, d.total_bytes.map(|v| v as i64).unwrap_or(-1));
     w_i64(b, d.available_bytes.map(|v| v as i64).unwrap_or(-1));
     b.push(d.custom as u8);
+    w_opt(b, &d.volume_key);
+    w_opt(b, &d.subpath);
+    w_i64(b, d.last_seen.unwrap_or(-1));
     fp(b)
 }
 
@@ -658,7 +692,8 @@ impl Db {
         }
         let drives = {
             let mut st = conn.prepare(
-                "SELECT id, uuid, label, mount_path, total_bytes, available_bytes, custom FROM drives ORDER BY id",
+                "SELECT id, uuid, label, mount_path, total_bytes, available_bytes, custom, volume_key, subpath, last_seen
+                 FROM drives ORDER BY id",
             )?;
             let v = st
                 .query_map([], |r| {
@@ -670,6 +705,10 @@ impl Db {
                         total_bytes: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
                         available_bytes: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
                         custom: r.get::<_, i64>(6)? != 0,
+                        volume_key: r.get(7)?,
+                        subpath: r.get(8)?,
+                        last_seen: r.get(9)?,
+                        connected: false,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
@@ -780,8 +819,9 @@ impl Db {
                 del.execute([id])?;
             }
             let mut up = tx.prepare_cached(
-                "INSERT OR REPLACE INTO drives(id, uuid, label, mount_path, total_bytes, available_bytes, custom)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT OR REPLACE INTO drives(id, uuid, label, mount_path, total_bytes, available_bytes, custom,
+                    volume_key, subpath, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for x in &delta.drives {
                 up.execute(params![
@@ -791,7 +831,10 @@ impl Db {
                     x.mount_path,
                     x.total_bytes.map(|v| v as i64),
                     x.available_bytes.map(|v| v as i64),
-                    x.custom as i64
+                    x.custom as i64,
+                    x.volume_key,
+                    x.subpath,
+                    x.last_seen
                 ])?;
             }
         }

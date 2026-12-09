@@ -830,7 +830,8 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                   {(() => {
                     const name = d.label || d.uuid;
                     const mount = (d.mountPath || "").replace(/[\\/]+$/, "");
-                    return mount && !name.toLowerCase().includes(mount.toLowerCase()) ? `${name} (${d.mountPath})` : name;
+                    const shown = mount && !name.toLowerCase().includes(mount.toLowerCase()) ? `${name} (${d.mountPath})` : name;
+                    return d.connected === false ? `${shown} (not connected)` : shown;
                   })()}
                 </option>
               ))
@@ -1201,6 +1202,20 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
             <Trash2 className="w-3.5 h-3.5" />
             <span>Trash</span>
           </button>
+        </div>
+      )}
+
+      {activeDrive && activeDrive.connected === false && (
+        <div
+          role="status"
+          className="px-4 py-2 border-b border-neutral-800 bg-neutral-900/70 text-[11px] text-neutral-300 flex items-center gap-2"
+        >
+          <HardDrive className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <span>
+            <strong className="font-medium text-neutral-100">{activeDrive.label || "This drive"}</strong> isn't connected.
+            You're browsing its catalog: you can search and tag, but opening or moving files needs the drive plugged in
+            (any drive letter works).
+          </span>
         </div>
       )}
 

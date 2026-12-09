@@ -271,6 +271,8 @@ pub fn parent_of_rel(rel: &str) -> String {
 static CATALOG: Mutex<Option<Store>> = Mutex::new(None);
 /// True while the catalog is encrypted and has not been unlocked.
 static LOCKED: AtomicBool = AtomicBool::new(false);
+/// True after [`close_for_unplug`] until [`reopen_catalog`]: nothing is open.
+static CLOSED: AtomicBool = AtomicBool::new(false);
 static OPEN_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static STORE_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -292,6 +294,7 @@ pub fn set_store_path_override(path: Option<PathBuf>) {
     *g = None;
     *lock(&OPEN_ERROR) = None;
     LOCKED.store(false, Ordering::SeqCst);
+    CLOSED.store(false, Ordering::SeqCst);
     *lock(&STORE_PATH_OVERRIDE) = path;
 }
 
@@ -388,7 +391,7 @@ fn fresh(path: &Path) -> Result<Opened, ArkivError> {
 /// Open the catalog if it is not open yet. Afterwards either the slot is
 /// filled or `LOCKED` is true.
 fn ensure_open(slot: &mut Option<Store>) {
-    if slot.is_some() || LOCKED.load(Ordering::SeqCst) {
+    if slot.is_some() || LOCKED.load(Ordering::SeqCst) || CLOSED.load(Ordering::SeqCst) {
         return;
     }
     let path = store_path();
@@ -476,6 +479,34 @@ pub struct CatalogStatus {
     pub plaintext_leftovers: Vec<String>,
     /// Set when the catalog could not be opened and the app runs in memory only.
     pub error: Option<String>,
+    /// Closed for unplugging ([`close_for_unplug`]); reopen to continue.
+    #[serde(default)]
+    pub closed: bool,
+}
+
+/// Get the catalog ready for its drive to be unplugged: everything is written
+/// into the main database file (the `-wal` / `-shm` side files disappear) and
+/// the file is closed, so no open handle keeps the drive busy. It stays
+/// closed (the app shows an empty, read-nothing catalog) until
+/// [`reopen_catalog`]. An encrypted catalog asks for its passphrase again.
+pub fn close_for_unplug() -> Result<(), ArkivError> {
+    let mut g = lock(&CATALOG);
+    if let Some(s) = g.as_mut() {
+        if !s.files.conn().is_autocommit() {
+            s.rollback();
+        }
+        s.files.conn().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    }
+    *g = None;
+    CLOSED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Open the catalog again after [`close_for_unplug`].
+pub fn reopen_catalog() {
+    let _g = lock(&CATALOG);
+    CLOSED.store(false, Ordering::SeqCst);
+    LOCKED.store(false, Ordering::SeqCst);
 }
 
 pub fn catalog_status() -> CatalogStatus {
@@ -496,6 +527,7 @@ pub fn catalog_status() -> CatalogStatus {
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
         error: lock(&OPEN_ERROR).clone(),
+        closed: CLOSED.load(Ordering::SeqCst),
     }
 }
 

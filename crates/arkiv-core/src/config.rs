@@ -45,6 +45,10 @@ pub struct StorageInfo {
     pub exempted_paths: Vec<String>,
     pub storage_exists: bool,
     pub storage_writable: bool,
+    /// Plain-language problem with where the app runs from (e.g. a read-only
+    /// copy), shown in Settings and at startup.
+    #[serde(default)]
+    pub location_warning: Option<String>,
 }
 
 static CONFIG_STORE: Mutex<Option<Config>> = Mutex::new(None);
@@ -78,14 +82,67 @@ pub fn is_path_on_removable_drive(path_str: &str) -> bool {
     }
 }
 
-/// Return the application root directory (where the executable or main project lives)
+/// The folder the app lives in, as the user sees it. Portable data goes here.
+///
+/// * Windows / plain executables: the executable's folder.
+/// * macOS: the folder containing `Arkiv.app` (not the inside of the bundle,
+///   which is signed and must not be written to).
+/// * Linux AppImage: the folder containing the `.AppImage` file (the program
+///   itself runs from a temporary read-only mount).
 pub fn get_app_home_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        if let Some(parent) = Path::new(&appimage).parent() {
             return parent.to_path_buf();
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        return app_home_for_exe(&exe);
+    }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// See [`get_app_home_dir`]: the folder for an executable at `exe`.
+pub fn app_home_for_exe(exe: &Path) -> PathBuf {
+    let Some(dir) = exe.parent() else { return PathBuf::from(".") };
+    // .../Arkiv.app/Contents/MacOS/arkiv  ->  ...
+    let is_bundle = dir.file_name().map(|n| n == "MacOS").unwrap_or(false)
+        && dir.parent().and_then(|c| c.file_name()).map(|n| n == "Contents").unwrap_or(false);
+    if is_bundle {
+        if let Some(app) = dir.parent().and_then(|c| c.parent()) {
+            if app.extension().map(|e| e.eq_ignore_ascii_case("app")).unwrap_or(false) {
+                if let Some(outside) = app.parent() {
+                    return outside.to_path_buf();
+                }
+            }
+        }
+    }
+    dir.to_path_buf()
+}
+
+/// A problem with where the app runs from that stops portable mode from
+/// working, in words a user can act on. `None` when all is well.
+pub fn app_location_warning(home: &Path, portable: bool) -> Option<String> {
+    let h = home.to_string_lossy();
+    if h.contains("/AppTranslocation/") {
+        return Some(
+            "macOS is running Arkiv from a temporary read-only copy, so portable data can't be saved next to it. \
+             Move Arkiv.app to another folder (for example out of Downloads, or onto your drive) with Finder, then open it again."
+                .into(),
+        );
+    }
+    if portable {
+        let probe = home.join(".arkiv_write_test");
+        let writable = fs::write(&probe, b"ok").is_ok();
+        let _ = fs::remove_file(&probe);
+        if !writable {
+            return Some(format!(
+                "Portable mode keeps Arkiv's data next to the app, but this folder is read-only: {}. \
+                 Copy Arkiv to a writable drive or folder, or turn portable mode off.",
+                home.display()
+            ));
+        }
+    }
+    None
 }
 
 /// Platform default location for Arkiv's data when not running portably.
@@ -282,11 +339,13 @@ pub fn get_storage_info() -> StorageInfo {
         .map(|p| p.to_string_lossy().to_string())
         .collect();
 
+    let is_portable = cfg.portable || home.join("portable.txt").exists();
     StorageInfo {
+        location_warning: app_location_warning(&home, is_portable),
         home_dir: home.to_string_lossy().to_string(),
         data_dir: cfg.data_dir,
         resolved_storage_path: resolved_path_str,
-        is_portable: cfg.portable || home.join("portable.txt").exists(),
+        is_portable,
         exempt_self_home_dir: cfg.exempt_self_home_dir.unwrap_or(true),
         is_removable_usb,
         exempted_paths: exempted_strings,
@@ -368,4 +427,32 @@ pub fn set_app_config(config: Config) -> Result<(), String> {
     // The catalog location may have changed: reload it from the new place.
     crate::store::reload_store();
     Ok(())
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn app_folder_is_outside_a_macos_bundle() {
+        let exe = Path::new("/Volumes/USB/Arkiv.app/Contents/MacOS/arkiv");
+        assert_eq!(app_home_for_exe(exe), PathBuf::from("/Volumes/USB"));
+        let plain = Path::new("/media/usb/arkiv/arkiv");
+        assert_eq!(app_home_for_exe(plain), PathBuf::from("/media/usb/arkiv"));
+        // A folder merely named MacOS is not a bundle.
+        let not_bundle = Path::new("/data/MacOS/arkiv");
+        assert_eq!(app_home_for_exe(not_bundle), PathBuf::from("/data/MacOS"));
+    }
+
+    #[test]
+    fn warns_about_read_only_and_translocated_locations() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(app_location_warning(t.path(), true), None);
+        assert_eq!(app_location_warning(t.path(), false), None);
+        let tr = Path::new("/private/var/folders/x/AppTranslocation/ABC/d");
+        assert!(app_location_warning(tr, false).unwrap().contains("temporary read-only copy"));
+        let missing = t.path().join("no/such/dir");
+        assert!(app_location_warning(&missing, true).unwrap().contains("read-only"));
+        assert_eq!(app_location_warning(&missing, false), None, "only matters in portable mode");
+    }
 }
