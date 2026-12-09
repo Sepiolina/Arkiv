@@ -473,7 +473,7 @@ export const Compare: React.FC = () => {
                       disabled={isPickingFolderA}
                       onClick={() => handlePickFolderOnPC("A")}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-950/70 hover:bg-blue-900/70 border border-blue-800 text-blue-300 hover:text-blue-200 text-xs font-medium cursor-pointer transition-colors"
-                      title="เลือกโฟลเดอร์จากเครื่องคอมพิวเตอร์ของคุณ"
+                      title="Pick a folder on this computer"
                     >
                       <Laptop className="w-3 h-3 text-blue-400" />
                       <span>{isPickingFolderA ? "Opening..." : "Browse PC"}</span>
@@ -488,7 +488,7 @@ export const Compare: React.FC = () => {
                         setPickerSearchQuery("");
                       }}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-white text-xs font-medium cursor-pointer transition-colors"
-                      title="เลือกจากรายการโฟลเดอร์ในแคตตาล็อก"
+                      title="Pick a folder that is already in the catalog"
                     >
                       <FolderTree className="w-3 h-3 text-neutral-400" />
                       <span>From Catalog</span>
@@ -572,7 +572,7 @@ export const Compare: React.FC = () => {
                       disabled={isPickingFolderB}
                       onClick={() => handlePickFolderOnPC("B")}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-purple-950/70 hover:bg-purple-900/70 border border-purple-800 text-purple-300 hover:text-purple-200 text-xs font-medium cursor-pointer transition-colors"
-                      title="เลือกโฟลเดอร์จากเครื่องคอมพิวเตอร์ของคุณ"
+                      title="Pick a folder on this computer"
                     >
                       <Laptop className="w-3 h-3 text-purple-400" />
                       <span>{isPickingFolderB ? "Opening..." : "Browse PC"}</span>
@@ -587,7 +587,7 @@ export const Compare: React.FC = () => {
                         setPickerSearchQuery("");
                       }}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-white text-xs font-medium cursor-pointer transition-colors"
-                      title="เลือกจากรายการโฟลเดอร์ในแคตตาล็อก"
+                      title="Pick a folder that is already in the catalog"
                     >
                       <FolderTree className="w-3 h-3 text-neutral-400" />
                       <span>From Catalog</span>

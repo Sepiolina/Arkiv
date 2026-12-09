@@ -470,7 +470,7 @@ export const Search: React.FC = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search filenames, path, content..."
+              placeholder="Search file and folder names…"
               className="w-full pl-9 pr-8 py-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500 transition-colors"
             />
             {query && (

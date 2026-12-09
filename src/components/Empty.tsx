@@ -7,7 +7,12 @@ interface EmptyProps {
   action?: {
     label: string;
     onClick: () => void;
+    /** Show as the page's main call to action. */
+    primary?: boolean;
+    disabled?: boolean;
   };
+  /** Small print under the action. */
+  note?: string;
   icon?: React.ComponentType<{ className?: string }>;
 }
 
@@ -15,6 +20,7 @@ export const Empty: React.FC<EmptyProps> = ({
   title = "No files found",
   description = "No items match your query or this directory is empty.",
   action,
+  note,
   icon: Icon = FolderOpen,
 }) => {
   return (
@@ -30,11 +36,17 @@ export const Empty: React.FC<EmptyProps> = ({
         <button
           type="button"
           onClick={action.onClick}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-medium text-neutral-200 transition-colors"
+          disabled={action.disabled}
+          className={
+            action.primary
+              ? "inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
+              : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-medium text-neutral-200 transition-colors disabled:opacity-50"
+          }
         >
           {action.label}
         </button>
       )}
+      {note && <p className="text-[11px] text-neutral-500 max-w-sm mt-3 leading-relaxed">{note}</p>}
     </div>
   );
 };
