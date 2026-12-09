@@ -11,6 +11,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Transfer**: Copy terabytes between drives, resumably, with every copy checked, nothing overwritten, and the time left shown.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
 - **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
 - **Dual Runtime Support**:
@@ -153,12 +154,26 @@ The trash keeps files recoverable. **Safe delete** destroys them, so undelete an
 
 **Limits:** on SSDs and USB flash drives the drive's controller may keep old copies in spare blocks (wear leveling). Copy-on-write filesystems (APFS, Btrfs, ZFS), backups, snapshots and cloud sync can hold copies too. For data that must never be recovered, keep the drive encrypted (BitLocker, FileVault, LUKS), or keep such files in a secure folder from the start, so that only ciphertext ever touches the disk.
 
+## Transfer: copy lots of files between drives
+
+**Transfer** (sidebar, key `7`) copies a whole drive, folders or files to another place. For example, it can move a 1 TB USB SSD onto a notebook's own SSD. On Drives, the ⇄ button on a connected drive opens Transfer with that drive filled in. It is built for terabytes:
+
+- **Before you start**, it shows how many files there are and how big they are, what's already copied, what's left, whether it fits, and a rough time estimate.
+- **While it runs**, it shows the speed, time left and the current file, and the sidebar shows the percentage. You can keep using Arkiv in the meantime. The computer is kept from sleeping (the screen may still turn off). Several files are copied at once; tick the hard-disk option to copy one at a time.
+- **Every copy is checked.** Each file is hashed (BLAKE3) as it is written, flushed to disk, read back and compared before it gets its real name. Folders, empty folders and modification dates are kept.
+- **Stop it any time, and start again later.** Each finished file is recorded in `.arkiv-transfer.log` in the destination folder. Running the same transfer again skips those files without reading them, so a transfer that was stopped, unplugged or cut off by a crash continues where it left off. A half-written file is never left behind.
+- **Nothing is overwritten.** A file that is already there with the same name and size (copied with Explorer or Finder, say) is compared byte for byte. If it matches, it counts as done. A *different* file with the same name is either left alone (and listed) or kept next to the new copy as `name (2).ext`.
+- **Check copies** re-reads every copy and compares it with the hash recorded when it was copied. Do this before wiping the original drive. For a real end-to-end check, run it after unplugging and reconnecting the destination, or after a restart, so the files are read from disk rather than memory.
+- Files that fail (a bad spot on the drive, a name this system doesn't allow) are listed with the reason. Starting again retries them.
+
+The originals are never changed. Step 2 of **Empty and wipe a drive** uses the same engine.
+
 ## Empty and wipe a drive (even the one Arkiv runs from)
 
 Arkiv can't wipe the drive it runs from: the program and its catalog would be destroyed while in use. So Drives › **Empty and wipe…** (the flame button on a drive, or the link under "Arkiv is running portably") guides you through four steps:
 
 1. **Run Arkiv from this computer.** Arkiv copies itself and its catalog to a folder you pick (it creates `Arkiv` there), as a portable copy. Then *Switch to the copy now* starts the copy and closes the one on the drive.
-2. **Copy the drive's files to this computer.** You pick a place and see the size and free space first. Every file is read back and compared with the original (BLAKE3), and folders and modification dates are kept. Or choose *I don't need the files*.
+2. **Copy the drive's files to this computer.** You pick a place and see the size and free space first. This step uses Transfer (below), so every file is checked, and a stopped copy continues where it left off. Files that fail can be retried, or left behind on purpose. Or choose *I don't need the files*.
 3. **Wipe the drive.** Everything on it is shredded (1 or 3 passes). You can also overwrite the free space, which reaches blocks from files deleted earlier and is recommended for SSDs and USB sticks. Type the drive's name to confirm. Arkiv refuses while it still runs from that drive, and it never wipes the system drive or a drive holding your user folder.
 4. **Put Arkiv back.** Arkiv copies itself and the catalog to `Arkiv` on the drive, then *Switch to Arkiv on the drive*. Optionally, the copy on this computer is removed: only what Arkiv put there, and its catalog is shredded.
 

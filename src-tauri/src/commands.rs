@@ -625,7 +625,8 @@ pub fn empty_trash(app: AppHandle, method: String) -> CmdResult<ShredReport> {
 
 // ==================== Move Arkiv / empty a drive ====================
 
-use core::relocate::{self, ArkivLocation, CopyPlan, CopyReport, Manifest, WipeReport};
+use core::relocate::{self, ArkivLocation, Manifest, WipeReport};
+use core::transfer::{self, CheckReport, TransferOptions, TransferPlan, TransferReport};
 
 fn relocate_progress(app: &AppHandle) -> impl FnMut(&str, u64, u64, &str) + '_ {
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
@@ -665,19 +666,6 @@ pub fn switch_to_arkiv_copy(app: AppHandle, home: String, remove_this: bool) -> 
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn plan_drive_copy(src: String, dest: String) -> CopyPlan {
-    relocate::plan_copy(Path::new(&src), Path::new(&dest))
-}
-
-/// Copy everything under `src` into `dest`, verifying each file.
-#[tauri::command(async)]
-pub fn copy_drive_files(app: AppHandle, src: String, dest: String) -> CmdResult<CopyReport> {
-    let mut p = relocate_progress(&app);
-    relocate::copy_files_verified(Path::new(&src), Path::new(&dest), &mut |d, t, n| p("copy", d, t, n))
-        .map_err(|e| e.to_string())
-}
-
 /// Why the drive at `mount` can't be wiped now (None when it can).
 #[tauri::command(async)]
 pub fn wipe_check(mount: String) -> Option<String> {
@@ -689,4 +677,41 @@ pub fn wipe_drive(app: AppHandle, mount: String, method: String, free_space: boo
     let method = ShredMethod::parse(&method).map_err(|e| e.to_string())?;
     let mut p = relocate_progress(&app);
     relocate::wipe_drive(Path::new(&mount), method, free_space, &mut p).map_err(|e| e.to_string())
+}
+
+// ==================== Transfer (copy lots of files between drives) ====================
+
+fn transfer_progress(app: &AppHandle) -> impl FnMut(&transfer::TransferProgress) + '_ {
+    move |p| {
+        let _ = app.emit("transfer-progress", p);
+    }
+}
+
+/// What a transfer would copy, skip and check, and whether it fits.
+#[tauri::command(async)]
+pub fn plan_transfer(options: TransferOptions) -> CmdResult<TransferPlan> {
+    transfer::plan_transfer(&options).map_err(|e| e.to_string())
+}
+
+/// Copy (or resume copying) the sources into the destination, checking each
+/// copy. Progress arrives as `transfer-progress` events.
+#[tauri::command(async)]
+pub fn run_transfer(app: AppHandle, options: TransferOptions) -> CmdResult<TransferReport> {
+    transfer::run_transfer(&options, &mut transfer_progress(&app)).map_err(|e| e.to_string())
+}
+
+/// Re-read every copy in `dest` and compare it to what was copied.
+#[tauri::command(async)]
+pub fn check_transfer(app: AppHandle, dest: String) -> CmdResult<CheckReport> {
+    transfer::check_transfer(Path::new(&dest), 0, &mut transfer_progress(&app)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_transfer() {
+    transfer::cancel();
+}
+
+#[tauri::command]
+pub fn transfer_running() -> bool {
+    transfer::is_running()
 }

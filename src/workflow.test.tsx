@@ -27,7 +27,7 @@ describe("navigation follows workflows", () => {
       expect(within(nav).getByRole("button", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     }
     for (const g of NAV_GROUPS) for (const item of g.items) expect(PAGE_KEYS[item.shortcut]).toBe(item.id);
-    expect(PAGE_KEYS["9"]).toBe("settings");
+    expect(PAGE_KEYS["0"]).toBe("settings");
   });
 });
 

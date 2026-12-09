@@ -99,8 +99,11 @@ fn main() {
             arkiv_location,
             copy_arkiv,
             switch_to_arkiv_copy,
-            plan_drive_copy,
-            copy_drive_files,
+            plan_transfer,
+            run_transfer,
+            check_transfer,
+            cancel_transfer,
+            transfer_running,
             wipe_check,
             wipe_drive
         ])

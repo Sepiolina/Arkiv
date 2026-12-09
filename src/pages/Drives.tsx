@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Flame,
   FolderOpen,
   FolderPlus,
@@ -37,6 +38,8 @@ import type { DriveInfo, Root, StorageInfo } from "../types";
 interface DrivesProps {
   /** Open a drive (and folder) in the Library. */
   onOpen: (volumeId: number, path: string) => void;
+  /** Open Transfer with this drive (or folder) as what to copy. */
+  onTransfer?: (source: string) => void;
 }
 
 /** "just now", "5 minutes ago", "3 days ago". */
@@ -72,7 +75,7 @@ const pathInDrive = (root: Root, drive?: DriveInfo) => {
   return p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
 };
 
-export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
+export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
   const toast = useToast();
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [roots, setRoots] = useState<Root[]>([]);
@@ -388,6 +391,17 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
                       >
                         <FolderOpen className="w-3.5 h-3.5" /> Open in Library
                       </button>
+                      {connected && d.mountPath && d.mountPath !== "/" && onTransfer && (
+                        <button
+                          type="button"
+                          onClick={() => onTransfer(d.mountPath!)}
+                          className="p-1.5 rounded-md text-neutral-500 hover:text-emerald-300 hover:bg-neutral-800"
+                          aria-label={`Copy ${d.label || "drive"} to another drive`}
+                          title="Copy everything on this drive to this computer (resumable, checked)"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {connected && d.mountPath && d.mountPath !== "/" && (
                         <button
                           type="button"
@@ -500,6 +514,17 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
                       >
                         Catalog this drive
                       </button>
+                      {d.mountPath && d.mountPath !== "/" && onTransfer && (
+                        <button
+                          type="button"
+                          onClick={() => onTransfer(d.mountPath!)}
+                          className="p-1.5 rounded-md text-neutral-500 hover:text-emerald-300 hover:bg-neutral-800"
+                          aria-label={`Copy ${d.label || "drive"} to another drive`}
+                          title="Copy everything on this drive to this computer (resumable, checked)"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {d.mountPath && d.mountPath !== "/" && (
                         <button
                           type="button"

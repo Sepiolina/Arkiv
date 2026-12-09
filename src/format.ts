@@ -100,3 +100,13 @@ export function sortFileRows(
     return cmp * dir;
   });
 }
+
+/** "under a minute", "12 min", "3 h 05 min". */
+export const formatDuration = (secs: number | null | undefined): string => {
+  if (secs === null || secs === undefined || !isFinite(secs)) return "…";
+  if (secs < 60) return "under a minute";
+  const m = Math.round(secs / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return `${h} h ${String(m % 60).padStart(2, "0")} min`;
+};

@@ -1,6 +1,6 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
 export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
-export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "vault" | "history" | "settings";
+export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "transfer" | "vault" | "history" | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
 
@@ -365,17 +365,74 @@ export interface ArkivLocation {
   isCopy: boolean;
 }
 
-export interface CopyPlan {
-  files: number;
-  bytes: number;
-  available: number | null;
+export type OnConflict = "skip" | "keepBoth";
+
+export interface TransferOptions {
+  sources: string[];
+  dest: string;
+  /** One source folder: put what's inside it straight into dest. */
+  contentsOnly?: boolean;
+  onConflict?: OnConflict;
+  /** Files copied at once; 1 for hard disks, 0 = default. */
+  workers?: number;
 }
 
-export interface CopyReport {
+export interface TransferPlan {
   files: number;
   bytes: number;
-  failed: [string, string][];
+  newFiles: number;
+  newBytes: number;
+  doneFiles: number;
+  doneBytes: number;
+  checkFiles: number;
+  checkBytes: number;
+  conflictFiles: number;
+  conflictBytes: number;
+  conflictExamples: string[];
+  unreadable: [string, string][];
+  needed: number;
+  available: number | null;
+  enoughSpace: boolean;
+  targets: string[];
+}
+
+export interface TransferProgress {
+  stage: "copy" | "check";
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  failed: number;
+  current: string;
+  bytesPerSec: number;
+  etaSecs: number | null;
+  elapsedSecs: number;
+}
+
+export interface TransferReport {
   dest: string;
+  copiedFiles: number;
+  copiedBytes: number;
+  alreadyFiles: number;
+  alreadyBytes: number;
+  skipped: string[];
+  skippedCount: number;
+  keptBoth: number;
+  failed: [string, string][];
+  failedCount: number;
+  cancelled: boolean;
+  seconds: number;
+}
+
+export interface TransferCheckReport {
+  dest: string;
+  checked: number;
+  bytes: number;
+  mismatched: string[];
+  missing: string[];
+  unreadable: [string, string][];
+  cancelled: boolean;
+  seconds: number;
 }
 
 export interface WipeReport {

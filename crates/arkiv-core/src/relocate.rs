@@ -18,6 +18,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rand::{RngCore, SeedableRng};
@@ -29,13 +30,15 @@ use crate::walk::{canonical, is_within, path_key};
 
 pub const MANIFEST: &str = "arkiv-copy.json";
 const BUF: usize = 1 << 20;
+/// Suffix of a copy in progress (`.name.arkiv-part`); never copied itself.
+pub const PART_SUFFIX: &str = ".arkiv-part";
 
 // ==================== Verified copy ====================
 
 /// Like `canonical`, but also for paths that don't exist yet: resolves the
 /// deepest existing ancestor (symlinks such as macOS `/var` → `/private/var`
 /// included) and appends the rest.
-fn resolved(p: &Path) -> PathBuf {
+pub(crate) fn resolved(p: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut cur = p;
     loop {
@@ -56,33 +59,55 @@ fn resolved(p: &Path) -> PathBuf {
     }
 }
 
-fn hash_file(p: &Path) -> io::Result<blake3::Hash> {
+pub(crate) fn hash_file(p: &Path) -> io::Result<blake3::Hash> {
+    hash_file_until(p, &mut |_| {}, &AtomicBool::new(false))
+}
+
+/// Hash a file, reporting bytes read and stopping when `stop` is set.
+pub(crate) fn hash_file_until(p: &Path, progress: &mut dyn FnMut(u64), stop: &AtomicBool) -> io::Result<blake3::Hash> {
     let mut r = BufReader::with_capacity(BUF, File::open(p)?);
     let mut h = blake3::Hasher::new();
     let mut buf = vec![0u8; BUF];
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
         let n = r.read(&mut buf)?;
         if n == 0 {
             return Ok(h.finalize());
         }
         h.update(&buf[..n]);
+        progress(n as u64);
     }
 }
 
 /// Copy one file, flush it to disk, read it back and compare. Keeps the
 /// modification time. A partial copy is removed on any failure.
 pub fn copy_file_verified(src: &Path, dst: &Path, progress: &mut dyn FnMut(u64)) -> io::Result<u64> {
-    if dst.exists() {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    copy_verified(src, dst, progress, &NEVER).map(|(n, _)| n)
+}
+
+/// [`copy_file_verified`] that stops (removing the partial copy) as soon as
+/// `stop` is set, and also returns the content hash.
+pub(crate) fn copy_verified(
+    src: &Path,
+    dst: &Path,
+    progress: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> io::Result<(u64, blake3::Hash)> {
+    if fs::symlink_metadata(dst).is_ok() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
     }
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
     let part = dst.with_file_name(format!(
-        ".{}.arkiv-part",
-        dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        ".{}{}",
+        dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        PART_SUFFIX
     ));
-    let result = (|| -> io::Result<u64> {
+    let result = (|| -> io::Result<(u64, blake3::Hash)> {
         let md = fs::metadata(src)?;
         let mut r = BufReader::with_capacity(BUF, File::open(src)?);
         let mut w = BufWriter::with_capacity(BUF, File::create(&part)?);
@@ -90,6 +115,9 @@ pub fn copy_file_verified(src: &Path, dst: &Path, progress: &mut dyn FnMut(u64))
         let mut buf = vec![0u8; BUF];
         let mut total = 0u64;
         loop {
+            if stop.load(Ordering::Relaxed) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+            }
             let n = r.read(&mut buf)?;
             if n == 0 {
                 break;
@@ -105,11 +133,12 @@ pub fn copy_file_verified(src: &Path, dst: &Path, progress: &mut dyn FnMut(u64))
         }
         f.sync_all()?;
         drop(f);
-        if hash_file(&part)? != h.finalize() {
+        let hash = h.finalize();
+        if hash_file(&part)? != hash {
             return Err(io::Error::other("the copy does not match the original"));
         }
         fs::rename(&part, dst)?;
-        Ok(total)
+        Ok((total, hash))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&part);
@@ -120,7 +149,7 @@ pub fn copy_file_verified(src: &Path, dst: &Path, progress: &mut dyn FnMut(u64))
 /// Names never copied off a drive: the OS's own bookkeeping, Arkiv's drive
 /// identity file (copying it would make the copy look like the drive) and
 /// Arkiv's trash.
-fn skip_on_drive_copy(name: &str) -> bool {
+pub(crate) fn skip_on_drive_copy(name: &str) -> bool {
     name.eq_ignore_ascii_case("System Volume Information")
         || name.eq_ignore_ascii_case("$RECYCLE.BIN")
         || name == ".Trashes"
@@ -130,6 +159,8 @@ fn skip_on_drive_copy(name: &str) -> bool {
         || name == "lost+found"
         || name == ".arkiv_trash"
         || name == crate::volume::VOLUME_MARKER
+        || name == crate::transfer::LOG
+        || name.ends_with(PART_SUFFIX)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
