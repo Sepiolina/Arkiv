@@ -168,6 +168,16 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
 - **Library**: a notice when the open drive isn't connected; the drive picker marks it.
 - **Settings** keeps only settings (storage & portable, scan exclusions, encryption, archives, preferences): 3,418 → ~1,660 lines; drive, tag, sort/trash and history sections moved to their pages (tags are managed on the Tags page).
 
+## 2l. Secure folders (December 2026)
+
+- `crates/arkiv-core/src/vault.rs`: encrypted folders. Header `arkiv-vault.json` (plus a backup copy in `data/`) holds the Argon2id settings and the master key, wrapped with the header fields as AAD, so a header can't be edited into weaker settings. Entries are `data/<random>.akv`: prefix, 1 MiB chunks sealed with nonce = (index, last flag), then an encrypted metadata trailer. Rename and move append a new trailer.
+- Suites: XChaCha20-Poly1305, or an AES-256-GCM + XChaCha20-Poly1305 cascade. Per-file keys come from BLAKE3 `derive_key(master ‖ salt)`. KDF settings in a header are bounds-checked.
+- Keys live in an in-process session map (zeroized). They are dropped by `lock_all` on prepare-unplug and on exit, and by the UI idle auto-lock (default 10 min, `arkiv_vault_autolock_min`).
+- Remembered vaults live in `<data>/vaults.json`. Vaults under the app folder are stored as `@app/…`, so they survive drive-letter changes.
+- The walker skips any folder with a vault header, plus `*.akv` files.
+- UI: `src/pages/Vault.tsx` (sidebar key 7; History moves to 8, Settings to 9). The browser preview has an unencrypted in-memory stand-in.
+- Tests: 11 Rust vault tests (round trips at chunk boundaries, wrong key, key file, tamper and truncation, header downgrade, header backup, folders, path traversal), one walk test, and `Vault.test.tsx`. Timing: `cargo test --release --lib vault::timing -- --ignored --nocapture`.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

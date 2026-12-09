@@ -1,6 +1,6 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
 export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
-export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "history" | "settings";
+export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "vault" | "history" | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
 
@@ -284,3 +284,47 @@ export interface CatalogStatus {
   /** Closed so its drive can be unplugged; reopen to continue. */
   closed?: boolean;
 }
+
+// ==================== Secure folders ====================
+
+export interface VaultInfo {
+  path: string;
+  id: string;
+  label: string;
+  /** "xchacha20poly1305" | "aes256gcm+xchacha20poly1305" */
+  suite: string;
+  suiteLabel: string;
+  kdfMemoryMib: number;
+  kdfPasses: number;
+  usesKeyfile: boolean;
+  unlocked: boolean;
+  entries: number;
+  created: number;
+  /** False when the drive holding it is not connected. */
+  available: boolean;
+}
+
+export interface VaultEntry {
+  id: string;
+  name: string;
+  /** "" for the top level, "/"-separated. */
+  folder: string;
+  size: number;
+  /** Unix seconds. */
+  modified: number;
+  added: number;
+}
+
+export interface VaultAddReport {
+  added: VaultEntry[];
+  failed: [string, string][];
+  originalsRemoved: number;
+}
+
+export interface VaultCheck {
+  checked: number;
+  damaged: string[];
+}
+
+export type VaultSuite = "standard" | "cascade";
+export type VaultStrength = "standard" | "maximum";

@@ -23,6 +23,12 @@ import {
   Stats,
   StorageInfo,
   Tag,
+  VaultAddReport,
+  VaultCheck,
+  VaultEntry,
+  VaultInfo,
+  VaultStrength,
+  VaultSuite,
   VerifyReport,
 } from "./types";
 
@@ -2192,7 +2198,12 @@ let browserClosed = false;
  */
 export const prepareUnplug = async (): Promise<void> => {
   if (isTauri()) await tauriInvoke<void>("prepare_unplug");
-  else browserClosed = true;
+  else {
+    browserClosed = true;
+    previewVaults.forEach((v) => (v.info.unlocked = false));
+  }
+  // The backend also locks every secure folder.
+  window.dispatchEvent(new Event("arkiv-vaults-locked"));
   window.dispatchEvent(new Event(CATALOG_LOCK_EVENT));
 };
 
@@ -2216,4 +2227,234 @@ export const lockCatalog = async (): Promise<void> => {
 export const setCatalogPassphrase = async (current: string | null, next: string | null): Promise<void> => {
   if (!isTauri()) throw new Error("Catalog encryption needs the desktop app.");
   await tauriInvoke<void>("set_catalog_passphrase", { current, newPassphrase: next });
+};
+
+// ==================== Secure folders ====================
+//
+// In the desktop app everything goes to the Rust core (real encryption).
+// The browser preview keeps an in-memory stand-in so the screens can be
+// tried out; nothing in it is encrypted and it is gone on reload.
+
+interface PreviewVault {
+  info: VaultInfo;
+  secret: string;
+  entries: (VaultEntry & { data?: string })[];
+}
+const previewVaults = new Map<string, PreviewVault>();
+const pv = (path: string) => {
+  const v = previewVaults.get(path);
+  if (!v) throw new Error(`No secure folder at ${path}`);
+  return v;
+};
+const pvOpen = (path: string) => {
+  const v = pv(path);
+  if (!v.info.unlocked) throw new Error("This secure folder is locked. Unlock it first.");
+  return v;
+};
+const pvInfo = (v: PreviewVault): VaultInfo => ({ ...v.info, entries: v.entries.length });
+const randomId = () =>
+  Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+
+export const pickFiles = (title?: string) =>
+  isTauri() ? invoke<string[]>("pick_files", { title: title ?? null }) : Promise.resolve([] as string[]);
+
+export const pickFile = (title?: string) =>
+  isTauri() ? invoke<string | null>("pick_file", { title: title ?? null }) : Promise.resolve(null);
+
+export const pickFolder = (title?: string) =>
+  isTauri() ? invoke<string | null>("select_folder", { title: title ?? null }) : Promise.resolve(null);
+
+/** Save a new random key file; null when the user cancels. */
+export const createKeyfile = () =>
+  isTauri() ? invoke<string | null>("create_keyfile") : Promise.resolve("preview.key");
+
+export const listVaults = async (): Promise<VaultInfo[]> =>
+  isTauri() ? invoke<VaultInfo[]>("list_vaults") : [...previewVaults.values()].map(pvInfo);
+
+export const vaultInfo = async (path: string): Promise<VaultInfo> =>
+  isTauri() ? invoke<VaultInfo>("vault_info", { path }) : pvInfo(pv(path));
+
+export const createVault = async (opts: {
+  path: string;
+  label: string;
+  password: string;
+  keyfile?: string | null;
+  suite: VaultSuite;
+  strength: VaultStrength;
+}): Promise<VaultInfo> => {
+  if (isTauri()) return invoke<VaultInfo>("create_vault", { ...opts, keyfile: opts.keyfile ?? null });
+  if (!opts.keyfile && opts.password.length < 8)
+    throw new Error("Use a password of at least 8 characters (or add a key file).");
+  if (previewVaults.has(opts.path)) throw new Error("This folder is already a secure folder.");
+  const cascade = opts.suite === "cascade";
+  const max = opts.strength === "maximum";
+  const v: PreviewVault = {
+    secret: opts.password + "\u0000" + (opts.keyfile ?? ""),
+    entries: [],
+    info: {
+      path: opts.path,
+      id: randomId(),
+      label: opts.label.trim() || opts.path.split(/[\\/]/).filter(Boolean).pop() || "Secure folder",
+      suite: cascade ? "aes256gcm+xchacha20poly1305" : "xchacha20poly1305",
+      suiteLabel: cascade ? "AES-256-GCM + XChaCha20-Poly1305 cascade" : "XChaCha20-Poly1305 (256-bit)",
+      kdfMemoryMib: max ? 1024 : 256,
+      kdfPasses: max ? 4 : 3,
+      usesKeyfile: !!opts.keyfile,
+      unlocked: true,
+      entries: 0,
+      created: Math.floor(Date.now() / 1000),
+      available: true,
+    },
+  };
+  previewVaults.set(opts.path, v);
+  return pvInfo(v);
+};
+
+export const unlockVault = async (path: string, password: string, keyfile?: string | null): Promise<VaultInfo> => {
+  if (isTauri()) return invoke<VaultInfo>("unlock_vault", { path, password, keyfile: keyfile ?? null });
+  const v = pv(path);
+  if (v.info.usesKeyfile && !keyfile) throw new Error("This secure folder also needs its key file.");
+  if (v.secret !== password + "\u0000" + (keyfile ?? "")) throw new Error("Wrong password or key file.");
+  v.info.unlocked = true;
+  return pvInfo(v);
+};
+
+export const lockVault = async (path: string): Promise<void> => {
+  if (isTauri()) return invoke<void>("lock_vault", { path });
+  pv(path).info.unlocked = false;
+};
+
+export const lockAllVaults = async (): Promise<void> => {
+  if (isTauri()) return invoke<void>("lock_all_vaults");
+  previewVaults.forEach((v) => (v.info.unlocked = false));
+};
+
+export const forgetVault = async (path: string): Promise<void> => {
+  if (isTauri()) return invoke<void>("forget_vault", { path });
+  previewVaults.delete(path);
+};
+
+export const renameVault = async (path: string, label: string): Promise<VaultInfo> => {
+  if (isTauri()) return invoke<VaultInfo>("rename_vault", { path, label });
+  const v = pv(path);
+  v.info.label = label.trim();
+  return pvInfo(v);
+};
+
+export const changeVaultPassword = async (opts: {
+  path: string;
+  password: string;
+  keyfile?: string | null;
+  newPassword: string;
+  newKeyfile?: string | null;
+  strength?: VaultStrength | null;
+}): Promise<void> => {
+  if (isTauri())
+    return invoke<void>("change_vault_password", {
+      ...opts,
+      keyfile: opts.keyfile ?? null,
+      newKeyfile: opts.newKeyfile ?? null,
+      strength: opts.strength ?? null,
+    });
+  const v = pv(opts.path);
+  if (v.secret !== opts.password + "\u0000" + (opts.keyfile ?? "")) throw new Error("Wrong password or key file.");
+  v.secret = opts.newPassword + "\u0000" + (opts.newKeyfile ?? "");
+  v.info.usesKeyfile = !!opts.newKeyfile;
+};
+
+export const listVault = async (path: string): Promise<VaultEntry[]> => {
+  if (isTauri()) return invoke<VaultEntry[]>("list_vault", { path });
+  return pvOpen(path).entries.map(({ data: _data, ...e }) => e);
+};
+
+/** `onProgress(done, total, name)` while files are encrypted. */
+export const addToVault = async (
+  path: string,
+  sources: string[],
+  folder: string,
+  removeOriginals: boolean,
+  onProgress?: (done: number, total: number, name: string) => void,
+): Promise<VaultAddReport> => {
+  if (!isTauri()) throw new Error("Adding files from disk needs the desktop app.");
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<{ done: number; total: number; name: string }>("vault-progress", (e) =>
+    onProgress?.(e.payload.done, e.payload.total, e.payload.name),
+  );
+  try {
+    return await invoke<VaultAddReport>("add_to_vault", { path, sources, folder, removeOriginals });
+  } finally {
+    unlisten();
+  }
+};
+
+/** Browser preview only: "encrypt" files picked with a file input. */
+export const previewAddFiles = async (path: string, files: File[], folder: string): Promise<VaultAddReport> => {
+  const v = pvOpen(path);
+  const added: VaultEntry[] = [];
+  for (const f of files) {
+    const data = f.size <= 4 * 1024 * 1024 ? await f.arrayBuffer().then(bytesToBase64) : undefined;
+    const e = {
+      id: randomId(),
+      name: f.name,
+      folder,
+      size: f.size,
+      modified: Math.floor(f.lastModified / 1000),
+      added: Math.floor(Date.now() / 1000),
+    };
+    v.entries.push({ ...e, data });
+    added.push(e);
+  }
+  return { added, failed: [], originalsRemoved: 0 };
+};
+
+const bytesToBase64 = (buf: ArrayBuffer) => {
+  const bytes = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+export const exportFromVault = async (path: string, ids: string[], dest: string, keepFolders: boolean) => {
+  if (isTauri()) return invoke<string[]>("export_from_vault", { path, ids, dest, keepFolders });
+  throw new Error("Saving decrypted copies needs the desktop app.");
+};
+
+/** Base64 of the first `maxBytes` of a file. */
+export const previewVaultEntry = async (path: string, id: string, maxBytes: number): Promise<string> => {
+  if (isTauri()) return invoke<string>("preview_vault_entry", { path, id, maxBytes });
+  const e = pvOpen(path).entries.find((x) => x.id === id);
+  if (!e?.data) throw new Error("No preview available in the browser preview.");
+  return e.data;
+};
+
+export const deleteFromVault = async (path: string, ids: string[]): Promise<number> => {
+  if (isTauri()) return invoke<number>("delete_from_vault", { path, ids });
+  const v = pvOpen(path);
+  const before = v.entries.length;
+  v.entries = v.entries.filter((e) => !ids.includes(e.id));
+  return before - v.entries.length;
+};
+
+export const renameInVault = async (path: string, id: string, name: string): Promise<VaultEntry> => {
+  if (isTauri()) return invoke<VaultEntry>("rename_in_vault", { path, id, name });
+  const e = pvOpen(path).entries.find((x) => x.id === id);
+  if (!e) throw new Error("Not found");
+  e.name = name.trim();
+  return e;
+};
+
+export const moveInVault = async (path: string, ids: string[], folder: string): Promise<VaultEntry[]> => {
+  if (isTauri()) return invoke<VaultEntry[]>("move_in_vault", { path, ids, folder });
+  const clean = folder.split("/").map((s) => s.trim()).filter(Boolean).join("/");
+  return pvOpen(path)
+    .entries.filter((e) => ids.includes(e.id))
+    .map((e) => {
+      e.folder = clean;
+      return e;
+    });
+};
+
+export const checkVault = async (path: string): Promise<VaultCheck> => {
+  if (isTauri()) return invoke<VaultCheck>("check_vault", { path });
+  return { checked: pvOpen(path).entries.length, damaged: [] };
 };

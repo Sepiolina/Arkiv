@@ -34,6 +34,8 @@ pub fn is_skipped_file_name(name: &str) -> bool {
         || name.eq_ignore_ascii_case("dumpstack.log.tmp")
         || name == ".arkiv_cache.json"
         || name == crate::volume::VOLUME_MARKER
+        || name == crate::vault::VAULT_HEADER
+        || name.ends_with(".akv")
         || name == ".DS_Store"
 }
 
@@ -168,6 +170,10 @@ pub fn walk_files<'a>(
                 if is_skipped_dir_name(&name) {
                     return false;
                 }
+                // Secure folders hold only ciphertext; never index them.
+                if entry.path().join(crate::vault::VAULT_HEADER).is_file() {
+                    return false;
+                }
                 if honour_exempt && exempt.contains_walked(root, &canon_root, entry.path()) {
                     return false;
                 }
@@ -250,6 +256,22 @@ mod tests {
         assert_eq!(walk_files(&real, &ExemptSet::new(&[link.join("skip")])).count(), 1);
         // Root exempt through the other spelling: still scanned (explicit request).
         assert_eq!(walk_files(&link, &ExemptSet::new(&[real.clone()])).count(), 2);
+    }
+
+    #[test]
+    fn secure_folders_are_never_walked() {
+        let t = tempdir().unwrap();
+        fs::write(t.path().join("plain.txt"), b"x").unwrap();
+        let v = t.path().join("Private");
+        fs::create_dir_all(v.join("data")).unwrap();
+        fs::write(v.join(crate::vault::VAULT_HEADER), b"{}").unwrap();
+        fs::write(v.join("data").join("00.akv"), b"x").unwrap();
+        fs::write(t.path().join("stray.akv"), b"x").unwrap();
+        let exempt = ExemptSet::new(&[]);
+        let names: Vec<String> = walk_files(t.path(), &exempt)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["plain.txt".to_string()]);
     }
 
     #[test]

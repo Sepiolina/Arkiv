@@ -23,11 +23,11 @@ describe("navigation follows workflows", () => {
     wrap(<Sidebar currentPage="browse" onSelectPage={() => {}} />);
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const g of ["Files", "Tidy up", "Manage"]) expect(within(nav).getByText(g)).toBeInTheDocument();
-    for (const label of ["Library", "Search", "Tags", "Clean up", "Compare", "Drives", "History", "Settings"]) {
+    for (const label of ["Library", "Search", "Tags", "Clean up", "Compare", "Drives", "Secure folders", "History", "Settings"]) {
       expect(within(nav).getByRole("button", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     }
     for (const g of NAV_GROUPS) for (const item of g.items) expect(PAGE_KEYS[item.shortcut]).toBe(item.id);
-    expect(PAGE_KEYS["8"]).toBe("settings");
+    expect(PAGE_KEYS["9"]).toBe("settings");
   });
 });
 
