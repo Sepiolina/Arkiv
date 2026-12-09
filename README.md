@@ -153,6 +153,19 @@ The trash keeps files recoverable. **Safe delete** destroys them, so undelete an
 
 **Limits:** on SSDs and USB flash drives the drive's controller may keep old copies in spare blocks (wear leveling). Copy-on-write filesystems (APFS, Btrfs, ZFS), backups, snapshots and cloud sync can hold copies too. For data that must never be recovered, keep the drive encrypted (BitLocker, FileVault, LUKS), or keep such files in a secure folder from the start, so that only ciphertext ever touches the disk.
 
+## Empty and wipe a drive (even the one Arkiv runs from)
+
+Arkiv can't wipe the drive it runs from: the program and its catalog would be destroyed while in use. So Drives › **Empty and wipe…** (the flame button on a drive, or the link under "Arkiv is running portably") guides you through four steps:
+
+1. **Run Arkiv from this computer.** Arkiv copies itself and its catalog to a folder you pick (it creates `Arkiv` there), as a portable copy. Then *Switch to the copy now* starts the copy and closes the one on the drive.
+2. **Copy the drive's files to this computer.** You pick a place and see the size and free space first. Every file is read back and compared with the original (BLAKE3), and folders and modification dates are kept. Or choose *I don't need the files*.
+3. **Wipe the drive.** Everything on it is shredded (1 or 3 passes). You can also overwrite the free space, which reaches blocks from files deleted earlier and is recommended for SSDs and USB sticks. Type the drive's name to confirm. Arkiv refuses while it still runs from that drive, and it never wipes the system drive or a drive holding your user folder.
+4. **Put Arkiv back.** Arkiv copies itself and the catalog to `Arkiv` on the drive, then *Switch to Arkiv on the drive*. Optionally, the copy on this computer is removed: only what Arkiv put there, and its catalog is shredded.
+
+The guide remembers where you are, so after Arkiv restarts as the copy, Drives shows **Continue**. Every copy Arkiv makes carries an `arkiv-copy.json` manifest. Removing a copy deletes only the items listed in it.
+
+For a guaranteed-clean SSD, the drive maker's *secure erase* tool also reaches spare blocks that no program can.
+
 ## Where Arkiv Stores Its Data
 
 | Mode | Location |

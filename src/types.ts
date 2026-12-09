@@ -352,3 +352,41 @@ export interface TrashSummary {
   bytes: number;
   locations: string[];
 }
+
+// ==================== Move Arkiv / empty a drive ====================
+
+export interface ArkivLocation {
+  home: string;
+  program: string;
+  dataDir: string;
+  portable: boolean;
+  bytes: number;
+  /** A copy made by Arkiv (can be removed after moving back). */
+  isCopy: boolean;
+}
+
+export interface CopyPlan {
+  files: number;
+  bytes: number;
+  available: number | null;
+}
+
+export interface CopyReport {
+  files: number;
+  bytes: number;
+  failed: [string, string][];
+  dest: string;
+}
+
+export interface WipeReport {
+  shred: ShredReport;
+  freeSpaceOverwritten: number;
+  catalogEntriesRemoved: number;
+}
+
+export interface RelocateProgress {
+  stage: "arkiv" | "copy" | "shred" | "free";
+  done: number;
+  total: number;
+  name: string;
+}

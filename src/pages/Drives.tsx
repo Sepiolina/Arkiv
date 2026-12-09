@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Flame,
   FolderOpen,
   FolderPlus,
   HardDrive,
@@ -27,6 +28,7 @@ import {
   unmountDrive,
 } from "../api";
 import { Confirm } from "../components/Confirm";
+import { DriveWipeWizard, isInside, loadWizardState } from "../components/DriveWipeWizard";
 import { IntegrityHistoryPanel } from "../components/IntegrityHistoryPanel";
 import { formatBytes } from "../format";
 import { useToast } from "../toast";
@@ -77,6 +79,8 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
   const [totals, setTotals] = useState<Record<number, DriveTotals>>({});
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [wizardDrive, setWizardDrive] = useState<DriveInfo | null>(null);
+  const [pendingWizard, setPendingWizard] = useState(() => loadWizardState());
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<
     { kind: "forget"; drive: DriveInfo } | { kind: "remove"; root: Root } | null
@@ -274,6 +278,40 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
             </button>
           </div>
         )}
+        {storage?.isPortable && (() => {
+          const home = drives.find((d) => d.mountPath && d.mountPath !== "/" && isInside(storage.homeDir, d.mountPath));
+          return home ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-neutral-800 bg-neutral-900/40">
+              <p className="text-[11px] text-neutral-400">
+                Want to clean this drive completely? Arkiv can move itself and your files to this computer, wipe the drive, then
+                move back.
+              </p>
+              <button
+                type="button"
+                onClick={() => setWizardDrive(home)}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-neutral-700 text-xs text-neutral-200 hover:bg-neutral-800"
+              >
+                <Flame className="w-3.5 h-3.5 text-red-400" /> Empty and wipe {home.label || "this drive"}…
+              </button>
+            </div>
+          ) : null;
+        })()}
+        {pendingWizard && !wizardDrive && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-emerald-900/70 bg-emerald-950/30">
+            <span className="text-xs text-neutral-200">You were emptying {pendingWizard.label}. Pick up where you left off.</span>
+            <button
+              type="button"
+              onClick={() => {
+                const d = drives.find((x) => x.id === pendingWizard.driveId) ||
+                  ({ id: pendingWizard.driveId, label: pendingWizard.label, mountPath: pendingWizard.mount } as DriveInfo);
+                setWizardDrive(d);
+              }}
+              className="shrink-0 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+            >
+              Continue
+            </button>
+          </div>
+        )}
 
         {/* Cataloged drives */}
         {loading ? (
@@ -350,6 +388,17 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
                       >
                         <FolderOpen className="w-3.5 h-3.5" /> Open in Library
                       </button>
+                      {connected && d.mountPath && d.mountPath !== "/" && (
+                        <button
+                          type="button"
+                          onClick={() => setWizardDrive(d)}
+                          className="p-1.5 rounded-md text-neutral-500 hover:text-red-300 hover:bg-neutral-800"
+                          aria-label={`Empty and wipe ${d.label || "drive"}`}
+                          title="Empty and wipe this drive (moves Arkiv and your files to this computer first)"
+                        >
+                          <Flame className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {!connected && (
                         <button
                           type="button"
@@ -443,6 +492,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
                         <Loader2 className="w-3 h-3 animate-spin" /> {busy[key]}
                       </span>
                     ) : (
+<div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => void catalogDrive(d)}
@@ -450,6 +500,18 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
                       >
                         Catalog this drive
                       </button>
+                      {d.mountPath && d.mountPath !== "/" && (
+                        <button
+                          type="button"
+                          onClick={() => setWizardDrive(d)}
+                          className="p-1.5 rounded-md text-neutral-500 hover:text-red-300 hover:bg-neutral-800"
+                          aria-label={`Empty and wipe ${d.label || "drive"}`}
+                          title="Empty and wipe this drive"
+                        >
+                          <Flame className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      </div>
                     )}
                   </div>
                 );
@@ -483,6 +545,16 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen }) => {
         onConfirm={() => void doConfirm()}
         onCancel={() => setConfirm(null)}
       />
+      {wizardDrive && (
+        <DriveWipeWizard
+          drive={wizardDrive}
+          onClose={() => {
+            setWizardDrive(null);
+            setPendingWizard(loadWizardState());
+          }}
+          onChanged={() => void load()}
+        />
+      )}
     </div>
   );
 };

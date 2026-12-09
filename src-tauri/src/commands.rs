@@ -622,3 +622,71 @@ pub fn empty_trash(app: AppHandle, method: String) -> CmdResult<ShredReport> {
     let mut p = shred_progress(&app);
     Ok(shred::empty_trash(method, &mut p))
 }
+
+// ==================== Move Arkiv / empty a drive ====================
+
+use core::relocate::{self, ArkivLocation, CopyPlan, CopyReport, Manifest, WipeReport};
+
+fn relocate_progress(app: &AppHandle) -> impl FnMut(&str, u64, u64, &str) + '_ {
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    move |stage, done, total, name| {
+        if done == total || last.elapsed().as_millis() >= 100 {
+            last = std::time::Instant::now();
+            let _ = app.emit(
+                "relocate-progress",
+                serde_json::json!({ "stage": stage, "done": done, "total": total, "name": name }),
+            );
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub fn arkiv_location() -> ArkivLocation {
+    relocate::arkiv_location()
+}
+
+/// Copy the running Arkiv (program + catalog) into `dest` as a portable copy.
+#[tauri::command(async)]
+pub fn copy_arkiv(app: AppHandle, dest: String) -> CmdResult<Manifest> {
+    let mut p = relocate_progress(&app);
+    relocate::copy_arkiv_to(Path::new(&dest), &mut |d, t, n| p("arkiv", d, t, n)).map_err(|e| e.to_string())
+}
+
+/// Start the copy in `home` and quit this one. With `remove_this`, the new
+/// copy removes this copy (program and catalog) once it has started.
+#[tauri::command]
+pub fn switch_to_arkiv_copy(app: AppHandle, home: String, remove_this: bool) -> CmdResult<()> {
+    let here = core::get_app_home_dir();
+    relocate::launch_copy(Path::new(&home), if remove_this { Some(here.as_path()) } else { None })
+        .map_err(|e| e.to_string())?;
+    core::vault::lock_all();
+    let _ = core::store::close_for_unplug();
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn plan_drive_copy(src: String, dest: String) -> CopyPlan {
+    relocate::plan_copy(Path::new(&src), Path::new(&dest))
+}
+
+/// Copy everything under `src` into `dest`, verifying each file.
+#[tauri::command(async)]
+pub fn copy_drive_files(app: AppHandle, src: String, dest: String) -> CmdResult<CopyReport> {
+    let mut p = relocate_progress(&app);
+    relocate::copy_files_verified(Path::new(&src), Path::new(&dest), &mut |d, t, n| p("copy", d, t, n))
+        .map_err(|e| e.to_string())
+}
+
+/// Why the drive at `mount` can't be wiped now (None when it can).
+#[tauri::command(async)]
+pub fn wipe_check(mount: String) -> Option<String> {
+    relocate::wipe_refusal(Path::new(&mount))
+}
+
+#[tauri::command(async)]
+pub fn wipe_drive(app: AppHandle, mount: String, method: String, free_space: bool) -> CmdResult<WipeReport> {
+    let method = ShredMethod::parse(&method).map_err(|e| e.to_string())?;
+    let mut p = relocate_progress(&app);
+    relocate::wipe_drive(Path::new(&mount), method, free_space, &mut p).map_err(|e| e.to_string())
+}

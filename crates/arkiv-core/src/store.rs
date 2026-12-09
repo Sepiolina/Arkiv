@@ -502,6 +502,20 @@ pub fn close_for_unplug() -> Result<(), ArkivError> {
     Ok(())
 }
 
+/// Run `f` while the catalog is fully written to its main file and no other
+/// thread can change it (for copying the catalog file).
+pub fn with_quiesced_catalog<R>(f: impl FnOnce() -> R) -> R {
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    if let Some(s) = g.as_mut() {
+        if !s.files.conn().is_autocommit() {
+            s.rollback();
+        }
+        let _ = s.files.conn().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    f()
+}
+
 /// Open the catalog again after [`close_for_unplug`].
 pub fn reopen_catalog() {
     let _g = lock(&CATALOG);

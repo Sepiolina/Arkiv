@@ -314,7 +314,7 @@ pub fn shred_paths(
 // ==================== Catalog integration ====================
 
 /// Drop catalog rows for files that no longer exist under any of `paths`.
-fn forget_shredded(paths: &[PathBuf]) -> usize {
+pub fn forget_missing_under(paths: &[PathBuf]) -> usize {
     let keys: Vec<String> = paths.iter().map(|p| path_key(&canonical(p))).collect();
     crate::store::with_store_mut(|s| {
         s.files.retain(|f| {
@@ -331,7 +331,7 @@ pub fn shred_and_forget(paths: &[PathBuf], method: ShredMethod, progress: &mut d
     let resolved: Vec<PathBuf> = paths.iter().map(|p| canonical(p)).collect();
     let report = shred_paths(paths, method, progress);
     if !crate::store::catalog_status().locked {
-        forget_shredded(&resolved);
+        forget_missing_under(&resolved);
     }
     report
 }
