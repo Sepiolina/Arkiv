@@ -32,6 +32,30 @@ const BUF: usize = 1 << 20;
 
 // ==================== Verified copy ====================
 
+/// Like `canonical`, but also for paths that don't exist yet: resolves the
+/// deepest existing ancestor (symlinks such as macOS `/var` → `/private/var`
+/// included) and appends the rest.
+fn resolved(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = p;
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            let mut out = crate::walk::simplify_path(c);
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                cur = parent;
+            }
+            _ => return canonical(p),
+        }
+    }
+}
+
 fn hash_file(p: &Path) -> io::Result<blake3::Hash> {
     let mut r = BufReader::with_capacity(BUF, File::open(p)?);
     let mut h = blake3::Hasher::new();
@@ -149,8 +173,8 @@ pub fn plan_copy(src: &Path, dest: &Path) -> CopyPlan {
 /// folder structure, verifying each file. `dest` must be empty or new and
 /// must not be inside `src`. `progress(bytes_done, bytes_total, name)`.
 pub fn copy_files_verified(src: &Path, dest: &Path, progress: &mut dyn FnMut(u64, u64, &str)) -> Result<CopyReport, ArkivError> {
-    let sk = path_key(&canonical(src));
-    let dk = path_key(&canonical(dest));
+    let sk = path_key(&resolved(src));
+    let dk = path_key(&resolved(dest));
     if is_within(&dk, &sk) {
         return Err(ArkivError::InvalidOperation("The destination can't be inside what is being copied.".into()));
     }
@@ -305,8 +329,8 @@ pub fn copy_arkiv_from(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64, &str),
 ) -> Result<Manifest, ArkivError> {
-    let dk = path_key(&canonical(dest));
-    if is_within(&dk, &path_key(&canonical(data))) {
+    let dk = path_key(&resolved(dest));
+    if is_within(&dk, &path_key(&resolved(data))) {
         return Err(ArkivError::InvalidOperation("The copy can't go inside Arkiv's own data folder.".into()));
     }
     let prog_name = program
@@ -370,7 +394,7 @@ pub fn copy_arkiv_from(
 /// Copy the running Arkiv (program + catalog) into `dest` as a portable copy.
 pub fn copy_arkiv_to(dest: &Path, progress: &mut dyn FnMut(u64, u64, &str)) -> Result<Manifest, ArkivError> {
     let home = crate::config::get_app_home_dir();
-    if path_key(&canonical(dest)) == path_key(&canonical(&home)) {
+    if path_key(&resolved(dest)) == path_key(&resolved(&home)) {
         return Err(ArkivError::InvalidOperation("That is where Arkiv already runs from.".into()));
     }
     copy_arkiv_from(&current_program(), &crate::config::determine_data_dir(), dest, progress)
@@ -665,6 +689,22 @@ mod tests {
         assert_eq!(r.free_space_overwritten, 5 * BUF as u64 + 3);
         assert!(root.is_dir());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "empty, and the fill files are gone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn not_yet_existing_paths_resolve_through_symlinks() {
+        let t = tempdir().unwrap();
+        let real = t.path().join("real");
+        fs::create_dir_all(&real).unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // "link/new/x" doesn't exist; it must still be seen as inside "real".
+        let a = path_key(&resolved(&link.join("new/x")));
+        let b = path_key(&resolved(&real));
+        assert!(is_within(&a, &b), "{a} not within {b}");
+        let r = copy_files_verified(&real, &link.join("inside"), &mut noop());
+        assert!(r.is_err());
     }
 
     #[test]
