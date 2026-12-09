@@ -196,6 +196,22 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
   - `pages/SafeDelete.tsx` as a Clean up tab.
 - Tests: 4 unit tests in shred.rs, 3 integration tests in `tests/shred.rs` (catalog files, folder + catalog, empty trash then undo), and `ShredDialog.test.tsx`.
 
+## 2n. Move Arkiv / empty and wipe a drive (December 2026)
+
+- `crates/arkiv-core/src/relocate.rs`:
+  - `copy_file_verified`: copy to `.name.arkiv-part`, fsync, re-hash with BLAKE3, rename; keeps mtime.
+  - `copy_files_verified`: drive or folder to an empty destination, with a free-space check. Skips OS bookkeeping, `.arkiv_trash` and `.arkiv-volume`.
+  - `copy_arkiv_to` / `copy_arkiv_from`:
+    - copies the program (exe, `.app` bundle with symlinks, or AppImage) plus the data dir, with the catalog checkpointed and held by `store::with_quiesced_catalog`;
+    - writes `portable.txt` and rewrites the copied config (portable, `data`, no custom dir);
+    - writes the `arkiv-copy.json` manifest.
+  - `launch_copy`: spawns the copy (`open -n` for `.app`). It can pass `--remove-old-copy <home>`; main.rs then calls `remove_old_copy`, which retries for 30 s, removes only the manifest items, and shreds `data`.
+  - `wipe_refusal`: blocks the OS root, non-drives (not in `detect_system_drives`), drives holding HOME/USERPROFILE/SystemRoot, and the drive Arkiv runs from.
+  - `wipe_drive`: shreds every top-level item except System Volume Information. Optionally runs `fill_free_space` (random data in files of at most 1 GiB, then deleted). Then `shred::forget_missing_under(mount)`.
+- Tauri commands: `arkiv_location`, `copy_arkiv`, `switch_to_arkiv_copy` (then exits), `plan_drive_copy`, `copy_drive_files`, `wipe_check`, `wipe_drive`. Progress: `relocate-progress` events `{stage, done, total, name}`.
+- UI: `components/DriveWipeWizard.tsx`. It is a 4-step guide; state lives in localStorage `arkiv_wipe_wizard`, which survives the switch to the copy. Entry points on the Drives page: a flame button on drive cards, a link on the portable card, and a "Continue" banner.
+- Tests: 4 relocate unit tests and `DriveWipeWizard.test.tsx`.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

@@ -23,7 +23,12 @@ import {
   Stats,
   StorageInfo,
   Tag,
+  ArkivLocation,
+  CopyPlan,
+  CopyReport,
+  RelocateProgress,
   ShredMethod,
+  WipeReport,
   ShredPreview,
   ShredReport,
   TrashSummary,
@@ -2509,3 +2514,50 @@ export const emptyTrash = async (method: ShredMethod, onProgress?: ShredProgress
   if (!isTauri()) return { files: 0, folders: 0, bytes: 0, failed: [] };
   return withShredProgress<ShredReport>("empty_trash", { method }, onProgress);
 };
+
+// ==================== Move Arkiv / empty a drive ====================
+
+const desktopOnly = () => {
+  throw new Error("This needs the desktop app.");
+};
+
+const withRelocateProgress = async <T>(cmd: string, args: Record<string, unknown>, onProgress?: (p: RelocateProgress) => void) => {
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<RelocateProgress>("relocate-progress", (e) => onProgress?.(e.payload));
+  try {
+    return await invoke<T>(cmd, args);
+  } finally {
+    unlisten();
+  }
+};
+
+export const arkivLocation = async (): Promise<ArkivLocation> =>
+  isTauri()
+    ? invoke<ArkivLocation>("arkiv_location")
+    : { home: "/Preview/Arkiv", program: "/Preview/Arkiv/arkiv", dataDir: "/Preview/Arkiv/data", portable: false, bytes: 0, isCopy: false };
+
+/** Copy the running Arkiv (program + catalog) to `dest` as a portable copy. */
+export const copyArkiv = async (dest: string, onProgress?: (p: RelocateProgress) => void) =>
+  isTauri() ? withRelocateProgress<{ program: string }>("copy_arkiv", { dest }, onProgress) : desktopOnly();
+
+/** Start the copy in `home` and quit this Arkiv. */
+export const switchToArkivCopy = async (home: string, removeThis: boolean) =>
+  isTauri() ? invoke<void>("switch_to_arkiv_copy", { home, removeThis }) : desktopOnly();
+
+export const planDriveCopy = async (src: string, dest: string): Promise<CopyPlan> =>
+  isTauri() ? invoke<CopyPlan>("plan_drive_copy", { src, dest }) : { files: 0, bytes: 0, available: null };
+
+export const copyDriveFiles = async (src: string, dest: string, onProgress?: (p: RelocateProgress) => void): Promise<CopyReport> =>
+  isTauri() ? withRelocateProgress<CopyReport>("copy_drive_files", { src, dest }, onProgress) : desktopOnly();
+
+/** Why the drive can't be wiped now, or null. */
+export const wipeCheck = async (mount: string): Promise<string | null> =>
+  isTauri() ? invoke<string | null>("wipe_check", { mount }) : "Wiping a drive needs the desktop app.";
+
+export const wipeDrive = async (
+  mount: string,
+  method: ShredMethod,
+  freeSpace: boolean,
+  onProgress?: (p: RelocateProgress) => void,
+): Promise<WipeReport> =>
+  isTauri() ? withRelocateProgress<WipeReport>("wipe_drive", { mount, method, freeSpace }, onProgress) : desktopOnly();

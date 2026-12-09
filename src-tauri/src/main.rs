@@ -6,6 +6,20 @@ mod commands;
 use commands::*;
 
 fn main() {
+    // Started by another copy of Arkiv that asked to be removed once it quit
+    // (moving Arkiv back onto a drive).
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--remove-old-copy") {
+        if let Some(old) = args.get(i + 1).cloned() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if let Err(e) = arkiv_core::relocate::remove_old_copy(std::path::Path::new(&old)) {
+                    eprintln!("[arkiv] couldn't remove the old copy at {old}: {e}");
+                }
+            });
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -81,7 +95,14 @@ fn main() {
             shred_paths,
             shred_files,
             trash_summary,
-            empty_trash
+            empty_trash,
+            arkiv_location,
+            copy_arkiv,
+            switch_to_arkiv_copy,
+            plan_drive_copy,
+            copy_drive_files,
+            wipe_check,
+            wipe_drive
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

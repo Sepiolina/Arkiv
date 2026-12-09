@@ -52,7 +52,7 @@ pub fn read_marker(dir: &Path) -> Option<String> {
 
 /// The operating system's own drive (`/`, or the Windows system drive). It
 /// never moves, and Arkiv does not write to its root.
-fn is_os_root(mount: &Path) -> bool {
+pub(crate) fn is_os_root(mount: &Path) -> bool {
     let k = path_key(mount);
     if k == "/" {
         return true;
