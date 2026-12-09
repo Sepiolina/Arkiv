@@ -6,6 +6,7 @@ import { CleanUp } from "./pages/CleanUp";
 import { Compare } from "./pages/Compare";
 import { Drives } from "./pages/Drives";
 import { History } from "./pages/History";
+import { Vault, VaultAutoLock } from "./pages/Vault";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
 import { Tags } from "./pages/Tags";
@@ -23,8 +24,9 @@ export const PAGE_KEYS: Record<string, Page> = {
   "4": "cleanup",
   "5": "compare",
   "6": "drives",
-  "7": "history",
-  "8": "settings",
+  "7": "vault",
+  "8": "history",
+  "9": "settings",
 };
 
 function MainLayout() {
@@ -134,6 +136,8 @@ function MainLayout() {
             }}
           />
         );
+      case "vault":
+        return <Vault />;
       case "history":
         return <History />;
       case "settings":
@@ -158,6 +162,8 @@ function MainLayout() {
           {renderPageContent()}
         </main>
       </div>
+
+      <VaultAutoLock />
 
       {/* Persistent JobBar at bottom: hidden when progress is null */}
       <LiveJobBar />

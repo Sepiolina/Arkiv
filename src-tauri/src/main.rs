@@ -56,7 +56,27 @@ fn main() {
             open_directory,
             eject,
             prepare_unplug,
-            reopen_catalog
+            reopen_catalog,
+            pick_files,
+            pick_file,
+            create_keyfile,
+            list_vaults,
+            vault_info,
+            create_vault,
+            unlock_vault,
+            lock_vault,
+            lock_all_vaults,
+            forget_vault,
+            rename_vault,
+            change_vault_password,
+            list_vault,
+            add_to_vault,
+            export_from_vault,
+            preview_vault_entry,
+            delete_from_vault,
+            rename_in_vault,
+            move_in_vault,
+            check_vault
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -64,6 +84,7 @@ fn main() {
             // Close the catalog cleanly: everything lands in the main file and
             // no side files are left behind (tidy on a USB stick).
             if let tauri::RunEvent::Exit = event {
+                arkiv_core::vault::lock_all();
                 let _ = arkiv_core::store::close_for_unplug();
             }
         });

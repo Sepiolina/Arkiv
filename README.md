@@ -120,6 +120,28 @@ target/release/arkiv-cli.exe
 
 ---
 
+## Secure folders (encrypted)
+
+**Secure folders** (key `7`) keep private files encrypted, on your computer or on the USB stick or SSD next to Arkiv.
+
+- **New**: choose a location, a password (and optionally a key file), then add files or whole folders. Each file is encrypted, read back and checked before it is stored. You can also remove the unencrypted originals.
+- **Unlock** to browse, find, preview (decrypted in memory only), rename, move, delete, or save decrypted copies.
+- It locks itself after a chosen idle time, when you *Prepare to unplug*, and when Arkiv closes.
+
+How it is protected:
+
+| Layer | What |
+|---|---|
+| Content | XChaCha20-Poly1305, 256-bit, in 1 MiB authenticated chunks. Reordering, truncation or any changed byte is detected. |
+| "Maximum" cipher | AES-256-GCM inside XChaCha20-Poly1305 with independent keys, so files stay safe if either cipher is ever broken. |
+| Password | Argon2id: 256 MB × 3 passes (≈0.5 s), or 1 GB × 4 passes (≈3 s) on "Maximum". Optional key file mixed in. |
+| Keys | Random 256-bit master key, wrapped by the password key; a separate key per file, derived with BLAKE3. Changing the password re-wraps only the master key, so it is instant. |
+| Metadata | File names, folders, sizes and dates are encrypted. On disk there are only random-named `.akv` files. |
+
+**Quantum computers:** every key is a 256-bit symmetric key. Grover's algorithm can at best halve the effective strength, to 128 bits, which is far out of reach. There is no public-key step for Shor's algorithm to break. The weakest link is the password, so use a long one (4–5 random words) or a key file.
+
+**Limits, honestly:** if you forget the password or lose the key file, nobody can recover the files. "Remove originals" overwrites and then deletes them, but SSDs and USB sticks can keep old copies in spare blocks, so for highly sensitive files also use full-drive encryption (BitLocker, FileVault, LUKS). Decrypted copies you save elsewhere are not protected. The catalog never indexes the contents of a secure folder.
+
 ## Where Arkiv Stores Its Data
 
 | Mode | Location |

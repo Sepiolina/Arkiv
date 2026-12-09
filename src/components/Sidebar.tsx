@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  FolderLock,
   FolderOpen,
   FolderTree,
   GitCompare,
@@ -59,12 +60,13 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Manage",
     items: [
       { id: "drives", label: "Drives", icon: HardDrive, shortcut: "6" },
-      { id: "history", label: "History", icon: History, shortcut: "7" },
+      { id: "vault", label: "Secure folders", icon: FolderLock, shortcut: "7" },
+      { id: "history", label: "History", icon: History, shortcut: "8" },
     ],
   },
 ];
 
-const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "8" };
+const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "9" };
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentPage,

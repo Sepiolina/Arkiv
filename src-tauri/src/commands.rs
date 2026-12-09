@@ -89,10 +89,10 @@ pub fn unmount_drive(id: i64) {
 /// Native folder picker. Runs on a worker thread (blocking dialogs must not
 /// run on the main thread).
 #[tauri::command(async)]
-pub fn select_folder(app: AppHandle) -> Option<String> {
+pub fn select_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     app.dialog()
         .file()
-        .set_title("Select a folder or drive for Arkiv")
+        .set_title(title.as_deref().unwrap_or("Select a folder or drive for Arkiv"))
         .blocking_pick_folder()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().to_string())
@@ -373,6 +373,7 @@ pub fn open_directory(path: String) -> CmdResult<String> {
 /// the catalog file and close it, so nothing keeps the drive busy.
 #[tauri::command(async)]
 pub fn prepare_unplug() -> CmdResult<()> {
+    core::vault::lock_all();
     core::store::close_for_unplug().map_err(|e| e.to_string())
 }
 
@@ -386,4 +387,187 @@ pub fn reopen_catalog() {
 #[tauri::command(async)]
 pub fn eject() -> CmdResult<()> {
     prepare_unplug()
+}
+
+// ==================== Secure folders ====================
+
+use core::vault::{self, AddReport, CipherSuite, KdfParams, VaultCheck, VaultEntry, VaultInfo};
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+fn opt_path(p: &Option<String>) -> Option<PathBuf> {
+    p.as_ref().filter(|s| !s.trim().is_empty()).map(PathBuf::from)
+}
+
+#[tauri::command(async)]
+pub fn pick_files(app: AppHandle, title: Option<String>) -> Vec<String> {
+    app.dialog()
+        .file()
+        .set_title(title.as_deref().unwrap_or("Choose files"))
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect()
+}
+
+#[tauri::command(async)]
+pub fn pick_file(app: AppHandle, title: Option<String>) -> Option<String> {
+    app.dialog()
+        .file()
+        .set_title(title.as_deref().unwrap_or("Choose a file"))
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// Ask where to save a new key file and write 64 random bytes there.
+#[tauri::command(async)]
+pub fn create_keyfile(app: AppHandle) -> CmdResult<Option<String>> {
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title("Save the new key file (keep a copy somewhere safe)")
+        .set_file_name("arkiv.key")
+        .blocking_save_file()
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    vault::generate_keyfile(&path).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command(async)]
+pub fn list_vaults() -> Vec<VaultInfo> {
+    vault::known_vaults()
+}
+
+#[tauri::command(async)]
+pub fn vault_info(path: String) -> CmdResult<VaultInfo> {
+    vault::vault_info(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn create_vault(
+    path: String,
+    label: String,
+    password: String,
+    keyfile: Option<String>,
+    suite: String,
+    strength: String,
+) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    let suite = CipherSuite::parse(&suite).map_err(|e| e.to_string())?;
+    let params = KdfParams::parse(&strength).map_err(|e| e.to_string())?;
+    vault::create_vault(Path::new(&path), &label, &password, opt_path(&keyfile).as_deref(), suite, params)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn unlock_vault(path: String, password: String, keyfile: Option<String>) -> CmdResult<VaultInfo> {
+    let password = Zeroizing::new(password);
+    vault::unlock_vault(Path::new(&path), &password, opt_path(&keyfile).as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn lock_vault(path: String) -> CmdResult<()> {
+    vault::lock_vault(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn lock_all_vaults() {
+    vault::lock_all();
+}
+
+#[tauri::command(async)]
+pub fn forget_vault(path: String) {
+    vault::forget_vault(Path::new(&path));
+}
+
+#[tauri::command(async)]
+pub fn rename_vault(path: String, label: String) -> CmdResult<VaultInfo> {
+    vault::rename_vault(Path::new(&path), &label).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn change_vault_password(
+    path: String,
+    password: String,
+    keyfile: Option<String>,
+    new_password: String,
+    new_keyfile: Option<String>,
+    strength: Option<String>,
+) -> CmdResult<()> {
+    let password = Zeroizing::new(password);
+    let new_password = Zeroizing::new(new_password);
+    let params = match strength.as_deref() {
+        Some(s) if !s.is_empty() => Some(KdfParams::parse(s).map_err(|e| e.to_string())?),
+        _ => None,
+    };
+    vault::change_vault_password(
+        Path::new(&path),
+        &password,
+        opt_path(&keyfile).as_deref(),
+        &new_password,
+        opt_path(&new_keyfile).as_deref(),
+        params,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_vault(path: String) -> CmdResult<Vec<VaultEntry>> {
+    vault::list_vault(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+/// Emits `vault-progress` `{ done, total, name }` while it works.
+#[tauri::command(async)]
+pub fn add_to_vault(
+    app: AppHandle,
+    path: String,
+    sources: Vec<String>,
+    folder: String,
+    remove_originals: bool,
+) -> CmdResult<AddReport> {
+    let sources: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+    vault::add_to_vault(Path::new(&path), &sources, &folder, remove_originals, &mut |done, total, name| {
+        let _ = app.emit("vault-progress", serde_json::json!({ "done": done, "total": total, "name": name }));
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn export_from_vault(path: String, ids: Vec<String>, dest: String, keep_folders: bool) -> CmdResult<Vec<String>> {
+    vault::export_from_vault(Path::new(&path), &ids, Path::new(&dest), keep_folders).map_err(|e| e.to_string())
+}
+
+/// Up to `max_bytes` of a file's content, base64-encoded, for previews.
+#[tauri::command(async)]
+pub fn preview_vault_entry(path: String, id: String, max_bytes: u64) -> CmdResult<String> {
+    use base64::Engine;
+    let (_, bytes) = vault::read_vault_entry(Path::new(&path), &id, max_bytes.min(32 * 1024 * 1024))
+        .map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&*bytes))
+}
+
+#[tauri::command(async)]
+pub fn delete_from_vault(path: String, ids: Vec<String>) -> CmdResult<usize> {
+    vault::delete_from_vault(Path::new(&path), &ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn rename_in_vault(path: String, id: String, name: String) -> CmdResult<VaultEntry> {
+    vault::rename_in_vault(Path::new(&path), &id, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn move_in_vault(path: String, ids: Vec<String>, folder: String) -> CmdResult<Vec<VaultEntry>> {
+    vault::move_in_vault(Path::new(&path), &ids, &folder).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn check_vault(path: String) -> CmdResult<VaultCheck> {
+    vault::check_vault(Path::new(&path)).map_err(|e| e.to_string())
 }
