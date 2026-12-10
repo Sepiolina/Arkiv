@@ -144,7 +144,7 @@ function MainLayout() {
           />
         );
       case "transfer":
-        return <Transfer preset={transferPreset} />;
+        return <Transfer preset={transferPreset} onWipeDrive={() => setPage("drives")} />;
       case "vault":
         return <Vault />;
       case "history":

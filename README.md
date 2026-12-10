@@ -156,14 +156,15 @@ The trash keeps files recoverable. **Safe delete** destroys them, so undelete an
 
 ## Transfer: copy lots of files between drives
 
-**Transfer** (sidebar, key `7`) copies a whole drive, folders or files to another place. For example, it can move a 1 TB USB SSD onto a notebook's own SSD. On Drives, the ⇄ button on a connected drive opens Transfer with that drive filled in. It is built for terabytes:
+**Transfer** (sidebar, key `7`) copies a whole drive, folders or files to another place. For example, it can move a 1 TB USB SSD onto a notebook's own SSD. Drives that are plugged in are offered with one click, even if they aren't cataloged; the system drive isn't, since it's where you copy *to*. You can type or paste the destination path, or use your home folder. On Drives, the ⇄ button on a connected drive opens Transfer with that drive filled in. It is built for terabytes:
 
 - **Before you start**, it shows how many files there are and how big they are, what's already copied, what's left, whether it fits, and a rough time estimate.
 - **While it runs**, it shows the speed, time left and the current file, and the sidebar shows the percentage. You can keep using Arkiv in the meantime. The computer is kept from sleeping (the screen may still turn off). Several files are copied at once; tick the hard-disk option to copy one at a time.
+- **It survives crashes.** A half-written line left in the log by a crash is ignored, and the next entry starts on a new line.
 - **Every copy is checked.** Each file is hashed (BLAKE3) as it is written, flushed to disk, read back and compared before it gets its real name. Folders, empty folders and modification dates are kept.
 - **Stop it any time, and start again later.** Each finished file is recorded in `.arkiv-transfer.log` in the destination folder. Running the same transfer again skips those files without reading them, so a transfer that was stopped, unplugged or cut off by a crash continues where it left off. A half-written file is never left behind.
 - **Nothing is overwritten.** A file that is already there with the same name and size (copied with Explorer or Finder, say) is compared byte for byte. If it matches, it counts as done. A *different* file with the same name is either left alone (and listed) or kept next to the new copy as `name (2).ext`.
-- **Check copies** re-reads every copy and compares it with the hash recorded when it was copied. Do this before wiping the original drive. For a real end-to-end check, run it after unplugging and reconnecting the destination, or after a restart, so the files are read from disk rather than memory.
+- **Check all copies** re-reads every copy and compares it with the hash recorded when it was copied. Do this before wiping the original drive; once it's clean, Transfer links straight to wiping it from Drives. For a real end-to-end check, run it after unplugging and reconnecting the destination, or after a restart, so the files are read from disk rather than memory.
 - Files that fail (a bad spot on the drive, a name this system doesn't allow) are listed with the reason. Starting again retries them.
 
 The originals are never changed. Step 2 of **Empty and wipe a drive** uses the same engine.

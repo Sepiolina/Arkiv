@@ -233,6 +233,24 @@ fn rel_string(rel: &Path) -> String {
         .join("/")
 }
 
+/// Open the log for appending. A crash can leave a half-written last line;
+/// it is ended first, so the next entry isn't glued onto it (and lost).
+fn open_log(dest: &Path) -> io::Result<File> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = dest.join(LOG);
+    let mut f = OpenOptions::new().create(true).read(true).append(true).open(&path)?;
+    let len = f.metadata()?.len();
+    if len > 0 {
+        let mut last = [0u8; 1];
+        f.seek(SeekFrom::Start(len - 1))?;
+        f.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            f.write_all(b"\n")?;
+        }
+    }
+    Ok(f)
+}
+
 /// The path of a logged '/'-separated name under `dest`; refuses anything
 /// that would leave it.
 fn under(dest: &Path, rel: &str) -> Option<PathBuf> {
@@ -561,7 +579,7 @@ pub fn run_transfer(opts: &TransferOptions, progress: &mut dyn FnMut(&TransferPr
     let dest = l.dest.clone();
     fs::create_dir_all(&dest)?;
     let _awake = KeepAwake::new();
-    let log = Mutex::new(OpenOptions::new().create(true).append(true).open(dest.join(LOG))?);
+    let log = Mutex::new(open_log(&dest)?);
 
     let mut report = TransferReport { dest: dest.display().to_string(), ..Default::default() };
     for it in l.items.iter().filter(|it| it.state == State::Done) {
@@ -774,6 +792,56 @@ pub fn check_transfer(dest: &Path, workers: usize, progress: &mut dyn FnMut(&Tra
     r.cancelled = CANCEL.load(Ordering::SeqCst);
     r.seconds = started.elapsed().as_secs_f64();
     Ok(r)
+}
+
+// ==================== Where to copy from and to ====================
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferDrive {
+    pub mount: String,
+    pub label: String,
+    pub total_bytes: Option<u64>,
+    pub available_bytes: Option<u64>,
+    /// The operating system or the user's own folders live here: usually
+    /// the place to copy *to*, not the drive to empty.
+    pub system: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferPlaces {
+    pub drives: Vec<TransferDrive>,
+    /// The user's home folder, a sensible place to copy to.
+    pub home: Option<String>,
+}
+
+/// The drives plugged in right now (without adding them to the catalog),
+/// and the user's home folder.
+pub fn transfer_places() -> TransferPlaces {
+    let home = ["HOME", "USERPROFILE"].iter().find_map(std::env::var_os).map(PathBuf::from);
+    let mut user_dirs: Vec<String> = ["HOME", "USERPROFILE", "SystemRoot"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|p| path_key(&resolved(Path::new(&p))))
+        .collect();
+    user_dirs.dedup();
+    let drives = crate::volume::detect_system_drives()
+        .into_iter()
+        .filter_map(|d| {
+            let mount = d.mount_path?;
+            let mk = path_key(&resolved(Path::new(&mount)));
+            let system = crate::volume::is_os_root(Path::new(&mount)) || user_dirs.iter().any(|u| is_within(u, &mk));
+            Some(TransferDrive {
+                label: d.label.unwrap_or_else(|| mount.clone()),
+                mount,
+                total_bytes: d.total_bytes,
+                available_bytes: d.available_bytes,
+                system,
+            })
+        })
+        .collect();
+    TransferPlaces { drives, home: home.map(|h| h.display().to_string()) }
 }
 
 // ==================== Keeping the computer awake ====================
@@ -999,6 +1067,16 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(crate::relocate::PART_SUFFIX))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn places_mark_the_system_drive() {
+        let p = transfer_places();
+        assert!(p.home.is_some());
+        // The drive the OS runs from is offered as a destination, not as a drive to empty.
+        if let Some(root) = p.drives.iter().find(|d| crate::volume::is_os_root(Path::new(&d.mount))) {
+            assert!(root.system);
+        }
     }
 
     #[test]

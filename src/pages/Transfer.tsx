@@ -15,7 +15,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { errorMessage, isTauri, listDrives, openDirectory, pickFiles, pickFolder, planTransfer } from "../api";
+import { errorMessage, isTauri, openDirectory, pickFiles, pickFolder, planTransfer, transferPlaces } from "../api";
 import { formatBytes, formatDuration } from "../format";
 import { useToast } from "../toast";
 import {
@@ -26,12 +26,20 @@ import {
   stopTransfer,
   useTransfer,
 } from "../transferStore";
-import type { DriveInfo, OnConflict, TransferOptions, TransferPlan, TransferProgress } from "../types";
+import type { OnConflict, TransferOptions, TransferPlaces, TransferPlan, TransferProgress } from "../types";
 
 /** A typical sustained speed for a USB 3 SSD, for estimates before starting. */
 const ASSUMED_SPEED = 400_000_000;
 
 export const baseName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+/** A full path on any system: "/…", "C:\\…" or "\\\\server\\share". */
+export const isFullPath = (p: string) => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.trim());
+
+const exampleDest = (home: string | null | undefined) => {
+  const h = home ?? "C:\\Users\\you";
+  return `${h.replace(/[\\/]+$/, "")}${h.includes("\\") ? "\\" : "/"}Backup`;
+};
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -53,10 +61,12 @@ const copyList = async (lines: string[], toast: ReturnType<typeof useToast>) => 
 interface TransferProps {
   /** Start with this folder or drive as what to copy (e.g. from the Drives page). */
   preset?: { source: string; nonce: number } | null;
+  /** Go to Drives, to empty and wipe the drive that was copied. */
+  onWipeDrive?: () => void;
 }
 
 /** Copy lots of files from one drive to another: resumable, checked, with time left. */
-export const Transfer: React.FC<TransferProps> = ({ preset }) => {
+export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
   const toast = useToast();
   const t = useTransfer();
   const last = useMemo(() => loadLastTransfer(), []);
@@ -65,7 +75,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
   const [ownFolder, setOwnFolder] = useState<boolean>(() => (preset ? true : !last?.contentsOnly));
   const [onConflict, setOnConflict] = useState<OnConflict>(() => last?.onConflict ?? "skip");
   const [hardDisk, setHardDisk] = useState<boolean>(() => last?.workers === 1);
-  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [places, setPlaces] = useState<TransferPlaces | null>(null);
   const [plan, setPlan] = useState<TransferPlan | null>(null);
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -79,19 +89,21 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
     setOwnFolder(true);
   }, [preset]);
 
+  const loadPlaces = () =>
+    transferPlaces()
+      .then(setPlaces)
+      .catch(() => setPlaces(null));
   useEffect(() => {
-    if (!isTauri()) return;
-    listDrives()
-      .then((d) => setDrives(d.filter((x) => x.connected !== false && x.mountPath)))
-      .catch(() => setDrives([]));
+    void loadPlaces();
   }, []);
+  const destOk = isFullPath(dest);
 
   const options: TransferOptions | null = useMemo(
     () =>
-      sources.length && dest
+      sources.length && isFullPath(dest)
         ? {
             sources,
-            dest,
+            dest: dest.trim(),
             contentsOnly: sources.length === 1 && !ownFolder,
             onConflict,
             workers: hardDisk ? 1 : 0,
@@ -146,6 +158,8 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
     else toast.success(`All files are copied and checked (${formatBytes(r.copiedBytes + r.alreadyBytes)}).`);
   };
 
+  const externalDrives = (places?.drives ?? []).filter((d) => !d.system);
+  const allDone = !!plan && plan.files > 0 && plan.newFiles + plan.checkFiles + plan.conflictFiles === 0;
   const running = t.running;
   const busy = !!running;
   const plannedDest = t.report?.dest ?? t.check?.dest ?? dest;
@@ -166,144 +180,8 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
           <p className="text-xs text-amber-300">Preview: the browser pretends to copy a 1 TB drive. Copying real files needs the desktop app.</p>
         )}
 
-        {/* From */}
-        <section aria-labelledby="tr-from" className={card}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 id="tr-from" className="text-sm font-semibold text-neutral-100">
-              Copy
-            </h2>
-            {fromLast && <span className="text-[11px] text-neutral-500">Filled in from your last transfer</span>}
-          </div>
-          {sources.length > 0 ? (
-            <ul className="space-y-1">
-              {sources.map((s) => (
-                <li key={s} className="flex items-center gap-2 text-xs bg-neutral-950/60 border border-neutral-800 rounded px-2.5 py-1.5">
-                  <FolderOpen className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                  <span className="truncate flex-1 font-mono text-[11px]" title={s}>
-                    {s}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${s}`}
-                    disabled={busy}
-                    onClick={() => setSources((x) => x.filter((y) => y !== s))}
-                    className="p-0.5 text-neutral-500 hover:text-neutral-200 disabled:opacity-40"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-neutral-500">Choose a whole drive, folders or files.</p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {drives
-              .filter((d) => !sources.includes(d.mountPath!))
-              .map((d) => (
-                <button key={d.id} type="button" className={btn} disabled={busy} onClick={() => addSource(d.mountPath)}>
-                  <HardDrive className="w-3.5 h-3.5" /> All of {d.label || d.mountPath}
-                </button>
-              ))}
-            <button type="button" className={btn} disabled={busy} onClick={() => void chooseFolder()}>
-              <FolderPlus className="w-3.5 h-3.5" /> Add folder…
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => void chooseFiles()}>
-              <FilePlus className="w-3.5 h-3.5" /> Add files…
-            </button>
-          </div>
-        </section>
-
-        <div className="flex justify-center text-neutral-600">
-          <ArrowDown className="w-4 h-4" />
-        </div>
-
-        {/* To */}
-        <section aria-labelledby="tr-to" className={card}>
-          <h2 id="tr-to" className="text-sm font-semibold text-neutral-100">
-            To
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`flex-1 min-w-0 truncate font-mono text-[11px] ${dest ? "text-neutral-200" : "text-neutral-500"}`} title={dest}>
-              {dest || "No folder chosen"}
-            </span>
-            <button type="button" className={btn} disabled={busy} onClick={() => void chooseDest()}>
-              <FolderOpen className="w-3.5 h-3.5" /> {dest ? "Change…" : "Choose folder…"}
-            </button>
-          </div>
-          {sources.length === 1 && (
-            <label className="flex items-start gap-2 text-xs text-neutral-300">
-              <input type="checkbox" className="mt-0.5" checked={ownFolder} disabled={busy} onChange={(e) => setOwnFolder(e.target.checked)} />
-              <span>
-                Put it in its own folder
-                <span className="block text-[11px] text-neutral-500">
-                  {ownFolder
-                    ? `Files go into “${baseName(sources[0])}” inside the folder above.`
-                    : "What's inside goes straight into the folder above."}
-                </span>
-              </span>
-            </label>
-          )}
-          <fieldset className="text-xs text-neutral-300 space-y-1" disabled={busy}>
-            <legend className="text-[11px] text-neutral-500 mb-1">When a different file with the same name is already there</legend>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="conflict" checked={onConflict === "skip"} onChange={() => setOnConflict("skip")} />
-              Leave it and skip this file (listed afterwards)
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="radio" name="conflict" checked={onConflict === "keepBoth"} onChange={() => setOnConflict("keepBoth")} />
-              Keep both: copy this one as “name (2)”
-            </label>
-          </fieldset>
-          <label className="flex items-center gap-2 text-xs text-neutral-300">
-            <input type="checkbox" checked={hardDisk} disabled={busy} onChange={(e) => setHardDisk(e.target.checked)} />
-            Copying from or to a spinning hard disk (one file at a time is faster there)
-          </label>
-        </section>
-
-        {/* Plan / run */}
-        {running ? (
-          <RunningPanel kind={running.kind} p={running.progress} stopping={running.stopping} />
-        ) : (
-          options && (
-            <section aria-labelledby="tr-plan" className={card} aria-busy={planning}>
-              <h2 id="tr-plan" className="sr-only">
-                What will happen
-              </h2>
-              {planning && !plan ? (
-                <p className="text-xs text-neutral-400 flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Looking through the files… (a full drive can take a minute)
-                </p>
-              ) : planError ? (
-                <p className="text-xs text-red-300 flex items-start gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {planError}
-                </p>
-              ) : plan ? (
-                <PlanSummary plan={plan} estimate={estimate} planning={planning} />
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  className={btnPrimary}
-                  disabled={!plan || planning || !plan.enoughSpace || plan.newFiles + plan.checkFiles + plan.conflictFiles === 0}
-                  onClick={() => void start()}
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {plan && plan.doneFiles > 0 ? "Resume" : "Start copying"}
-                  {plan && plan.newFiles + plan.checkFiles > 0 ? ` ${formatBytes(plan.newBytes + plan.checkBytes)}` : ""}
-                </button>
-                <button type="button" className={btn} disabled={planning} onClick={() => setReplan((n) => n + 1)}>
-                  <RotateCcw className="w-3.5 h-3.5" /> Look again
-                </button>
-                {plan && plan.doneFiles > 0 && (
-                  <button type="button" className={btn} onClick={() => void startCheck(dest)}>
-                    <ShieldCheck className="w-3.5 h-3.5" /> Check copies
-                  </button>
-                )}
-              </div>
-            </section>
-          )
-        )}
+        {/* What is happening now, or how the last run went: first, so it's always in view */}
+        {running && <RunningPanel kind={running.kind} p={running.progress} stopping={running.stopping} />}
 
         {t.error && (
           <p role="alert" className="text-xs text-red-300 flex items-start gap-2 px-1">
@@ -336,7 +214,13 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
                   {t.report.alreadyFiles > 0 && `; ${plural(t.report.alreadyFiles, "file")} were already there`}
                   {t.report.keptBoth > 0 && `; ${t.report.keptBoth.toLocaleString()} kept next to a different file of the same name`}.
                 </p>
-                {t.report.cancelled && <p className="text-xs text-neutral-400">Start again to copy the rest; finished files are skipped.</p>}
+                {t.report.cancelled ? (
+                  <p className="text-xs text-neutral-400">Start again to copy the rest; finished files are skipped.</p>
+                ) : (
+                  !t.check && (
+                    <p className="text-xs text-neutral-400">Before you empty the original drive, run “Check all copies”: it reads every copy again.</p>
+                  )
+                )}
               </div>
             </div>
             <ProblemList
@@ -351,7 +235,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
               lines={t.report.skipped}
               more={t.report.skippedCount - t.report.skipped.length}
             />
-            <ResultActions dest={plannedDest} />
+            {!t.check && <ResultActions dest={plannedDest} />}
           </section>
         )}
 
@@ -392,12 +276,203 @@ export const Transfer: React.FC<TransferProps> = ({ preset }) => {
                     title={`${plural(c.unreadable.length, "copy", "copies")} couldn't be read`}
                     lines={c.unreadable.map(([p, e]) => `${p}: ${e}`)}
                   />
-                  <ResultActions dest={c.dest} />
+                  <ResultActions dest={c.dest} checked />
+                  {!bad && !c.cancelled && onWipeDrive && (
+                    <p className="text-xs text-neutral-400">
+                      Next, if you want the drive empty:{" "}
+                      <button type="button" className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2" onClick={onWipeDrive}>
+                        wipe it from Drives
+                      </button>
+                      .
+                    </p>
+                  )}
                 </>
               );
             })()}
           </section>
         )}
+
+
+        {/* From */}
+        <section aria-labelledby="tr-from" className={card}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="tr-from" className="text-sm font-semibold text-neutral-100">
+              Copy
+            </h2>
+            {fromLast && !running && !t.report && !t.check && <span className="text-[11px] text-neutral-500">Filled in from your last transfer</span>}
+          </div>
+          {sources.length > 0 ? (
+            <ul className="space-y-1">
+              {sources.map((s) => (
+                <li key={s} className="flex items-center gap-2 text-xs bg-neutral-950/60 border border-neutral-800 rounded px-2.5 py-1.5">
+                  <FolderOpen className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                  <span className="truncate flex-1 font-mono text-[11px]" title={s}>
+                    {s}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${s}`}
+                    disabled={busy}
+                    onClick={() => setSources((x) => x.filter((y) => y !== s))}
+                    className="p-0.5 text-neutral-500 hover:text-neutral-200 disabled:opacity-40"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-neutral-500">Choose a whole drive, folders or files.</p>
+          )}
+          {externalDrives.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-neutral-500">Plugged in now</p>
+              <div className="flex flex-wrap gap-2">
+                {externalDrives.map((d) => {
+                  const used = d.totalBytes && d.availableBytes != null ? d.totalBytes - d.availableBytes : null;
+                  const added = sources.includes(d.mount);
+                  return (
+                    <button
+                      key={d.mount}
+                      type="button"
+                      className={`${btn} ${added ? "border-emerald-700 text-emerald-200" : ""}`}
+                      disabled={busy || added}
+                      onClick={() => addSource(d.mount)}
+                      title={d.mount}
+                    >
+                      <HardDrive className="w-3.5 h-3.5" /> {added ? "Added: " : "All of "}
+                      {d.label}
+                      {used !== null && <span className="text-neutral-500">· {formatBytes(used)} used</span>}
+                    </button>
+                  );
+                })}
+                <button type="button" className={btn} disabled={busy} onClick={() => void loadPlaces()} aria-label="Look for drives again">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={btn} disabled={busy} onClick={() => void chooseFolder()}>
+              <FolderPlus className="w-3.5 h-3.5" /> Add folder…
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => void chooseFiles()}>
+              <FilePlus className="w-3.5 h-3.5" /> Add files…
+            </button>
+          </div>
+        </section>
+
+        <div className="flex justify-center text-neutral-600">
+          <ArrowDown className="w-4 h-4" />
+        </div>
+
+        {/* To */}
+        <section aria-labelledby="tr-to" className={card}>
+          <h2 id="tr-to" className="text-sm font-semibold text-neutral-100">
+            To
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-label="Destination folder"
+              value={dest}
+              disabled={busy}
+              spellCheck={false}
+              placeholder="Choose a folder, or paste its path"
+              onChange={(e) => setDest(e.target.value)}
+              className="flex-1 min-w-[12rem] bg-neutral-950 border border-neutral-700 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-neutral-100 placeholder:text-neutral-500 placeholder:font-sans focus:outline-none focus:border-emerald-600"
+            />
+            <button type="button" className={btn} disabled={busy} onClick={() => void chooseDest()}>
+              <FolderOpen className="w-3.5 h-3.5" /> Choose…
+            </button>
+          </div>
+          {dest.trim() !== "" && !destOk && (
+            <p className="text-[11px] text-amber-300">Use a full path, like {exampleDest(places?.home)}.</p>
+          )}
+          {!dest && places?.home && (
+            <button type="button" className={`${btn} text-[11px]`} disabled={busy} onClick={() => setDest(places.home!)}>
+              Use my home folder <span className="font-mono text-neutral-500">{places.home}</span>
+            </button>
+          )}
+          {sources.length === 1 && (
+            <label className="flex items-start gap-2 text-xs text-neutral-300">
+              <input type="checkbox" className="mt-0.5" checked={ownFolder} disabled={busy} onChange={(e) => setOwnFolder(e.target.checked)} />
+              <span>
+                Put it in its own folder
+                <span className="block text-[11px] text-neutral-500">
+                  {ownFolder
+                    ? `Files go into “${baseName(sources[0])}” inside the folder above.`
+                    : "What's inside goes straight into the folder above."}
+                </span>
+              </span>
+            </label>
+          )}
+          <details className="text-xs text-neutral-300" open={hardDisk || undefined}>
+            <summary className="cursor-pointer text-[11px] text-neutral-500 hover:text-neutral-300">More options</summary>
+            <label className="mt-2 flex items-center gap-2">
+              <input type="checkbox" checked={hardDisk} disabled={busy} onChange={(e) => setHardDisk(e.target.checked)} />
+              Copying from or to a spinning hard disk (one file at a time is faster there)
+            </label>
+          </details>
+        </section>
+
+        {/* Plan / run */}
+        {!running &&
+          options && (
+            <section aria-labelledby="tr-plan" className={card} aria-busy={planning}>
+              <h2 id="tr-plan" className="sr-only">
+                What will happen
+              </h2>
+              {planning && !plan ? (
+                <p className="text-xs text-neutral-400 flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Looking through the files… (a full drive can take a minute)
+                </p>
+              ) : planError ? (
+                <p className="text-xs text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {planError}
+                </p>
+              ) : plan ? (
+                <PlanSummary plan={plan} estimate={estimate} planning={planning} />
+              ) : null}
+              {plan && (plan.conflictFiles > 0 || plan.checkFiles > 0 || (t.report?.skippedCount ?? 0) > 0) && (
+                <fieldset className="text-xs text-neutral-300 space-y-1 border-t border-neutral-800 pt-3">
+                  <legend className="text-[11px] text-neutral-400 mb-1">If a different file with the same name is already there</legend>
+                  <label className="flex items-center gap-2">
+                    <input type="radio" name="conflict" checked={onConflict === "skip"} onChange={() => setOnConflict("skip")} />
+                    Leave it, and skip this one (you get a list)
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="radio" name="conflict" checked={onConflict === "keepBoth"} onChange={() => setOnConflict("keepBoth")} />
+                    Keep both: copy this one as “name (2)”
+                  </label>
+                </fieldset>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {allDone ? (
+                  !t.report &&
+                  !t.check && (
+                    <button type="button" className={btnPrimary} onClick={() => void startCheck(dest.trim())}>
+                      <ShieldCheck className="w-3.5 h-3.5" /> Check all copies
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className={btnPrimary}
+                    disabled={!plan || planning || !plan.enoughSpace}
+                    onClick={() => void start()}
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {plan && plan.doneFiles > 0 ? "Resume" : "Start copying"}
+                    {plan && plan.newFiles + plan.checkFiles > 0 ? ` ${formatBytes(plan.newBytes + plan.checkBytes)}` : ""}
+                  </button>
+                )}
+                <button type="button" className={btn} disabled={planning} onClick={() => setReplan((n) => n + 1)}>
+                  <RotateCcw className="w-3.5 h-3.5" /> Look again
+                </button>
+              </div>
+            </section>
+          )}
 
         <p className="text-[11px] text-neutral-500 px-1">
           The originals are never changed or removed. A small log ({".arkiv-transfer.log"}) in the destination folder records what was
@@ -425,7 +500,9 @@ const PlanSummary: React.FC<{ plan: TransferPlan; estimate: number; planning: bo
         {plan.doneFiles > 0 && (
           <Row label="Already copied and checked" value={`${plural(plan.doneFiles, "file")} · ${formatBytes(plan.doneBytes)}`} tone="text-emerald-300" />
         )}
-        <Row label="To copy" value={`${plural(plan.newFiles, "file")} · ${formatBytes(plan.newBytes)}`} />
+        {(plan.newFiles > 0 || plan.doneFiles === 0) && (
+          <Row label="To copy" value={`${plural(plan.newFiles, "file")} · ${formatBytes(plan.newBytes)}`} />
+        )}
         {plan.checkFiles > 0 && (
           <Row
             label="Already there, will be compared"
@@ -567,12 +644,12 @@ const ProblemList: React.FC<{ title: string; hint?: string; lines: string[]; mor
   );
 };
 
-const ResultActions: React.FC<{ dest: string }> = ({ dest }) => {
+const ResultActions: React.FC<{ dest: string; checked?: boolean }> = ({ dest, checked }) => {
   const toast = useToast();
   return (
     <div className="flex flex-wrap gap-2">
-      <button type="button" className={btn} onClick={() => void startCheck(dest)}>
-        <ShieldCheck className="w-3.5 h-3.5" /> Check all copies
+      <button type="button" className={checked ? btn : btnPrimary} onClick={() => void startCheck(dest)}>
+        <ShieldCheck className="w-3.5 h-3.5" /> {checked ? "Check again" : "Check all copies"}
       </button>
       {isTauri() && (
         <button

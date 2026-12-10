@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "../toast";
 import { formatDuration } from "../format";
@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   runTransfer: vi.fn(),
   cancelTransfer: vi.fn(),
   checkTransfer: vi.fn(),
+  transferPlaces: vi.fn(),
 }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), ...api }));
 
@@ -62,6 +63,13 @@ beforeEach(() => {
   localStorage.clear();
   resetTransferStore();
   Object.values(api).forEach((f) => f.mockReset());
+  api.transferPlaces.mockResolvedValue({
+    drives: [
+      { mount: "C:\\", label: "Local Disk (C:)", totalBytes: 1e12, availableBytes: 6e11, system: true },
+      { mount: "E:\\", label: "WD Blue (E:)", totalBytes: 1e12, availableBytes: 1e11, system: false },
+    ],
+    home: "C:\\Users\\you",
+  });
 });
 afterEach(() => resetTransferStore());
 
@@ -145,7 +153,42 @@ describe("Transfer", () => {
     wrap(<Transfer preset={{ source: "F:\\", nonce: 1 }} />);
     expect(screen.getByText("F:\\")).toBeInTheDocument();
     expect(screen.queryByText("E:\\")).not.toBeInTheDocument();
-    expect(screen.getByText("No folder chosen")).toBeInTheDocument();
+    expect(screen.getByLabelText("Destination folder")).toHaveValue("");
+  });
+
+  it("offers the plugged-in drive (not the system one) and the home folder", async () => {
+    api.planTransfer.mockResolvedValue(plan({ doneFiles: 0, doneBytes: 0 }));
+    const user = userEvent.setup();
+    wrap(<Transfer />);
+    const drive = await screen.findByRole("button", { name: /All of WD Blue \(E:\)/ });
+    expect(screen.queryByRole("button", { name: /Local Disk/ })).not.toBeInTheDocument();
+    await user.click(drive);
+    expect(screen.getByText("E:\\")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Added: WD Blue/ })).toBeDisabled();
+
+    // A relative path isn't accepted; the home folder is one click away.
+    const destInput = screen.getByLabelText("Destination folder");
+    await user.type(destInput, "Backup");
+    expect(screen.getByText(/Use a full path, like C:\\Users\\you\\Backup/)).toBeInTheDocument();
+    expect(api.planTransfer).not.toHaveBeenCalled();
+    await user.clear(destInput);
+    await user.click(screen.getByRole("button", { name: /Use my home folder/ }));
+    expect(destInput).toHaveValue("C:\\Users\\you");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Start copying/ })).toBeEnabled());
+    expect(api.planTransfer).toHaveBeenLastCalledWith(expect.objectContaining({ sources: ["E:\\"], dest: "C:\\Users\\you" }));
+  });
+
+  it("asks what to do about same-name files only when there are some", async () => {
+    remember();
+    api.planTransfer.mockResolvedValue(plan());
+    const { unmount } = wrap(<Transfer />);
+    await screen.findByText("Already copied and checked");
+    expect(screen.queryByText(/If a different file with the same name/)).not.toBeInTheDocument();
+    unmount();
+    api.planTransfer.mockResolvedValue(plan({ conflictFiles: 2, conflictExamples: ["SSD/a.txt", "SSD/b.txt"] }));
+    wrap(<Transfer />);
+    expect(await screen.findByText(/If a different file with the same name/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Keep both/ })).toBeInTheDocument();
   });
 });
 

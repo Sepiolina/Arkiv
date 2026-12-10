@@ -27,6 +27,7 @@ import {
   RelocateProgress,
   TransferCheckReport,
   TransferOptions,
+  TransferPlaces,
   TransferPlan,
   TransferProgress,
   TransferReport,
@@ -2667,3 +2668,15 @@ export const cancelTransfer = async () => {
   if (isTauri()) await invoke<void>("cancel_transfer");
   else pvCancel = true;
 };
+
+/** Drives plugged in now (the system one marked) and the home folder. */
+export const transferPlaces = async (): Promise<TransferPlaces> =>
+  isTauri()
+    ? invoke<TransferPlaces>("transfer_places")
+    : {
+        drives: [
+          { mount: "/", label: "System (/)", totalBytes: 512e9, availableBytes: 1.6e12, system: true },
+          { mount: "/Volumes/WD Blue", label: "WD Blue", totalBytes: 1e12, availableBytes: 88e9, system: false },
+        ],
+        home: "/Users/you",
+      };

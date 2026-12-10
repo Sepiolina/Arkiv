@@ -246,6 +246,29 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
   - The browser preview simulates a 1 TB copy.
 - Tests: 5 Rust unit tests (copy, resume, check, damage detection, conflicts, keep-both idempotence, refusals, cancel) and `Transfer.test.tsx` (5).
 
+## 2p. Transfer: a use-case pass (December 2026)
+
+- `npm audit` is clean:
+  - vite 8.4.2.
+  - Tailwind 4.1.11 → 4.1.18 (its `@tailwindcss/oxide` no longer pulls in `tar`).
+  - The unused `@tailwindcss/typography` was removed.
+- `crates/arkiv-core/tests/transfer_scenario.rs`, the story end to end on real files:
+  - a USB SSD with about 2,000 files, Unicode names, a 24 MB video and OS bookkeeping;
+  - Stop part-way, a crash (a half-written log line and a stale `.part`), then resume;
+  - a file edited on the drive and kept as "(2)", then the check and a corrupted copy;
+  - several sources, a file removed after planning, an unplugged drive.
+- Fixes:
+  - `open_log` ends a half-written last line before appending. Before, the first entry after a crash was glued onto it and lost, so that file was hashed again on the next run.
+  - New `transfer_places()` (Tauri `transfer_places`): drives plugged in now, from `detect_system_drives`, without adding them to the catalog. Drives holding the OS or the user's folders are marked `system`. It also returns the home folder.
+- UI:
+  - Status (running, last result, check result, error) is shown above the form.
+  - The destination is a text field (paste a path; full paths only) with "Use my home folder".
+  - "Plugged in now" lists the drives.
+  - The same-name choice appears only when the plan finds such files. The hard-disk option is under "More options".
+  - When the plan has nothing left, "Check all copies" is the main action.
+  - A clean check links to Drives to wipe.
+  - Tests: `Transfer.test.tsx` (7) and `DriveWipeWizard.transfer.test.tsx` (wizard step 2 on the Transfer engine: success, then retry or leave behind).
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
