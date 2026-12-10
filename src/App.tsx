@@ -10,6 +10,7 @@ import { Vault, VaultAutoLock } from "./pages/Vault";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
 import { Tags } from "./pages/Tags";
+import { Transfer } from "./pages/Transfer";
 import { LiveJobBar } from "./components/LiveJobBar";
 import { CatalogGate } from "./components/CatalogGate";
 import { Page } from "./types";
@@ -24,9 +25,10 @@ export const PAGE_KEYS: Record<string, Page> = {
   "4": "cleanup",
   "5": "compare",
   "6": "drives",
-  "7": "vault",
-  "8": "history",
-  "9": "settings",
+  "7": "transfer",
+  "8": "vault",
+  "9": "history",
+  "0": "settings",
 };
 
 function MainLayout() {
@@ -36,6 +38,7 @@ function MainLayout() {
   // Cross-page navigation: Browse → Tags (with tags preselected) and Tags → Browse (a folder).
   const [tagsInitial, setTagsInitial] = useState<number[] | undefined>(undefined);
   const [browseJump, setBrowseJump] = useState<{ volumeId: number; path: string; nonce: number } | null>(null);
+  const [transferPreset, setTransferPreset] = useState<{ source: string; nonce: number } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("arkiv_sidebar_collapsed") === "true";
@@ -134,8 +137,14 @@ function MainLayout() {
               setBrowseJump({ volumeId, path, nonce: Date.now() });
               setPage("browse");
             }}
+            onTransfer={(source) => {
+              setTransferPreset({ source, nonce: Date.now() });
+              setPage("transfer");
+            }}
           />
         );
+      case "transfer":
+        return <Transfer preset={transferPreset} />;
       case "vault":
         return <Vault />;
       case "history":

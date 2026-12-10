@@ -24,9 +24,12 @@ import {
   StorageInfo,
   Tag,
   ArkivLocation,
-  CopyPlan,
-  CopyReport,
   RelocateProgress,
+  TransferCheckReport,
+  TransferOptions,
+  TransferPlan,
+  TransferProgress,
+  TransferReport,
   ShredMethod,
   WipeReport,
   ShredPreview,
@@ -2544,12 +2547,6 @@ export const copyArkiv = async (dest: string, onProgress?: (p: RelocateProgress)
 export const switchToArkivCopy = async (home: string, removeThis: boolean) =>
   isTauri() ? invoke<void>("switch_to_arkiv_copy", { home, removeThis }) : desktopOnly();
 
-export const planDriveCopy = async (src: string, dest: string): Promise<CopyPlan> =>
-  isTauri() ? invoke<CopyPlan>("plan_drive_copy", { src, dest }) : { files: 0, bytes: 0, available: null };
-
-export const copyDriveFiles = async (src: string, dest: string, onProgress?: (p: RelocateProgress) => void): Promise<CopyReport> =>
-  isTauri() ? withRelocateProgress<CopyReport>("copy_drive_files", { src, dest }, onProgress) : desktopOnly();
-
 /** Why the drive can't be wiped now, or null. */
 export const wipeCheck = async (mount: string): Promise<string | null> =>
   isTauri() ? invoke<string | null>("wipe_check", { mount }) : "Wiping a drive needs the desktop app.";
@@ -2561,3 +2558,112 @@ export const wipeDrive = async (
   onProgress?: (p: RelocateProgress) => void,
 ): Promise<WipeReport> =>
   isTauri() ? withRelocateProgress<WipeReport>("wipe_drive", { mount, method, freeSpace }, onProgress) : desktopOnly();
+
+// ==================== Transfer (copy lots of files between drives) ====================
+
+const withTransferProgress = async <T>(cmd: string, args: Record<string, unknown>, onProgress?: (p: TransferProgress) => void) => {
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<TransferProgress>("transfer-progress", (e) => onProgress?.(e.payload));
+  try {
+    return await invoke<T>(cmd, args);
+  } finally {
+    unlisten();
+  }
+};
+
+// Browser preview: a pretend 1 TB drive, so the page can be tried out.
+const PV_FILES = 48_213;
+const PV_BYTES = 912_400_000_000;
+let pvCopied = 0;
+let pvCancel = false;
+const pvPlan = (o: TransferOptions): TransferPlan => {
+  const done = Math.min(pvCopied, PV_FILES);
+  const doneBytes = Math.round((PV_BYTES * done) / PV_FILES);
+  return {
+    files: PV_FILES,
+    bytes: PV_BYTES,
+    newFiles: PV_FILES - done,
+    newBytes: PV_BYTES - doneBytes,
+    doneFiles: done,
+    doneBytes,
+    checkFiles: 0,
+    checkBytes: 0,
+    conflictFiles: 0,
+    conflictBytes: 0,
+    conflictExamples: [],
+    unreadable: [],
+    needed: PV_BYTES - doneBytes,
+    available: 1_600_000_000_000,
+    enoughSpace: true,
+    targets: o.contentsOnly ? [o.dest] : o.sources.map((s) => `${o.dest}/${s.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Drive"}`),
+  };
+};
+const pvRun = (stage: "copy" | "check", onProgress?: (p: TransferProgress) => void) =>
+  new Promise<{ files: number; bytes: number; cancelled: boolean; seconds: number }>((resolve) => {
+    pvCancel = false;
+    const start = Date.now();
+    const startFiles = stage === "copy" ? pvCopied : 0;
+    const rate = 410_000_000;
+    const timer = setInterval(() => {
+      const t = (Date.now() - start) / 1000;
+      const files = Math.min(PV_FILES, startFiles + Math.round(t * 1600));
+      const bytes = Math.round((PV_BYTES * files) / PV_FILES);
+      if (stage === "copy") pvCopied = files;
+      const finished = files >= PV_FILES || pvCancel;
+      onProgress?.({
+        stage,
+        filesDone: files,
+        filesTotal: PV_FILES,
+        bytesDone: bytes,
+        bytesTotal: PV_BYTES,
+        failed: 0,
+        current: finished ? "" : `Photos/${2015 + (files % 10)}/IMG_${String(files % 10000).padStart(4, "0")}.CR3`,
+        bytesPerSec: t > 1 ? rate : 0,
+        etaSecs: finished ? 0 : t > 1 ? Math.round((PV_BYTES - bytes) / rate) : null,
+        elapsedSecs: Math.round(t),
+      });
+      if (finished) {
+        clearInterval(timer);
+        resolve({ files: files - startFiles, bytes: Math.round((PV_BYTES * (files - startFiles)) / PV_FILES), cancelled: pvCancel, seconds: t });
+      }
+    }, 250);
+  });
+
+/** What a transfer would copy, skip and check, and whether it fits. */
+export const planTransfer = async (options: TransferOptions): Promise<TransferPlan> =>
+  isTauri() ? invoke<TransferPlan>("plan_transfer", { options }) : pvPlan(options);
+
+/** Copy (or resume copying) files to another drive, checking each copy. */
+export const runTransfer = async (options: TransferOptions, onProgress?: (p: TransferProgress) => void): Promise<TransferReport> => {
+  if (isTauri()) return withTransferProgress<TransferReport>("run_transfer", { options }, onProgress);
+  const before = pvCopied;
+  const r = await pvRun("copy", onProgress);
+  return {
+    dest: options.dest,
+    copiedFiles: r.files,
+    copiedBytes: r.bytes,
+    alreadyFiles: before,
+    alreadyBytes: Math.round((PV_BYTES * before) / PV_FILES),
+    skipped: [],
+    skippedCount: 0,
+    keptBoth: 0,
+    failed: [],
+    failedCount: 0,
+    cancelled: r.cancelled,
+    seconds: r.seconds,
+  };
+};
+
+/** Re-read every copy in `dest` and compare it to what was copied. */
+export const checkTransfer = async (dest: string, onProgress?: (p: TransferProgress) => void): Promise<TransferCheckReport> => {
+  if (isTauri()) return withTransferProgress<TransferCheckReport>("check_transfer", { dest }, onProgress);
+  if (!pvCopied) throw new Error("Nothing was copied into this folder with Transfer yet.");
+  const r = await pvRun("check", onProgress);
+  return { dest, checked: r.files, bytes: r.bytes, mismatched: [], missing: [], unreadable: [], cancelled: r.cancelled, seconds: r.seconds };
+};
+
+/** Stop the running transfer or check; what is copied stays copied. */
+export const cancelTransfer = async () => {
+  if (isTauri()) await invoke<void>("cancel_transfer");
+  else pvCancel = true;
+};

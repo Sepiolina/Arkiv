@@ -208,9 +208,43 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
   - `launch_copy`: spawns the copy (`open -n` for `.app`). It can pass `--remove-old-copy <home>`; main.rs then calls `remove_old_copy`, which retries for 30 s, removes only the manifest items, and shreds `data`.
   - `wipe_refusal`: blocks the OS root, non-drives (not in `detect_system_drives`), drives holding HOME/USERPROFILE/SystemRoot, and the drive Arkiv runs from.
   - `wipe_drive`: shreds every top-level item except System Volume Information. Optionally runs `fill_free_space` (random data in files of at most 1 GiB, then deleted). Then `shred::forget_missing_under(mount)`.
-- Tauri commands: `arkiv_location`, `copy_arkiv`, `switch_to_arkiv_copy` (then exits), `plan_drive_copy`, `copy_drive_files`, `wipe_check`, `wipe_drive`. Progress: `relocate-progress` events `{stage, done, total, name}`.
+- Tauri commands: `arkiv_location`, `copy_arkiv`, `switch_to_arkiv_copy` (then exits), `wipe_check`, `wipe_drive` (step 2 now uses Transfer, §2o). Progress: `relocate-progress` events `{stage, done, total, name}`.
 - UI: `components/DriveWipeWizard.tsx`. It is a 4-step guide; state lives in localStorage `arkiv_wipe_wizard`, which survives the switch to the copy. Entry points on the Drives page: a flame button on drive cards, a link on the portable card, and a "Continue" banner.
 - Tests: 4 relocate unit tests and `DriveWipeWizard.test.tsx`.
+
+## 2o. Transfer: copy lots of files between drives (December 2026)
+
+- `crates/arkiv-core/src/transfer.rs`:
+  - `plan_transfer` classifies each file into one of four groups:
+    - *new*;
+    - *done*: in `.arkiv-transfer.log` with the same size and mtime, and the copy is present with that size;
+    - *check*: the same name and size are already there;
+    - *conflict*.
+  - It also reports the space needed against what is free.
+  - `run_transfer`:
+    - Runs a few worker threads (default 3; `workers: 1` for HDDs) over everything that isn't done.
+    - Copies through `relocate::copy_verified` (`.part`, fsync, re-hash, rename; stops on `cancel()`), then appends a JSON line `{rel, at?, size, mtime, hash}` to the log.
+    - *check* files are hashed on both sides; when they differ they are treated as a conflict.
+    - Conflicts are skipped or kept alongside as `name (2).ext`. The log maps the source path to `at`, so a re-run doesn't make `(3)` copies.
+    - A source that changed during the copy is reported as failed and not logged.
+    - Progress is `transfer-progress` events about 4 times a second (`TransferProgress`: bytes and files, speed over the last 15 s, ETA).
+    - `KeepAwake`:
+      - Windows: `SetThreadExecutionState`.
+      - macOS: `caffeinate -i -w pid`.
+      - Linux: `systemd-inhibit … cat` on a pipe, so it ends with the guard or the process.
+  - `check_transfer` re-hashes every logged copy and reports mismatched, missing and unreadable ones.
+  - One transfer or check runs at a time (`RunGuard`).
+  - Sources: drives, folders or files. Each goes into `dest/<name>` (a drive root becomes "Drive E"), or with `contentsOnly` (one folder) straight into `dest`. The destination may not be inside a source, nor a source inside the destination. Two sources with the same name are refused.
+- `relocate.rs`:
+  - `copy_verified` (stoppable, returns the hash) and `hash_file_until` are shared.
+  - `skip_on_drive_copy` also skips the transfer log and `*.arkiv-part`.
+  - The Tauri commands `plan_drive_copy` and `copy_drive_files` were replaced by `plan_transfer`, `run_transfer`, `check_transfer`, `cancel_transfer` and `transfer_running`.
+- UI:
+  - `pages/Transfer.tsx` (sidebar Manage › Transfer; keys are now 7 Transfer, 8 Secure folders, 9 History, 0 Settings).
+  - `transferStore.ts` keeps the running job outside the page (the sidebar shows %) and remembers the last options in localStorage `arkiv_transfer_last`.
+  - Drives has a ⇄ button per connected drive. Wizard step 2 uses the store and engine (resume, Stop, "Continue without them").
+  - The browser preview simulates a 1 TB copy.
+- Tests: 5 Rust unit tests (copy, resume, check, damage detection, conflicts, keep-both idempotence, refusals, cancel) and `Transfer.test.tsx` (5).
 
 ## 3. Upcoming Roadmap
 

@@ -3,18 +3,18 @@ import { AlertTriangle, ArrowRight, Check, Copy, Flame, FolderOpen, HardDrive, L
 import {
   arkivLocation,
   copyArkiv,
-  copyDriveFiles,
   errorMessage,
   isTauri,
   pickFolder,
-  planDriveCopy,
+  planTransfer,
   switchToArkivCopy,
   wipeCheck,
   wipeDrive,
 } from "../api";
-import { formatBytes } from "../format";
+import { formatBytes, formatDuration } from "../format";
 import { useToast } from "../toast";
-import type { ArkivLocation, CopyPlan, DriveInfo, RelocateProgress, ShredMethod } from "../types";
+import { getTransferState, startTransfer, stopTransfer, useTransfer } from "../transferStore";
+import type { ArkivLocation, DriveInfo, RelocateProgress, ShredMethod, TransferOptions, TransferPlan } from "../types";
 
 /**
  * Guided "empty and wipe a drive" for a drive Arkiv may be running from:
@@ -40,6 +40,8 @@ export interface WizardState {
   filesTo?: string;
   filesCopied?: number;
   filesFailed?: number;
+  /** Files the user chose to leave behind after they failed to copy. */
+  filesLeftBehind?: number;
   /** Step 3 finished. */
   wiped?: boolean;
   /** Step 4: where Arkiv was copied on the drive. */
@@ -151,7 +153,11 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
   const [loc, setLoc] = useState<ArkivLocation | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<RelocateProgress | null>(null);
-  const [plan, setPlan] = useState<{ dest: string; plan: CopyPlan } | null>(null);
+  const [plan, setPlan] = useState<{ dest: string; plan: TransferPlan } | null>(null);
+  /** Files the last copy run couldn't copy (they can be retried or left behind). */
+  const [leftOver, setLeftOver] = useState<number>(0);
+  const transfer = useTransfer();
+  const tp = transfer.running?.kind === "copy" ? transfer.running.progress : null;
   const [refusal, setRefusal] = useState<string | null>(null);
   const [method, setMethod] = useState<ShredMethod>("quick");
   const [freeSpace, setFreeSpace] = useState(true);
@@ -215,24 +221,43 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
       toast.success("Arkiv and its catalog are copied to this computer.");
     });
 
-  // ---- Step 2
+  // ---- Step 2 (the resumable Transfer engine: a stopped copy picks up where it left off)
+  const filesOptions = (dest: string): TransferOptions => ({ sources: [mount], dest, contentsOnly: true, onConflict: "keepBoth" });
   const chooseFilesDest = () =>
     run("Checking", async () => {
       const parent = await pickFolder("Where on this computer should the drive's files go?");
       if (!parent) return;
       if (isInside(parent, mount)) throw new Error("Pick a folder on this computer, not on the drive itself.");
       const dest = join(parent, `${safeName(label)} files`);
-      setPlan({ dest, plan: await planDriveCopy(mount, dest) });
+      setLeftOver(0);
+      setPlan({ dest, plan: await planTransfer(filesOptions(dest)) });
     });
   const copyFiles = () =>
     run("Copying files", async () => {
       if (!plan) return;
-      const r = await copyDriveFiles(mount, plan.dest, setProgress);
-      update({ filesTo: r.dest, filesCopied: r.files, filesFailed: r.failed.length });
-      setPlan(null);
-      if (r.failed.length) toast.error(`${r.failed.length} files could not be copied. First: ${r.failed[0][0]}: ${r.failed[0][1]}`);
-      else toast.success(`Copied and verified ${r.files.toLocaleString()} files (${formatBytes(r.bytes)}).`);
+      const r = await startTransfer(filesOptions(plan.dest));
+      if (!r) throw new Error(getTransferState().error || "Another transfer is running. Wait for it to finish, or stop it on the Transfer page.");
+      const copied = r.copiedFiles + r.alreadyFiles;
+      if (r.cancelled) {
+        toast.success("Stopped. Copy again to continue where it left off.");
+      } else if (r.failedCount + r.skippedCount === 0) {
+        update({ filesTo: plan.dest, filesCopied: copied, filesFailed: 0 });
+        setPlan(null);
+        toast.success(`All ${copied.toLocaleString()} files are copied and checked (${formatBytes(r.copiedBytes + r.alreadyBytes)}).`);
+        return;
+      } else {
+        setLeftOver(r.failedCount + r.skippedCount);
+        const first = r.failed[0] ? `${r.failed[0][0]}: ${r.failed[0][1]}` : `${r.skipped[0]}: skipped`;
+        toast.error(`${r.failedCount + r.skippedCount} files could not be copied. First: ${first}`);
+      }
+      setPlan({ dest: plan.dest, plan: await planTransfer(filesOptions(plan.dest)) });
     });
+  const leaveBehind = () => {
+    if (!plan) return;
+    update({ filesTo: plan.dest, filesCopied: plan.plan.doneFiles, filesFailed: 0, filesLeftBehind: leftOver });
+    setPlan(null);
+    setLeftOver(0);
+  };
 
   // ---- Step 3
   const confirmWord = label.trim();
@@ -340,30 +365,65 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
               state.filesTo === "skipped"
                 ? "Skipped: the files are not needed."
                 : state.filesTo
-                  ? `${(state.filesCopied || 0).toLocaleString()} files copied and verified to ${state.filesTo}${state.filesFailed ? `; ${state.filesFailed} failed` : ""}.`
-                  : "Every file is read back and compared with the original before the drive is wiped."
+                  ? `${(state.filesCopied || 0).toLocaleString()} files copied and verified to ${state.filesTo}${state.filesFailed ? `; ${state.filesFailed} failed` : ""}${state.filesLeftBehind ? `; ${state.filesLeftBehind} left behind on purpose` : ""}.`
+                  : "Every file is read back and compared with the original before the drive is wiped. If the copy stops, it continues where it left off."
             }
           >
             {busy && active === 2 ? (
-              <ProgressBar p={progress} label={busy} />
+              <div className="space-y-2">
+                <ProgressBar
+                  p={tp ? { stage: "copy", done: tp.bytesDone, total: tp.bytesTotal, name: tp.current } : null}
+                  label={transfer.running?.stopping ? "Stopping" : busy}
+                />
+                <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+                  <span>
+                    {tp
+                      ? `${tp.filesDone.toLocaleString()} of ${tp.filesTotal.toLocaleString()} files${tp.bytesPerSec ? ` · ${formatBytes(tp.bytesPerSec)}/s` : ""}${tp.etaSecs !== null && tp.bytesPerSec ? ` · about ${formatDuration(tp.etaSecs)} left` : ""}`
+                      : "Looking through the drive…"}
+                  </span>
+                  <button type="button" className={btn} disabled={transfer.running?.stopping} onClick={() => void stopTransfer()}>
+                    Stop
+                  </button>
+                </div>
+              </div>
             ) : plan ? (
               <div className="space-y-2">
                 <p className="text-xs text-neutral-300">
                   {plan.plan.files.toLocaleString()} files, {formatBytes(plan.plan.bytes)} → <span className="font-mono">{plan.dest}</span>
                   {plan.plan.available != null && <span className="text-neutral-500"> ({formatBytes(plan.plan.available)} free there)</span>}
                 </p>
-                {plan.plan.available != null && plan.plan.available < plan.plan.bytes && (
-                  <p className="text-xs text-red-400">Not enough space there. Choose another place.</p>
+                {plan.plan.doneFiles > 0 && (
+                  <p className="text-xs text-emerald-300">
+                    {plan.plan.doneFiles.toLocaleString()} already copied and checked; {formatBytes(plan.plan.newBytes + plan.plan.checkBytes + plan.plan.conflictBytes)} left.
+                  </p>
                 )}
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className={btnPrimary}
-                    onClick={() => void copyFiles()}
-                    disabled={plan.plan.available != null && plan.plan.available < plan.plan.bytes}
-                  >
-                    <Copy className="w-3.5 h-3.5" /> Copy {plan.plan.files.toLocaleString()} files
-                  </button>
+                {!plan.plan.enoughSpace && <p className="text-xs text-red-400">Not enough space there. Choose another place.</p>}
+                {leftOver > 0 && (
+                  <p className="text-xs text-amber-300">
+                    {leftOver.toLocaleString()} files couldn't be copied. Copy again to retry them, see the list on the Transfer page, or
+                    continue without them.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {plan.plan.newFiles + plan.plan.checkFiles + plan.plan.conflictFiles > 0 ? (
+                    <button type="button" className={btnPrimary} onClick={() => void copyFiles()} disabled={!plan.plan.enoughSpace}>
+                      <Copy className="w-3.5 h-3.5" />{" "}
+                      {plan.plan.doneFiles > 0 ? "Continue copying" : `Copy ${plan.plan.files.toLocaleString()} files`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={btnPrimary}
+                      onClick={() => update({ filesTo: plan.dest, filesCopied: plan.plan.doneFiles, filesFailed: 0 })}
+                    >
+                      <Check className="w-3.5 h-3.5" /> All copied: continue
+                    </button>
+                  )}
+                  {leftOver > 0 && (
+                    <button type="button" className={btn} onClick={leaveBehind}>
+                      Continue without them
+                    </button>
+                  )}
                   <button type="button" className={btn} onClick={() => void chooseFilesDest()}>
                     Choose another place…
                   </button>

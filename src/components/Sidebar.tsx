@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  ArrowRightLeft,
   ChevronLeft,
   ChevronRight,
   FolderLock,
@@ -23,6 +24,7 @@ import {
 import { Page, StorageInfo } from "../types";
 import { useTheme } from "../context/ThemeContext";
 import { getStorageInfo, isTauri, openAppDirectory, prepareUnplug } from "../api";
+import { useTransfer } from "../transferStore";
 
 interface SidebarProps {
   currentPage: Page;
@@ -60,13 +62,14 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Manage",
     items: [
       { id: "drives", label: "Drives", icon: HardDrive, shortcut: "6" },
-      { id: "vault", label: "Secure folders", icon: FolderLock, shortcut: "7" },
-      { id: "history", label: "History", icon: History, shortcut: "8" },
+      { id: "transfer", label: "Transfer", icon: ArrowRightLeft, shortcut: "7" },
+      { id: "vault", label: "Secure folders", icon: FolderLock, shortcut: "8" },
+      { id: "history", label: "History", icon: History, shortcut: "9" },
     ],
   },
 ];
 
-const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "9" };
+const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: SettingsIcon, shortcut: "0" };
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentPage,
@@ -76,6 +79,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse: controlledToggle,
 }) => {
   const { theme, toggleTheme } = useTheme();
+  const transfer = useTransfer();
+  const tp = transfer.running?.progress;
+  const transferPct = transfer.running ? (tp && tp.bytesTotal ? Math.floor((tp.bytesDone / tp.bytesTotal) * 100) : 0) : null;
 
   // Internal collapse state persisted to localStorage if not strictly controlled
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(() => {
@@ -209,10 +215,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {!isCollapsed && (
                   <span className="truncate flex-1">{item.label}</span>
                 )}
-                {!isCollapsed && (
-                  <span className="text-[10px] text-neutral-400 font-mono opacity-60">
-                    {item.shortcut}
+                {!isCollapsed && item.id === "transfer" && transferPct !== null ? (
+                  <span className="text-[10px] font-mono text-emerald-400" aria-label={`Transfer ${transferPct}% done`}>
+                    {transferPct}%
                   </span>
+                ) : (
+                  !isCollapsed && (
+                    <span className="text-[10px] text-neutral-400 font-mono opacity-60">
+                      {item.shortcut}
+                    </span>
+                  )
                 )}
               </button>
             );

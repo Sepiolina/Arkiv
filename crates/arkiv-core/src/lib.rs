@@ -5,6 +5,7 @@ pub mod error;
 pub mod organize;
 pub mod query;
 pub mod relocate;
+pub mod transfer;
 pub mod rules;
 pub mod scan;
 pub mod shred;
