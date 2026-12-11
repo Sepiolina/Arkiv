@@ -424,6 +424,20 @@ export interface TransferReport {
   seconds: number;
 }
 
+export interface TransferDrive {
+  mount: string;
+  label: string;
+  totalBytes: number | null;
+  availableBytes: number | null;
+  /** The OS or the user's folders live here (a place to copy to, not from). */
+  system: boolean;
+}
+
+export interface TransferPlaces {
+  drives: TransferDrive[];
+  home: string | null;
+}
+
 export interface TransferCheckReport {
   dest: string;
   checked: number;

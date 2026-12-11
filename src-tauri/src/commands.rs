@@ -711,6 +711,12 @@ pub fn cancel_transfer() {
     transfer::cancel();
 }
 
+/// Drives plugged in now, and the home folder.
+#[tauri::command(async)]
+pub fn transfer_places() -> transfer::TransferPlaces {
+    transfer::transfer_places()
+}
+
 #[tauri::command]
 pub fn transfer_running() -> bool {
     transfer::is_running()

@@ -104,6 +104,7 @@ fn main() {
             check_transfer,
             cancel_transfer,
             transfer_running,
+            transfer_places,
             wipe_check,
             wipe_drive
         ])
