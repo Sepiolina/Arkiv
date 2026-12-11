@@ -136,6 +136,12 @@ pub fn start_scan_job(root_id: i64) -> (String, Arc<AtomicBool>) {
     (job_id, flag)
 }
 
+/// Is any scan running right now?
+pub fn scan_running() -> bool {
+    let lock = SCAN_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    lock.as_ref().map(|j| !j.is_empty()).unwrap_or(false)
+}
+
 pub fn finish_scan_job(job_id: &str, flag: &Arc<AtomicBool>) {
     let mut lock = SCAN_JOBS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(jobs) = lock.as_mut() {

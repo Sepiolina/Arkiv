@@ -25,6 +25,14 @@ import {
   Tag,
   ArkivLocation,
   RelocateProgress,
+  TidyGroupPreview,
+  TidyPlace,
+  TidyPlan,
+  TidyProgress,
+  TidyRecovery,
+  TidyReport,
+  TidyRequest,
+  TidyStay,
   TransferCheckReport,
   TransferOptions,
   TransferPlaces,
@@ -2680,3 +2688,311 @@ export const transferPlaces = async (): Promise<TransferPlaces> =>
         ],
         home: "/Users/you",
       };
+
+// ==================== Organize (tidy up a drive) ====================
+
+const withTidyProgress = async <T>(cmd: string, args: Record<string, unknown>, onProgress?: (p: TidyProgress) => void) => {
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<TidyProgress>("tidy-progress", (e) => onProgress?.(e.payload));
+  try {
+    return await invoke<T>(cmd, args);
+  } finally {
+    unlisten();
+  }
+};
+
+// Browser preview: the same rules as the Rust engine, on the demo catalog.
+const PV_TYPES: [string, string][] = [
+  ["image", "Pictures"],
+  ["video", "Videos"],
+  ["audio", "Music"],
+  ["doc", "Documents"],
+  ["archive", "Archives"],
+  ["code", "Code"],
+  ["program", "Programs"],
+  ["other", "Other"],
+];
+const PV_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const PV_PROJECT = /^(package\.json|cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|cmakelists\.txt|makefile|setup\.py|pyproject\.toml|composer\.json|gemfile|mix\.exs|pubspec\.yaml|info\.plist|.*\.sln|.*\.csproj)$/i;
+const pvHidden = (name: string) =>
+  name.startsWith(".") ||
+  name.startsWith("~$") ||
+  /^(thumbs\.db|ehthumbs\.db|desktop\.ini)$/i.test(name) ||
+  /\.(crdownload|part|partial|download|opdownload|tmp|lock|arkiv-part)$/i.test(name);
+const pvTypeKey = (f: FileRow) => {
+  const k = f.kind;
+  if (k === "pdf" || k === "doc") return "doc";
+  if (k && k !== "other") return k;
+  return /^(exe|msi|msix|appx|dmg|pkg|deb|rpm|apk|appimage)$/i.test(f.ext || "") ? "program" : "other";
+};
+const PV_SAME: Record<string, string[]> = {
+  image: ["pictures", "picture", "photos", "photo", "images", "image", "pics", "imgs"],
+  video: ["videos", "video", "movies", "movie", "films", "clips"],
+  audio: ["music", "audio", "songs", "sounds"],
+  doc: ["documents", "document", "docs", "papers"],
+  archive: ["archives", "archive", "zips", "zip files"],
+  program: ["programs", "apps", "applications", "installers"],
+};
+const pvSameAsGroup = (folder: string, key: string, groupFolder: string) => {
+  const f = folder.trim().toLowerCase();
+  return f === groupFolder.toLowerCase() || (PV_SAME[key] || []).includes(f);
+};
+const pvTrim = (p: string) => p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+const pvTidyPlans = new Map<string, { moves: { id: number; from: string; to: string; size: number }[]; dest: string }>();
+let pvTidyCancel = false;
+
+const pvTidyPlaces = (): TidyPlace[] => {
+  const files = getStoredFiles();
+  return getStoredRoots().map((r) => {
+    const base = pvTrim(r.relPath);
+    const inRoot = files.filter((f) => !f.missing && (base === "" || f.relPath === base || f.relPath.startsWith(`${base}/`)));
+    return {
+      rootId: r.id,
+      name: r.alias || base.split("/").pop() || base || "Drive",
+      path: r.relPath,
+      files: inRoot.length,
+      bytes: inRoot.reduce((n, f) => n + (f.size || 0), 0),
+      available: r.mounted !== false,
+    };
+  });
+};
+
+const pvPlanTidy = (req: TidyRequest): TidyPlan => {
+  const root = getStoredRoots().find((r) => r.id === req.rootId);
+  if (!root) throw new Error("That folder is no longer in your Library");
+  const place = pvTrim(req.inside || root.relPath);
+  const folderName = safeFolderName(req.folderName?.trim() || "Sorted");
+  const dest = place ? `${place}/${folderName}` : folderName;
+  const under = (p: string, dir: string) => dir === "" || p === dir || p.startsWith(`${dir}/`);
+  const files = getStoredFiles()
+    .filter((f) => under(f.relPath, place))
+    .sort((a, b) => a.relPath.localeCompare(b.relPath));
+  const tags = getStoredTags();
+  const keepFolders = req.keepFolders !== false;
+  const others = req.othersFolder?.trim() ? safeFolderName(req.othersFolder) : null;
+
+  const tagOrder =
+    req.how === "tag"
+      ? req.tagIds && req.tagIds.length
+        ? (req.tagIds.map((id) => tags.find((t) => t.id === id)).filter(Boolean) as Tag[])
+        : [...tags].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+      : [];
+  if (req.how === "tag" && tagOrder.length === 0) throw new Error("Make a tag first, or pick another way to sort");
+  const groups = (req.groups || []).filter((g) => g.name.trim());
+  if (req.how === "groups" && groups.length === 0) throw new Error("Make at least one group first");
+
+  const projectDirs = new Set<string>();
+  for (const f of files) if (PV_PROJECT.test(f.name)) projectDirs.add(f.parentPath);
+  const inProject = (dir: string) => {
+    for (let d = dir; d && under(d, place) && d !== place; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "") {
+      if (projectDirs.has(d)) return true;
+    }
+    return projectDirs.has(place);
+  };
+
+  const targets = new Map<string, { preview: TidyGroupPreview; rel: string; order: number }>();
+  const target = (key: string, rel: string, preview: Partial<TidyGroupPreview>, order: number) => {
+    let t = targets.get(key);
+    if (!t) {
+      t = { rel, order, preview: { name: rel, folder: `${dest}/${rel}`, key: "group", files: 0, bytes: 0, samples: [], sampleIds: [], ...preview } };
+      targets.set(key, t);
+    }
+    return t;
+  };
+  const stays = new Map<string, TidyStay>();
+  const stay = (reason: TidyStay["reason"], f: FileRow) => {
+    const s = stays.get(reason) || { reason, files: 0, bytes: 0, samples: [] };
+    s.files++;
+    s.bytes += f.size || 0;
+    if (s.samples.length < 6) s.samples.push(f.name);
+    stays.set(reason, s);
+  };
+  const taken = new Set(getStoredFiles().map((f) => f.relPath.toLowerCase()));
+  const moves: { id: number; from: string; to: string; size: number; key: string }[] = [];
+  let renamed = 0;
+
+  for (const f of files) {
+    if (under(f.relPath, dest)) {
+      stay("alreadySorted", f);
+      continue;
+    }
+    const relDir = pvTrim(f.parentPath).slice(place.length).replace(/^\/+/, "");
+    if (pvHidden(f.name) || relDir.split("/").some((c) => c.startsWith("."))) {
+      stay("hidden", f);
+      continue;
+    }
+    if (f.missing || f.offline) {
+      stay("missing", f);
+      continue;
+    }
+    if (inProject(pvTrim(f.parentPath))) {
+      stay("appOrProject", f);
+      continue;
+    }
+    let t: ReturnType<typeof target> | null = null;
+    if (req.how === "type") {
+      const k = pvTypeKey(f);
+      const i = PV_TYPES.findIndex(([key]) => key === k);
+      t = target(`type:${k}`, PV_TYPES[i][1], { name: PV_TYPES[i][1], key: k }, i);
+    } else if (req.how === "date") {
+      const d = new Date(Math.floor((f.mtimeNs || 0) / 1e6));
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth();
+      if (!f.mtimeNs) t = target("date:none", "No date", { name: "No date", key: "date" }, 1e9);
+      else if (req.yearsOnly) t = target(`date:${y}`, String(y), { name: String(y), key: "date" }, -y * 100);
+      else
+        t = target(`date:${y}-${m}`, `${y}/${String(m + 1).padStart(2, "0")} ${PV_MONTHS[m]}`, { name: `${y} · ${PV_MONTHS[m]}`, key: "date" }, -(y * 100 + m));
+    } else if (req.how === "tag") {
+      const hit = tagOrder.find((tg) => (f.tagIds || []).includes(tg.id));
+      if (hit) t = target(`tag:${hit.id}`, safeFolderName(hit.name), { name: hit.name, key: "tag", color: hit.color }, 0);
+    } else {
+      const name = f.name.toLowerCase();
+      const ext = (f.ext || "").toLowerCase();
+      const gi = groups.findIndex(
+        (g) =>
+          (f.kind && g.kinds.includes(f.kind)) ||
+          (ext && g.extensions.some((e) => e.trim().replace(/^\./, "").toLowerCase() === ext)) ||
+          g.tagIds.some((id) => (f.tagIds || []).includes(id)) ||
+          g.words.some((w) => w.trim() && name.includes(w.trim().toLowerCase())),
+      );
+      if (gi >= 0) t = target(`group:${gi}`, safeFolderName(groups[gi].name), { name: groups[gi].name.trim(), key: "group", icon: groups[gi].icon }, 0);
+    }
+    if (!t && others) t = target("others", others, { name: others, key: "others" }, 1e9);
+    if (!t) {
+      stay("noGroup", f);
+      continue;
+    }
+    const [top, ...restDirs] = relDir ? relDir.split("/") : [];
+    const keptDir = top && pvSameAsGroup(top, t.preview.key, t.rel.split("/").pop() || "") ? restDirs.join("/") : relDir;
+    const want = [dest, t.rel, keepFolders ? keptDir : "", f.name].filter(Boolean).join("/");
+    let to = want;
+    for (let n = 2; taken.has(to.toLowerCase()); n++) {
+      const dot = want.lastIndexOf(".");
+      to = dot > want.lastIndexOf("/") + 1 ? `${want.slice(0, dot)} (${n})${want.slice(dot)}` : `${want} (${n})`;
+    }
+    if (to !== want) renamed++;
+    taken.add(to.toLowerCase());
+    t.preview.files++;
+    t.preview.bytes += f.size || 0;
+    if (t.preview.samples.length < 6) t.preview.samples.push(f.name);
+    if (t.preview.sampleIds.length < 4) t.preview.sampleIds.push(f.id);
+    moves.push({ id: f.id, from: f.relPath, to, size: f.size || 0, key: [...targets.entries()].find(([, v]) => v === t)![0] });
+  }
+
+  const list = [...targets.entries()];
+  if (req.how === "tag" || req.how === "groups")
+    list.sort(([ka, a], [kb, b]) => Number(ka === "others") - Number(kb === "others") || b.preview.files - a.preview.files);
+  else list.sort(([, a], [, b]) => a.order - b.order);
+  const rel = (p: string) => (place && p.startsWith(`${place}/`) ? p.slice(place.length + 1) : p);
+  for (const [, t] of list) t.preview.folder = rel(`${dest}/${t.rel}`);
+  const examples = list
+    .slice(0, 4)
+    .map(([k]) => moves.find((m) => m.key === k))
+    .filter(Boolean)
+    .map((m) => ({ from: rel(m!.from), to: rel(m!.to) }));
+
+  const planId = `plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  pvTidyPlans.clear();
+  pvTidyPlans.set(planId, { moves, dest });
+  return {
+    planId,
+    place: place || "/",
+    dest,
+    totalFiles: files.length,
+    movingFiles: moves.length,
+    movingBytes: moves.reduce((n, m) => n + m.size, 0),
+    groups: list.map(([, t]) => t.preview),
+    staying: [...stays.values()].sort((a, b) => b.files - a.files),
+    renamed,
+    examples,
+  };
+};
+
+const pvRunTidy = (planId: string, onProgress?: (p: TidyProgress) => void) =>
+  new Promise<TidyReport>((resolve, reject) => {
+    const plan = pvTidyPlans.get(planId);
+    if (!plan) {
+      reject(new Error("This preview is out of date. Look again, then tidy up."));
+      return;
+    }
+    pvTidyPlans.delete(planId);
+    pvTidyCancel = false;
+    const all = getStoredFiles();
+    const byId = new Map(all.map((f, i) => [f.id, i]));
+    const total = plan.moves.length;
+    const bytesTotal = plan.moves.reduce((n, m) => n + m.size, 0);
+    const items: BatchMoveRecord[] = [];
+    const started = Date.now();
+    let done = 0;
+    let bytesDone = 0;
+    const step = Math.max(1, Math.ceil(total / 24));
+    const tick = () => {
+      const end = Math.min(total, done + step);
+      for (; done < end && !pvTidyCancel; done++) {
+        const m = plan.moves[done];
+        const i = byId.get(m.id);
+        if (i === undefined) continue;
+        const f = all[i];
+        f.relPath = m.to;
+        f.parentPath = m.to.includes("/") ? m.to.slice(0, m.to.lastIndexOf("/")) : "/";
+        f.name = m.to.split("/").pop() || f.name;
+        items.push({ fileId: m.id, originalPath: m.from, newPath: m.to });
+        bytesDone += m.size;
+      }
+      const finished = done >= total || pvTidyCancel;
+      onProgress?.({
+        done,
+        total,
+        bytesDone,
+        bytesTotal,
+        current: finished ? "" : plan.moves[Math.min(done, total - 1)]?.from.split("/").pop() || "",
+        phase: finished ? "done" : "moving",
+      });
+      if (!finished) {
+        setTimeout(tick, 60);
+        return;
+      }
+      saveStoredFiles(all);
+      const batch = items.length ? `tidy-${Date.now()}` : "";
+      if (items.length) {
+        const batches = getStoredBatches();
+        batches.unshift({ batch, ts: Date.now(), action: "tidy", count: items.length, undone: false, items });
+        saveStoredBatches(batches);
+      }
+      resolve({
+        batch,
+        dest: plan.dest,
+        moved: items.length,
+        movedBytes: bytesDone,
+        skipped: 0,
+        failed: 0,
+        renamed: items.filter((it) => / \(\d+\)(\.[^./]+)?$/.test(it.newPath)).length,
+        removedFolders: 0,
+        cancelled: pvTidyCancel,
+        seconds: (Date.now() - started) / 1000,
+        messages: [],
+      });
+    };
+    setTimeout(tick, 60);
+  });
+
+/** Drives and folders in the Library that can be tidied, with file counts. */
+export const tidyPlaces = async (): Promise<TidyPlace[]> => (isTauri() ? invoke<TidyPlace[]>("tidy_places") : pvTidyPlaces());
+
+/** Where every file would go. Moves nothing. */
+export const planTidy = async (request: TidyRequest): Promise<TidyPlan> =>
+  isTauri() ? invoke<TidyPlan>("plan_tidy", { request }) : pvPlanTidy(request);
+
+/** Move the files of the last preview into their group folders. */
+export const runTidy = async (planId: string, onProgress?: (p: TidyProgress) => void): Promise<TidyReport> =>
+  isTauri() ? withTidyProgress<TidyReport>("run_tidy", { planId }, onProgress) : pvRunTidy(planId, onProgress);
+
+/** Stop after the file being moved; what moved stays moved (and undoable). */
+export const cancelTidy = async () => {
+  if (isTauri()) await invoke<void>("cancel_tidy");
+  else pvTidyCancel = true;
+};
+
+/** Repair the catalog after a tidy that was cut off (crash, power cut). */
+export const tidyRecover = async (): Promise<TidyRecovery | null> =>
+  isTauri() ? invoke<TidyRecovery | null>("tidy_recover") : null;

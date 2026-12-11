@@ -11,6 +11,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Organize a drive**: Sort a whole drive into a few big folders (by type, by date, by tag, or your own groups) in three steps. You see every folder before anything moves, nothing is overwritten, programs and projects stay whole, and one click puts it all back.
 - **Transfer**: Copy terabytes between drives, resumably, with every copy checked, nothing overwritten, and the time left shown.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
 - **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
@@ -154,6 +155,28 @@ The trash keeps files recoverable. **Safe delete** destroys them, so undelete an
 
 **Limits:** on SSDs and USB flash drives the drive's controller may keep old copies in spare blocks (wear leveling). Copy-on-write filesystems (APFS, Btrfs, ZFS), backups, snapshots and cloud sync can hold copies too. For data that must never be recovered, keep the drive encrypted (BitLocker, FileVault, LUKS), or keep such files in a secure folder from the start, so that only ciphertext ever touches the disk.
 
+## Organize a drive
+
+**Organize** (sidebar, key `o`) sorts a whole drive, or one folder of it, into a few big folders inside a new folder called **Sorted**. It takes three steps:
+
+1. **Which drive?** Pick one of the drives or folders in your Library. Each shows how many files it has. *Only one folder of it…* narrows it to a single folder, such as Downloads.
+2. **How do you want it sorted?**
+   - **By type**: Pictures, Videos, Music, Documents, Archives, Code, Programs, Other.
+   - **By date**: a folder for each year and month (`2024/03 March`), or just years.
+   - **By tag**: a folder for each tag (all tags, or the ones you pick; first pick wins).
+   - **My groups**: your own folders. Each group is a name, a picture and *what goes in*: kinds of files, tags, words in the name, or file endings. Ready-made groups (Photos & videos, Music, Papers, School) are one tap away. Your groups are saved.
+3. **Look, then tidy up.** Every folder is shown with how many files it gets, how big they are and a few names, plus a *before → after* example. Nothing moves until you press **Tidy up**.
+
+It is made to be hard to get wrong:
+
+- **Nothing is overwritten.** Files keep their names. If a name is taken, the file gets a number: `photo (2).jpg`.
+- **Albums stay together.** By default each file keeps its folder inside its group: `Sorted/Pictures/Holiday 2019/IMG_0001.jpg`. A top folder that only repeats the group (`Videos/…` going into Videos, `Photos/…` into Pictures) is not doubled. Turn this off under *More options* to put everything in one folder per group.
+- **Programs and projects stay whole.** A folder that looks like an installed program (an `.exe` with its `.dll`s), a code project (`package.json`, `Cargo.toml`, `.git`, …) or a package (`.app`, `.photoslibrary`, …) is left as it is, so it keeps working. So are hidden and system files, and downloads that are not finished yet. The preview lists what stays and why.
+- **Folders the files leave empty are tidied away**, only those. A folder that still holds anything, or was empty already, stays.
+- **One click puts it all back.** The result screen has **Undo**, and so has History: every file returns to where it was, and the folders Organize made are removed again.
+- **Crash safe.** Every few hundred files, the moves about to happen are written down first and confirmed after. If the app or the computer stops part-way, Arkiv repairs the catalog the next time it opens, and Undo still works for everything that moved.
+- **Fast.** 50,000 files take about 0.2 s to preview and a few seconds to sort or undo on an SSD (same drive: files are renamed, never copied).
+
 ## Transfer: copy lots of files between drives
 
 **Transfer** (sidebar, key `7`) copies a whole drive, folders or files to another place. For example, it can move a 1 TB USB SSD onto a notebook's own SSD. Drives that are plugged in are offered with one click, even if they aren't cataloged; the system drive isn't, since it's where you copy *to*. You can type or paste the destination path, or use your home folder. On Drives, the ⇄ button on a connected drive opens Transfer with that drive filled in. It is built for terabytes:
@@ -230,7 +253,7 @@ Settings › Storage › **Catalog encryption** turns it on, changes the passphr
 ```bash
 npm test                   # Frontend unit/component tests (Vitest)
 cargo test --workspace     # Rust engine + CLI tests
-# Optional load test (300,000-file synthetic catalog):
+# Optional load tests (300,000-file synthetic catalog; organizing 50,000 real files):
 cargo test --release -p arkiv-core --test perf -- --ignored --nocapture
 npm run lint               # TypeScript type check
 npm run build              # Frontend production build

@@ -36,7 +36,10 @@ pub fn catalog_status() -> core::store::CatalogStatus {
 #[tauri::command(async)]
 pub fn unlock_catalog(passphrase: String) -> CmdResult<()> {
     let passphrase = zeroize::Zeroizing::new(passphrase);
-    core::store::unlock(&passphrase).map_err(|e| e.to_string())
+    core::store::unlock(&passphrase).map_err(|e| e.to_string())?;
+    // A tidy cut off by a crash is repaired as soon as the catalog can be read.
+    core::tidy::recover_interrupted();
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -119,6 +122,9 @@ pub fn remove_root(id: i64) {
 
 fn spawn_scan(app: AppHandle, root_id: i64, subpath: Option<String>) -> CmdResult<String> {
     require_unlocked()?;
+    if core::tidy::is_running() {
+        return Err("Tidying up is moving files right now. Scan again when it is done.".into());
+    }
     // Validate before starting so the UI gets an immediate, clear error.
     if core::volume::resolve_scan_target(root_id).is_none() {
         return Err(format!("Root #{} is not configured. Add the folder first.", root_id));
@@ -295,14 +301,19 @@ pub fn batch_rename_files(items: Vec<RenameItem>) -> BatchRenameResult {
 }
 
 #[tauri::command(async)]
-pub fn undo_batch(batch: String) -> Report {
+pub fn undo_batch(batch: String) -> CmdResult<Report> {
+    if core::tidy::is_running() {
+        return Err("Tidying up is moving files right now. Undo when it is done.".into());
+    }
+    core::tidy::recover_interrupted();
     let r = core::undo_operation_batch(&batch);
     core::store::flush();
-    r
+    Ok(r)
 }
 
 #[tauri::command(async)]
 pub fn list_batches(limit: u32) -> Vec<BatchInfo> {
+    core::tidy::recover_interrupted();
     core::list_operation_batches(limit)
 }
 
@@ -720,4 +731,53 @@ pub fn transfer_places() -> transfer::TransferPlaces {
 #[tauri::command]
 pub fn transfer_running() -> bool {
     transfer::is_running()
+}
+
+// ==================== Tidy up (sort a drive into group folders) ====================
+
+use core::tidy::{TidyPlace, TidyPlan, TidyRecovery, TidyReport, TidyRequest};
+
+/// Catalog folders that can be tidied, with their file counts.
+#[tauri::command(async)]
+pub fn tidy_places() -> CmdResult<Vec<TidyPlace>> {
+    require_unlocked()?;
+    Ok(core::tidy::tidy_places())
+}
+
+/// Where every file would go. Moves nothing.
+#[tauri::command(async)]
+pub fn plan_tidy(request: TidyRequest) -> CmdResult<TidyPlan> {
+    require_unlocked()?;
+    core::tidy::recover_interrupted();
+    core::tidy::plan_tidy(&request)
+}
+
+/// Moves the files of the last preview. Progress arrives as `tidy-progress`.
+#[tauri::command(async)]
+pub fn run_tidy(app: AppHandle, plan_id: String) -> CmdResult<TidyReport> {
+    require_unlocked()?;
+    if core::scan::scan_running() {
+        return Err("A scan is running. Tidy up when it is done.".into());
+    }
+    let r = core::tidy::run_tidy(&plan_id, &mut |p| {
+        let _ = app.emit("tidy-progress", p);
+    });
+    core::store::flush();
+    r
+}
+
+#[tauri::command(async)]
+pub fn cancel_tidy() {
+    core::tidy::cancel();
+}
+
+#[tauri::command(async)]
+pub fn tidy_running() -> bool {
+    core::tidy::is_running()
+}
+
+/// Repairs the catalog after a tidy that was cut off (crash, power cut).
+#[tauri::command(async)]
+pub fn tidy_recover() -> Option<TidyRecovery> {
+    core::tidy::recover_interrupted()
 }

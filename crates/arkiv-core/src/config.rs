@@ -16,6 +16,9 @@ pub struct Config {
     /// Saved "Sort into folders" rule chains.
     #[serde(default)]
     pub rule_chains: Option<Vec<crate::rules::RuleChain>>,
+    /// Saved "Organize → My groups".
+    #[serde(default)]
+    pub tidy_groups: Option<Vec<crate::tidy::TidyGroup>>,
 }
 
 impl Default for Config {
@@ -29,6 +32,7 @@ impl Default for Config {
             custom_home_dir: None,
             custom_exempt_paths: None,
             rule_chains: None,
+            tidy_groups: None,
         }
     }
 }

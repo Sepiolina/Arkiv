@@ -269,6 +269,57 @@ Found by walking every page with a realistic catalog (and an empty one) in the b
   - A clean check links to Drives to wipe.
   - Tests: `Transfer.test.tsx` (7) and `DriveWipeWizard.transfer.test.tsx` (wizard step 2 on the Transfer engine: success, then retry or leave behind).
 
+## 2q. Organize a drive (December 2026)
+
+A simple way to sort a whole drive into group folders, for people who never want to see a rule.
+
+- Engine: `crates/arkiv-core/src/tidy.rs`.
+  - `plan_tidy(TidyRequest)` moves nothing.
+    - It looks at every catalog file in the chosen root (or a folder inside it) and returns a summary: groups with count, bytes and samples, what stays and why (`StayReason`), " (2)" renames, and examples.
+    - The full move list stays in memory under a plan id. `run_tidy(plan_id)` executes it once.
+  - Ways to sort (`TidyHow`):
+    - `Type`: Pictures, Videos, Music, Documents, Archives, Code, Programs, Other.
+    - `Date`: `YYYY/MM Month`, or years only.
+    - `Tag`: first tag in priority order.
+    - `Groups`: the user's `TidyGroup`s; any of kinds, extensions, tags or name words; first group wins. Saved as `Config.tidy_groups`.
+    - Tag and Groups take an optional "Everything else" folder.
+  - Destination: `<place>/Sorted` (renamable). Files already inside it stay, so a second run does nothing.
+  - Keep folders (default): `Sorted/<group>/<relative folder>/<name>`. A top folder that repeats the group (`Videos`, `Photos` → Pictures) is dropped. Clashes get `name (n).ext`, checked against the disk and the plan, and again just before each move.
+  - Stays as is:
+    - Hidden, system and unfinished files (`.crdownload`, `~$` lock files, `.arkiv-part`, the transfer log).
+    - Arkiv's exempt folders.
+    - Missing or offline files.
+    - Program and project folders: marker files (`package.json`, `Cargo.toml`, `.sln`, …), an `.exe` with two or more `.dll`s, `.git`/`.svn`/`.hg`, and packages (`.app`, `.photoslibrary`, …). Each folder is decided once and cached.
+  - Run:
+    - Chunks of 256. For each chunk, check the catalog row and the disk, then commit the intents (op-log entries, `mkdir` entries for new folders, batch count), move, then commit the result (relocate rows, drop what did not move).
+    - A file gone since the preview is skipped and marked missing.
+    - Afterwards, folders the moves emptied are removed (deepest first; never the place or the destination). A batch that moved nothing is dropped.
+    - Progress (`tidy-progress`) at most every 100 ms; Stop takes effect after the current file.
+  - Crash recovery: `tidy-in-progress.json` next to the catalog names the running batch. `recover_interrupted()` compares each intent with the disk:
+    - moved → relocate the row and keep the entry;
+    - not moved → drop the entry;
+    - both present (a cut-off cross-drive copy) → remove the partial copy and drop the entry.
+    - It runs before planning, running, listing history and undoing, and after unlock. It never runs during a tidy.
+- `undo_operation_batch` changes, for every batch type:
+  - Progress is committed every 500 entries, so an interrupted undo can simply be run again.
+  - A file already back at its old path (and gone from the new one) counts as restored.
+  - `mkdir` entries remove the folder if it is empty again. They are never counted or listed as files.
+  - Restored entries are removed from the op log as they are committed.
+- Guards: no tidy during a scan, and no scan or undo during a tidy.
+- Tauri: `tidy_places`, `plan_tidy`, `run_tidy` (events `tidy-progress`), `cancel_tidy`, `tidy_running`, `tidy_recover`. `undo_batch` now returns a `Result`.
+- UI: `src/pages/Organize.tsx` (sidebar "Organize", key `o`, under Tidy up; the other number keys are unchanged).
+  - Three numbered steps with big tiles. The plan refreshes on every change (250 ms debounce).
+  - Group cards; "N files stay where they are" with reasons; More options (folder name, keep folders, tidy away empty folders).
+  - Running (progress bar, Stop, percentage in the sidebar), then a result with Open folder, Undo and Tidy something else.
+  - `src/tidyStore.ts` keeps a run going across pages. The last drive and way of sorting are remembered.
+  - Browser preview: the same rules on the demo catalog.
+  - History shows "Organized a drive".
+- Tests:
+  - `tidy.rs` unit tests: names, hidden files, paths, a crash after 300 of 600 moves (recovery keeps 300, drops 212, removes a partial copy, Undo restores everything byte for byte), and Stop part-way.
+  - `tests/tidy_scenario.rs` (7): a messy drive by type, then a rescan and Undo (bytes, folders and tags exact); flat mode numbering; date, tag and my groups; a stale preview; one folder only; places; no doubled group folders.
+  - `perf.rs` `tidy_a_big_drive` (ignored): 50,000 real files: plan 0.22 s, move 2.4 s, undo 2.7 s.
+  - `Organize.test.tsx` (6).
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
