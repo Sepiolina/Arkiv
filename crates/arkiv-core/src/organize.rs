@@ -141,7 +141,7 @@ pub struct BatchRenameResult {
     pub updated_files: Vec<FileRow>,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -263,7 +263,7 @@ pub fn folder_name_for(label: &str) -> String {
     cleaned
 }
 
-fn same_file_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
 
@@ -343,7 +343,7 @@ pub fn validate_file_name(name: &str) -> Result<String, String> {
 
 /// Update a catalog row after its file moved to `new_abs`. Returns the
 /// updated row (None if the id is not in the catalog).
-fn relocate_row(s: &mut Store, id: i64, new_abs: &Path) -> Option<FileRow> {
+pub(crate) fn relocate_row(s: &mut Store, id: i64, new_abs: &Path) -> Option<FileRow> {
     let vol = s.volume_for_path(new_abs).cloned();
     let mut f = s.files.get_mut(id)?;
     f.abs_path = new_abs.to_string_lossy().to_string();
@@ -405,7 +405,15 @@ fn record_batch(s: &mut Store, batch: &str, action: &str, entries: Vec<OpLogEntr
         items: Vec::new(),
     });
     s.op_log.extend(entries);
-    // Keep the history bounded.
+    prune_history(s);
+}
+
+/// Op-log action for a folder an operation created (undo removes it again
+/// when it is empty). Not a file: never counted or listed as one.
+pub(crate) const MKDIR: &str = "mkdir";
+
+/// Keep the history bounded.
+pub(crate) fn prune_history(s: &mut Store) {
     const MAX_BATCHES: usize = 500;
     if s.batches.len() > MAX_BATCHES {
         let drop: HashSet<String> = s.batches[..s.batches.len() - MAX_BATCHES]
@@ -941,83 +949,119 @@ pub fn undo_operation_batch(batch: &str) -> Report {
             s.batches.iter().any(|b| b.batch == batch && b.undone),
         )
     });
-    if entries.is_empty() {
-        report.messages.push(format!("No operations found for batch '{}'", batch));
-        return report;
-    }
     if already_undone {
         report.messages.push("This batch was already undone".into());
         return report;
     }
+    if entries.is_empty() {
+        report.messages.push(format!("No operations found for batch '{}'", batch));
+        return report;
+    }
 
-    let mut restored: Vec<OpLogEntry> = Vec::new();
-    for e in entries.iter().rev() {
-        let original = Path::new(&e.from_abs_path);
-        let current = Path::new(&e.to_abs_path);
-        let case_only = same_file_path(original, current);
-        if original.exists() && !case_only {
-            report.skipped += 1;
-            report.messages.push(format!("Skipped '{}': that path is occupied again", e.from_abs_path));
-            continue;
-        }
-        if !current.exists() {
-            report.failed += 1;
-            report.messages.push(format!("Cannot restore '{}': '{}' is missing", e.from_abs_path, e.to_abs_path));
-            continue;
-        }
-        let res = if case_only {
-            let tmp = current.with_file_name(format!(".arkiv-undo-{}", e.file_id));
-            fs::rename(current, &tmp).and_then(|_| fs::rename(&tmp, original))
-        } else {
-            move_file_cross_or_same_volume(current, original)
-        };
-        match res {
-            Ok(()) => {
-                report.ok += 1;
-                restored.push(e.clone());
+    // Newest first. Progress is committed every few hundred files, so a crash
+    // or power cut part-way leaves the catalog matching the disk and Undo can
+    // simply be pressed again.
+    const CHUNK: usize = 500;
+    let mut restored_total = 0u32;
+    let mut trash_dirs: HashSet<PathBuf> = HashSet::new();
+    let ordered: Vec<OpLogEntry> = entries.into_iter().rev().collect();
+    for chunk in ordered.chunks(CHUNK) {
+        let mut restored: Vec<OpLogEntry> = Vec::new();
+        let mut settled: Vec<OpLogEntry> = Vec::new();
+        for e in chunk {
+            if e.action == MKDIR {
+                // A folder the operation created: remove it if it is empty again.
+                let _ = fs::remove_dir(&e.to_abs_path);
+                settled.push(e.clone());
+                continue;
             }
-            Err(err) => {
+            let original = Path::new(&e.from_abs_path);
+            let current = Path::new(&e.to_abs_path);
+            let case_only = same_file_path(original, current);
+            if original.exists() && !case_only {
+                if !current.exists() {
+                    // Already back where it was (an earlier undo stopped
+                    // before it could record this one).
+                    report.ok += 1;
+                    restored.push(e.clone());
+                    continue;
+                }
+                report.skipped += 1;
+                report.messages.push(format!("Skipped '{}': that path is occupied again", e.from_abs_path));
+                continue;
+            }
+            if !current.exists() {
                 report.failed += 1;
-                report.messages.push(format!("Failed to restore '{}': {}", e.from_abs_path, err));
+                report.messages.push(format!("Cannot restore '{}': '{}' is missing", e.from_abs_path, e.to_abs_path));
+                continue;
+            }
+            let res = if case_only {
+                let tmp = current.with_file_name(format!(".arkiv-undo-{}", e.file_id));
+                fs::rename(current, &tmp).and_then(|_| fs::rename(&tmp, original))
+            } else {
+                move_file_cross_or_same_volume(current, original)
+            };
+            match res {
+                Ok(()) => {
+                    report.ok += 1;
+                    restored.push(e.clone());
+                }
+                Err(err) => {
+                    report.failed += 1;
+                    report.messages.push(format!("Failed to restore '{}': {}", e.from_abs_path, err));
+                }
             }
         }
+        for e in &restored {
+            if e.action == "trash" {
+                if let Some(dir) = Path::new(&e.to_abs_path).parent() {
+                    trash_dirs.insert(dir.to_path_buf());
+                }
+            }
+        }
+        if restored.is_empty() && settled.is_empty() {
+            continue;
+        }
+        restored_total += restored.len() as u32;
+        with_store_mut(|s| {
+            for e in &restored {
+                let original = PathBuf::from(&e.from_abs_path);
+                if let Some(mut snap) = e.snapshot.clone() {
+                    if s.files.contains(snap.id) {
+                        snap.id = s.alloc_file_id();
+                    }
+                    let id = s.files.push(snap);
+                    relocate_row(s, id, &original);
+                } else {
+                    relocate_row(s, e.file_id, &original);
+                }
+            }
+            // What is back no longer needs undoing.
+            let done: HashSet<(i64, &str, &str)> = restored
+                .iter()
+                .chain(settled.iter())
+                .map(|e| (e.file_id, e.action.as_str(), e.to_abs_path.as_str()))
+                .collect();
+            s.op_log.retain(|e| {
+                e.batch != batch || !done.contains(&(e.file_id, e.action.as_str(), e.to_abs_path.as_str()))
+            });
+        });
     }
 
     with_store_mut(|s| {
-        for e in &restored {
-            let original = PathBuf::from(&e.from_abs_path);
-            if let Some(mut snap) = e.snapshot.clone() {
-                if s.files.contains(snap.id) {
-                    snap.id = s.alloc_file_id();
-                }
-                let id = s.files.push(snap);
-                relocate_row(s, id, &original);
-            } else {
-                relocate_row(s, e.file_id, &original);
-            }
-        }
-        if report.failed == 0 {
-            if let Some(b) = s.batches.iter_mut().find(|b| b.batch == batch) {
+        if let Some(b) = s.batches.iter_mut().find(|b| b.batch == batch) {
+            if report.failed == 0 {
                 b.undone = true;
-            }
-        } else {
-            // Partially undone: keep only what still needs restoring.
-            let done: HashSet<(i64, String)> =
-                restored.iter().map(|e| (e.file_id, e.to_abs_path.clone())).collect();
-            s.op_log.retain(|e| e.batch != batch || !done.contains(&(e.file_id, e.to_abs_path.clone())));
-            if let Some(b) = s.batches.iter_mut().find(|b| b.batch == batch) {
-                b.count = b.count.saturating_sub(restored.len() as u32);
+            } else {
+                // Partially undone: what is left is what still needs restoring.
+                b.count = b.count.saturating_sub(restored_total);
             }
         }
     });
 
     // Clean up empty trash folders.
-    for e in &restored {
-        if e.action == "trash" {
-            if let Some(dir) = Path::new(&e.to_abs_path).parent() {
-                let _ = fs::remove_dir(dir);
-            }
-        }
+    for dir in trash_dirs {
+        let _ = fs::remove_dir(dir);
     }
     report
 }
@@ -1033,7 +1077,7 @@ pub fn list_operation_batches(limit: u32) -> Vec<BatchInfo> {
             b.items = s
                 .op_log
                 .iter()
-                .filter(|e| e.batch == b.batch)
+                .filter(|e| e.batch == b.batch && e.action != MKDIR)
                 .take(200)
                 .map(|e| BatchMoveRecord {
                     file_id: e.file_id,

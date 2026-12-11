@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings as SettingsIcon,
+  Shapes,
   Sparkles,
   Sun,
   Tags,
@@ -25,6 +26,7 @@ import { Page, StorageInfo } from "../types";
 import { useTheme } from "../context/ThemeContext";
 import { getStorageInfo, isTauri, openAppDirectory, prepareUnplug } from "../api";
 import { useTransfer } from "../transferStore";
+import { useTidy } from "../tidyStore";
 
 interface SidebarProps {
   currentPage: Page;
@@ -54,6 +56,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Tidy up",
     items: [
+      { id: "organize", label: "Organize", icon: Shapes, shortcut: "o" },
       { id: "cleanup", label: "Clean up", icon: Sparkles, shortcut: "4" },
       { id: "compare", label: "Compare", icon: GitCompare, shortcut: "5" },
     ],
@@ -82,6 +85,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const transfer = useTransfer();
   const tp = transfer.running?.progress;
   const transferPct = transfer.running ? (tp && tp.bytesTotal ? Math.floor((tp.bytesDone / tp.bytesTotal) * 100) : 0) : null;
+  const tidy = useTidy();
+  const tdp = tidy.running?.progress;
+  const tidyPct = tidy.running ? (tdp && tdp.total ? Math.floor((tdp.done / tdp.total) * 100) : 0) : null;
+  /** Pages with a job running, and how far along it is. */
+  const busy: Partial<Record<Page, number | null>> = { transfer: transferPct, organize: tidyPct };
 
   // Internal collapse state persisted to localStorage if not strictly controlled
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(() => {
@@ -215,9 +223,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {!isCollapsed && (
                   <span className="truncate flex-1">{item.label}</span>
                 )}
-                {!isCollapsed && item.id === "transfer" && transferPct !== null ? (
-                  <span className="text-[10px] font-mono text-emerald-400" aria-label={`Transfer ${transferPct}% done`}>
-                    {transferPct}%
+                {!isCollapsed && busy[item.id] != null ? (
+                  <span className="text-[10px] font-mono text-emerald-400" aria-label={`${item.label} ${busy[item.id]}% done`}>
+                    {busy[item.id]}%
                   </span>
                 ) : (
                   !isCollapsed && (

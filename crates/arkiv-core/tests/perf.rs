@@ -196,3 +196,37 @@ fn cold_start_memory() {
         after.saturating_sub(before) as f64 / 1024.0
     );
 }
+
+/// Tidy a drive of 50,000 real files (by type, keeping folders), then undo.
+#[test]
+#[ignore]
+fn tidy_a_big_drive() {
+    use std::sync::atomic::AtomicBool;
+    let t = tempfile::tempdir().unwrap();
+    store::set_store_path_override(Some(t.path().join("catalog.db")));
+    let drive = t.path().join("drive");
+    const N: usize = 50_000;
+    let exts = ["jpg", "mp4", "mp3", "pdf", "docx", "zip", "txt", "heic"];
+    for i in 0..N {
+        let p = drive.join(format!("folder{}/sub{}/file{}.{}", i % 200, i % 13, i, exts[i % exts.len()]));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"x").unwrap();
+    }
+    let root = add_new_root(drive.to_str().unwrap()).unwrap();
+    scan_root_into_catalog(root.id, None, &AtomicBool::new(false), |_| {}).unwrap();
+
+    let t0 = Instant::now();
+    let plan = tidy::plan_tidy(&tidy::TidyRequest { root_id: root.id, ..Default::default() }).unwrap();
+    let plan_s = t0.elapsed().as_secs_f64();
+    assert_eq!(plan.moving_files, N as u64);
+    let t1 = Instant::now();
+    let rep = tidy::run_tidy(&plan.plan_id, &mut |_| {}).unwrap();
+    let run_s = t1.elapsed().as_secs_f64();
+    assert_eq!(rep.moved, N as u64);
+    let t2 = Instant::now();
+    let undo = undo_operation_batch(&rep.batch);
+    let undo_s = t2.elapsed().as_secs_f64();
+    assert_eq!(undo.ok, N as u32);
+    println!("tidy {N} files: plan {plan_s:.2}s, move {run_s:.2}s, undo {undo_s:.2}s");
+    assert!(plan_s < 5.0, "plan took {plan_s:.2}s");
+}

@@ -1,6 +1,17 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
 export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
-export type Page = "browse" | "search" | "tags" | "cleanup" | "compare" | "drives" | "transfer" | "vault" | "history" | "settings";
+export type Page =
+  | "browse"
+  | "search"
+  | "tags"
+  | "organize"
+  | "cleanup"
+  | "compare"
+  | "drives"
+  | "transfer"
+  | "vault"
+  | "history"
+  | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
 
@@ -220,6 +231,8 @@ export interface Config {
   customExemptPaths?: string[];
   /** Saved "Sort into folders" rule chains. */
   ruleChains?: RuleChain[] | null;
+  /** Saved "Organize → My groups". */
+  tidyGroups?: TidyGroup[] | null;
 }
 
 export interface StorageInfo {
@@ -460,4 +473,108 @@ export interface RelocateProgress {
   done: number;
   total: number;
   name: string;
+}
+
+// ==================== Organize (tidy up a drive) ====================
+
+/** How files are grouped. */
+export type TidyHow = "type" | "date" | "tag" | "groups";
+
+/** A group the user made. A file belongs if it matches any of the lists. */
+export interface TidyGroup {
+  name: string;
+  icon?: string | null;
+  kinds: Kind[];
+  extensions: string[];
+  tagIds: number[];
+  words: string[];
+}
+
+export interface TidyRequest {
+  rootId: number;
+  /** Only this folder inside the drive (absolute path). */
+  inside?: string | null;
+  how: TidyHow;
+  yearsOnly?: boolean;
+  tagIds?: number[];
+  groups?: TidyGroup[];
+  keepFolders?: boolean;
+  folderName?: string;
+  othersFolder?: string | null;
+  removeEmptyFolders?: boolean;
+}
+
+export interface TidyGroupPreview {
+  name: string;
+  /** Relative to the chosen place, "/"-separated. */
+  folder: string;
+  /** "image" | "video" | … | "date" | "tag" | "group" | "others" */
+  key: string;
+  icon?: string | null;
+  color?: string | null;
+  files: number;
+  bytes: number;
+  samples: string[];
+  sampleIds: number[];
+}
+
+export type StayReason = "alreadySorted" | "noGroup" | "appOrProject" | "hidden" | "missing";
+
+export interface TidyStay {
+  reason: StayReason;
+  files: number;
+  bytes: number;
+  samples: string[];
+}
+
+export interface TidyPlan {
+  planId: string;
+  place: string;
+  dest: string;
+  totalFiles: number;
+  movingFiles: number;
+  movingBytes: number;
+  groups: TidyGroupPreview[];
+  staying: TidyStay[];
+  renamed: number;
+  examples: { from: string; to: string }[];
+}
+
+export interface TidyProgress {
+  done: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+  current: string;
+  phase: "moving" | "cleaning" | "done";
+}
+
+export interface TidyReport {
+  batch: string;
+  dest: string;
+  moved: number;
+  movedBytes: number;
+  skipped: number;
+  failed: number;
+  renamed: number;
+  removedFolders: number;
+  cancelled: boolean;
+  seconds: number;
+  messages: string[];
+}
+
+export interface TidyPlace {
+  rootId: number;
+  name: string;
+  path: string;
+  files: number;
+  bytes: number;
+  available: boolean;
+}
+
+export interface TidyRecovery {
+  batch: string;
+  kept: number;
+  dropped: number;
+  messages: string[];
 }

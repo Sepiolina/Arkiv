@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { FolderInput, FolderTree, History as HistoryIcon, Loader2, PenLine, Trash2, Undo2 } from "lucide-react";
+import { FolderInput, FolderTree, History as HistoryIcon, Loader2, PenLine, Shapes, Trash2, Undo2 } from "lucide-react";
 import { errorMessage, listBatches, undoBatch } from "../api";
 import { useToast } from "../toast";
 import type { BatchInfo } from "../types";
@@ -7,6 +7,7 @@ import { timeAgo } from "./Drives";
 
 const ACTIONS: Record<string, { verb: string; icon: React.ComponentType<{ className?: string }> }> = {
   organize: { verb: "Sorted into folders", icon: FolderTree },
+  tidy: { verb: "Organized a drive", icon: Shapes },
   move: { verb: "Moved", icon: FolderInput },
   rename: { verb: "Renamed", icon: PenLine },
   trash: { verb: "Moved to trash", icon: Trash2 },

@@ -105,6 +105,12 @@ fn main() {
             cancel_transfer,
             transfer_running,
             transfer_places,
+            tidy_places,
+            plan_tidy,
+            run_tidy,
+            cancel_tidy,
+            tidy_running,
+            tidy_recover,
             wipe_check,
             wipe_drive
         ])

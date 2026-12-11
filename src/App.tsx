@@ -11,17 +11,19 @@ import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
 import { Tags } from "./pages/Tags";
 import { Transfer } from "./pages/Transfer";
+import { Organize } from "./pages/Organize";
 import { LiveJobBar } from "./components/LiveJobBar";
 import { CatalogGate } from "./components/CatalogGate";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider } from "./toast";
 
-/** Number keys follow the sidebar order. */
+/** Number keys follow the sidebar order ("o" for Organize, added later). */
 export const PAGE_KEYS: Record<string, Page> = {
   "1": "browse",
   "2": "search",
   "3": "tags",
+  o: "organize",
   "4": "cleanup",
   "5": "compare",
   "6": "drives",
@@ -126,6 +128,8 @@ function MainLayout() {
         );
       case "search":
         return <Search />;
+      case "organize":
+        return <Organize onGoDrives={() => setPage("drives")} />;
       case "cleanup":
         return <CleanUp />;
       case "compare":

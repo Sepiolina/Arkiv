@@ -16,6 +16,7 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ["1"], description: "Library", category: "Navigation" },
   { keys: ["2"], description: "Search", category: "Navigation" },
   { keys: ["3"], description: "Tags", category: "Navigation" },
+  { keys: ["o"], description: "Organize a drive (sort into folders)", category: "Navigation" },
   { keys: ["4"], description: "Clean up (duplicates, big files)", category: "Navigation" },
   { keys: ["5"], description: "Compare two folders", category: "Navigation" },
   { keys: ["6"], description: "Drives", category: "Navigation" },
