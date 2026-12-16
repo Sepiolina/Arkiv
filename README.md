@@ -60,6 +60,21 @@ To build the native Windows `.exe` application:
 
 ## How to Build as `.exe`
 
+### Automated Release Script (Recommended)
+
+Run the Windows release script to check prerequisites, verify tests and manifest versions, build the desktop `.exe`, installers, and `arkiv-cli.exe`, package a ready-to-run portable `.zip` (with `portable.txt`), and write checksums into `release/v<version>/`:
+
+```powershell
+# Full release (lint + tests + standalone .exe + NSIS setup .exe + MSI + portable .zip + CLI)
+npm run release:exe
+
+# Or call the script directly with options:
+.\scripts\release-exe.ps1 -Bundles nsis           # Standalone .exe + NSIS setup .exe + portable .zip
+.\scripts\release-exe.ps1 -Bundles none           # Standalone .exe + portable .zip only (faster)
+.\scripts\release-exe.ps1 -Version 0.3.0          # Bump all manifests + Cargo.lock, then build release
+.\scripts\release-exe.ps1 -SkipTests -SkipCli     # Fast desktop-only rebuild
+```
+
 ### 1. Build the Desktop GUI App (`Arkiv.exe` & Installer)
 
 From the project root directory in PowerShell or CMD:
