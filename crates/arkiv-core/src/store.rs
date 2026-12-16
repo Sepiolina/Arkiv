@@ -482,6 +482,15 @@ pub struct CatalogStatus {
     /// Closed for unplugging ([`close_for_unplug`]); reopen to continue.
     #[serde(default)]
     pub closed: bool,
+    /// Offline TOTP 2-step verification is active on this encrypted catalog.
+    #[serde(default)]
+    pub totp_enabled: bool,
+    /// Number of unused single-use recovery codes remaining.
+    #[serde(default)]
+    pub recovery_codes_remaining: usize,
+    /// Remaining brute-force cooldown seconds before another unlock attempt is allowed.
+    #[serde(default)]
+    pub lockout_remaining_secs: u64,
 }
 
 /// Get the catalog ready for its drive to be unplugged: everything is written
@@ -531,6 +540,12 @@ pub fn catalog_status() -> CatalogStatus {
     let encrypted = locked || g.as_ref().map(|s| s.files.db().encrypted()).unwrap_or(false);
     drop(g);
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let totp_enabled = encrypted && crate::totp::has_catalog_totp(&path);
+    let recovery_codes_remaining = if totp_enabled {
+        crate::totp::catalog_totp_recovery_remaining(&path)
+    } else {
+        0
+    };
     CatalogStatus {
         exists: path.exists(),
         path: path.to_string_lossy().to_string(),
@@ -542,11 +557,23 @@ pub fn catalog_status() -> CatalogStatus {
             .collect(),
         error: lock(&OPEN_ERROR).clone(),
         closed: CLOSED.load(Ordering::SeqCst),
+        totp_enabled,
+        recovery_codes_remaining,
+        lockout_remaining_secs: crate::totp::lockout_remaining_secs("catalog"),
     }
 }
 
 /// Unlock an encrypted catalog. On a wrong passphrase nothing changes.
 pub fn unlock(passphrase: &str) -> Result<(), ArkivError> {
+    unlock_with_totp(passphrase, None)
+}
+
+/// Unlock an encrypted catalog with passphrase and (when enabled) offline TOTP
+/// or recovery code, protected by brute-force rate limiting.
+pub fn unlock_with_totp(passphrase: &str, totp_code: Option<&str>) -> Result<(), ArkivError> {
+    const SCOPE: &str = "catalog";
+    crate::totp::check_rate_limit(SCOPE)?;
+
     let passphrase = Zeroizing::new(passphrase.to_string());
     let mut g = lock(&CATALOG);
     if g.is_some() {
@@ -559,7 +586,48 @@ pub fn unlock(passphrase: &str) -> Result<(), ArkivError> {
         ensure_open(&mut g);
         return Ok(());
     }
-    let store = Db::open(&path, Some(passphrase.as_str()))?.load()?;
+
+    let store = match Db::open(&path, Some(passphrase.as_str())).and_then(|d| d.load()) {
+        Ok(s) => s,
+        Err(e) => {
+            let wait = crate::totp::record_unlock_failure(SCOPE);
+            if wait > 0 {
+                return Err(ArkivError::Other(format!(
+                    "{e}. Too many failed attempts — try again in {wait}s."
+                )));
+            }
+            return Err(e);
+        }
+    };
+
+    if crate::totp::has_catalog_totp(&path) {
+        let code = totp_code.map(str::trim).unwrap_or("");
+        if code.is_empty() {
+            return Err(ArkivError::InvalidOperation(
+                "Enter the 6-digit code from your authenticator app (or a recovery code).".into(),
+            ));
+        }
+        let mut state = match crate::totp::load_catalog_totp(&path, passphrase.as_str()) {
+            Ok(st) => st,
+            Err(e) => {
+                crate::totp::record_unlock_failure(SCOPE);
+                return Err(e);
+            }
+        };
+        if let Err(e) = state.verify_and_update(code, crate::totp::now_secs()) {
+            let wait = crate::totp::record_unlock_failure(SCOPE);
+            if wait > 0 {
+                return Err(ArkivError::Other(format!(
+                    "{e} Too many failed attempts — try again in {wait}s."
+                )));
+            }
+            return Err(e);
+        }
+        // Persist replay-protection counter / consumed recovery code.
+        let _ = crate::totp::save_catalog_totp(&path, passphrase.as_str(), &state);
+    }
+
+    crate::totp::record_unlock_success(SCOPE);
     *g = Some(store);
     *lock(&OPEN_ERROR) = None;
     LOCKED.store(false, Ordering::SeqCst);
@@ -618,25 +686,151 @@ pub fn set_passphrase(current: Option<&str>, new: Option<&str>) -> Result<(), Ar
     }
     let db = store.files.db_mut();
 
-    if db.encrypted() {
+    let existing_totp = if db.encrypted() {
         let cur = current
             .as_ref()
             .ok_or_else(|| ArkivError::InvalidOperation("Enter the current passphrase.".into()))?;
         persist::verify_key(&db.path, cur.as_str())?;
+        if crate::totp::has_catalog_totp(&db.path) {
+            Some(crate::totp::load_catalog_totp(&db.path, cur.as_str())?)
+        } else {
+            None
+        }
     } else if new.is_none() {
         return Ok(()); // already plain
-    }
+    } else {
+        None
+    };
 
     db.convert(new.as_ref().map(|n| n.as_str()))?;
 
-    if new.is_some() {
+    if let Some(ref new_pass) = new {
+        if let Some(totp_state) = existing_totp {
+            crate::totp::save_catalog_totp(&db.path, new_pass.as_str(), &totp_state)?;
+        }
         if let Some(dir) = db.path.parent() {
             for p in persist::plaintext_leftovers(dir) {
                 persist::shred(&p);
             }
         }
+    } else {
+        crate::totp::remove_catalog_totp(&db.path);
     }
     Ok(())
+}
+
+/// Start setting up offline TOTP 2FA for the encrypted catalog.
+pub fn begin_catalog_totp() -> Result<crate::totp::TotpSetup, ArkivError> {
+    let status = catalog_status();
+    if !status.encrypted {
+        return Err(ArkivError::InvalidOperation(
+            "Enable catalog encryption before turning on 2-step verification.".into(),
+        ));
+    }
+    if status.locked {
+        return Err(ArkivError::CatalogLocked);
+    }
+    Ok(crate::totp::begin_setup("Arkiv", "Catalog"))
+}
+
+/// Verify a live 6-digit code and activate offline TOTP 2FA on the catalog.
+/// Returns 8 single-use recovery codes (shown once).
+pub fn enable_catalog_totp(
+    passphrase: &str,
+    secret_b32: &str,
+    code: &str,
+) -> Result<crate::totp::TotpRecoveryResult, ArkivError> {
+    let passphrase = Zeroizing::new(passphrase.to_string());
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err(ArkivError::CatalogLocked);
+    }
+    let store = g
+        .as_ref()
+        .ok_or_else(|| ArkivError::Other("The catalog is not backed by a database.".into()))?;
+    let db_path = store.files.db().path.clone();
+    if !store.files.db().encrypted() || db_path.as_os_str().is_empty() {
+        return Err(ArkivError::InvalidOperation(
+            "Enable catalog encryption before turning on 2-step verification.".into(),
+        ));
+    }
+    persist::verify_key(&db_path, passphrase.as_str())?;
+
+    let raw_secret = crate::totp::base32_decode(secret_b32)?;
+    let step = crate::totp::verify_totp_at(
+        &raw_secret,
+        code,
+        crate::totp::now_secs(),
+        crate::totp::DEFAULT_DIGITS,
+        crate::totp::DEFAULT_PERIOD,
+        crate::totp::DEFAULT_SKEW,
+        None,
+    )
+    .ok_or_else(|| {
+        ArkivError::InvalidOperation(
+            "That code did not match. Check the 6-digit code in your authenticator app and make sure your device clock is accurate.".into(),
+        )
+    })?;
+
+    let (mut state, recovery_codes) = crate::totp::TotpSecretState::new_with_recovery(
+        secret_b32.trim().to_ascii_uppercase(),
+        crate::totp::DEFAULT_DIGITS,
+        crate::totp::DEFAULT_PERIOD,
+    );
+    state.last_used_step = Some(step);
+    crate::totp::save_catalog_totp(&db_path, passphrase.as_str(), &state)?;
+    Ok(crate::totp::TotpRecoveryResult { recovery_codes })
+}
+
+/// Disable offline TOTP 2FA on the catalog (requires current passphrase and a valid code).
+pub fn disable_catalog_totp(passphrase: &str, code: &str) -> Result<(), ArkivError> {
+    let passphrase = Zeroizing::new(passphrase.to_string());
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err(ArkivError::CatalogLocked);
+    }
+    let store = g
+        .as_ref()
+        .ok_or_else(|| ArkivError::Other("The catalog is not backed by a database.".into()))?;
+    let db_path = store.files.db().path.clone();
+    if !crate::totp::has_catalog_totp(&db_path) {
+        return Ok(());
+    }
+    persist::verify_key(&db_path, passphrase.as_str())?;
+    let mut state = crate::totp::load_catalog_totp(&db_path, passphrase.as_str())?;
+    state.verify_and_update(code, crate::totp::now_secs())?;
+    crate::totp::remove_catalog_totp(&db_path);
+    Ok(())
+}
+
+/// Generate a fresh set of 8 single-use recovery codes (invalidating all old ones).
+pub fn regenerate_catalog_recovery_codes(
+    passphrase: &str,
+    code: &str,
+) -> Result<crate::totp::TotpRecoveryResult, ArkivError> {
+    let passphrase = Zeroizing::new(passphrase.to_string());
+    let mut g = lock(&CATALOG);
+    ensure_open(&mut g);
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err(ArkivError::CatalogLocked);
+    }
+    let store = g
+        .as_ref()
+        .ok_or_else(|| ArkivError::Other("The catalog is not backed by a database.".into()))?;
+    let db_path = store.files.db().path.clone();
+    if !crate::totp::has_catalog_totp(&db_path) {
+        return Err(ArkivError::InvalidOperation(
+            "2-step verification is not enabled on this catalog.".into(),
+        ));
+    }
+    persist::verify_key(&db_path, passphrase.as_str())?;
+    let mut state = crate::totp::load_catalog_totp(&db_path, passphrase.as_str())?;
+    state.verify_and_update(code, crate::totp::now_secs())?;
+    let recovery_codes = state.regenerate_recovery();
+    crate::totp::save_catalog_totp(&db_path, passphrase.as_str(), &state)?;
+    Ok(crate::totp::TotpRecoveryResult { recovery_codes })
 }
 
 #[cfg(test)]

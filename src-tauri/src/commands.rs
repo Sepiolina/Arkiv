@@ -34,12 +34,48 @@ pub fn catalog_status() -> core::store::CatalogStatus {
 }
 
 #[tauri::command(async)]
-pub fn unlock_catalog(passphrase: String) -> CmdResult<()> {
+pub fn unlock_catalog(passphrase: String, totp_code: Option<String>) -> CmdResult<()> {
     let passphrase = zeroize::Zeroizing::new(passphrase);
-    core::store::unlock(&passphrase).map_err(|e| e.to_string())?;
+    let totp_code = totp_code.map(zeroize::Zeroizing::new);
+    core::store::unlock_with_totp(&passphrase, totp_code.as_deref().map(String::as_str))
+        .map_err(|e| e.to_string())?;
     // A tidy cut off by a crash is repaired as soon as the catalog can be read.
     core::tidy::recover_interrupted();
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn begin_catalog_totp() -> CmdResult<core::totp::TotpSetup> {
+    core::store::begin_catalog_totp().map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn enable_catalog_totp(
+    passphrase: String,
+    secret: String,
+    code: String,
+) -> CmdResult<core::totp::TotpRecoveryResult> {
+    let passphrase = zeroize::Zeroizing::new(passphrase);
+    let secret = zeroize::Zeroizing::new(secret);
+    let code = zeroize::Zeroizing::new(code);
+    core::store::enable_catalog_totp(&passphrase, &secret, &code).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn disable_catalog_totp(passphrase: String, code: String) -> CmdResult<()> {
+    let passphrase = zeroize::Zeroizing::new(passphrase);
+    let code = zeroize::Zeroizing::new(code);
+    core::store::disable_catalog_totp(&passphrase, &code).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn regenerate_catalog_recovery_codes(
+    passphrase: String,
+    code: String,
+) -> CmdResult<core::totp::TotpRecoveryResult> {
+    let passphrase = zeroize::Zeroizing::new(passphrase);
+    let code = zeroize::Zeroizing::new(code);
+    core::store::regenerate_catalog_recovery_codes(&passphrase, &code).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -477,9 +513,111 @@ pub fn create_vault(
 }
 
 #[tauri::command(async)]
-pub fn unlock_vault(path: String, password: String, keyfile: Option<String>) -> CmdResult<VaultInfo> {
+pub fn unlock_vault(
+    path: String,
+    password: String,
+    keyfile: Option<String>,
+    totp_code: Option<String>,
+) -> CmdResult<VaultInfo> {
     let password = Zeroizing::new(password);
-    vault::unlock_vault(Path::new(&path), &password, opt_path(&keyfile).as_deref()).map_err(|e| e.to_string())
+    let totp_code = totp_code.map(Zeroizing::new);
+    vault::unlock_vault_with_totp(
+        Path::new(&path),
+        &password,
+        opt_path(&keyfile).as_deref(),
+        totp_code.as_deref().map(String::as_str),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn begin_vault_totp(path: String) -> CmdResult<core::totp::TotpSetup> {
+    vault::begin_vault_totp(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn enable_vault_totp(
+    path: String,
+    password: String,
+    keyfile: Option<String>,
+    secret: String,
+    code: String,
+) -> CmdResult<core::totp::TotpRecoveryResult> {
+    let password = Zeroizing::new(password);
+    let secret = Zeroizing::new(secret);
+    let code = Zeroizing::new(code);
+    vault::enable_vault_totp(
+        Path::new(&path),
+        &password,
+        opt_path(&keyfile).as_deref(),
+        &secret,
+        &code,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn disable_vault_totp(
+    path: String,
+    password: String,
+    keyfile: Option<String>,
+    code: String,
+) -> CmdResult<()> {
+    let password = Zeroizing::new(password);
+    let code = Zeroizing::new(code);
+    vault::disable_vault_totp(
+        Path::new(&path),
+        &password,
+        opt_path(&keyfile).as_deref(),
+        &code,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn regenerate_vault_recovery_codes(
+    path: String,
+    code: String,
+) -> CmdResult<core::totp::TotpRecoveryResult> {
+    let code = Zeroizing::new(code);
+    vault::regenerate_vault_recovery_codes(Path::new(&path), &code).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_vault_totp_accounts(path: String) -> CmdResult<Vec<core::totp::VaultTotpAccount>> {
+    vault::list_vault_totp_accounts(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn add_vault_totp_account(
+    path: String,
+    issuer: String,
+    account: String,
+    secret: String,
+    digits: Option<u32>,
+    period: Option<u64>,
+) -> CmdResult<core::totp::VaultTotpAccount> {
+    let secret = Zeroizing::new(secret);
+    vault::add_vault_totp_account(
+        Path::new(&path),
+        &issuer,
+        &account,
+        &secret,
+        digits.unwrap_or(core::totp::DEFAULT_DIGITS),
+        period.unwrap_or(core::totp::DEFAULT_PERIOD),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn import_vault_totp_uri(path: String, uri: String) -> CmdResult<core::totp::VaultTotpAccount> {
+    let uri = Zeroizing::new(uri);
+    vault::import_vault_totp_uri(Path::new(&path), &uri).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn delete_vault_totp_account(path: String, id: String) -> CmdResult<bool> {
+    vault::delete_vault_totp_account(Path::new(&path), &id).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

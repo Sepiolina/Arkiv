@@ -60,6 +60,7 @@ pub const VAULT_HEADER: &str = "arkiv-vault.json";
 pub const ENTRY_EXT: &str = "akv";
 const DATA_DIR: &str = "data";
 const HEADER_BACKUP: &str = ".vault-header-backup.json";
+const AUTH_ACCOUNTS_FILE: &str = ".vault-totp.akv";
 const FORMAT: &str = "arkiv-vault";
 const VERSION: u32 = 1;
 
@@ -77,6 +78,8 @@ const CTX_WRAP: &str = "Arkiv vault v1 master key wrap";
 const CTX_FILE: &str = "Arkiv vault v1 file key";
 const CTX_CONTENT: &str = "Arkiv vault v1 file content";
 const CTX_META: &str = "Arkiv vault v1 file metadata";
+const CTX_VAULT_TOTP: &str = "Arkiv vault v1 totp gate";
+const CTX_VAULT_AUTH: &str = "Arkiv vault v1 totp authenticator";
 
 // ==================== Settings ====================
 
@@ -170,6 +173,14 @@ struct KdfHeader {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct VaultTotpHeader {
+    /// base64(nonce 24 || sealed TotpSecretState under master key)
+    sealed: String,
+    #[serde(default)]
+    recovery_remaining: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct VaultHeader {
     format: String,
     version: u32,
@@ -181,13 +192,16 @@ struct VaultHeader {
     /// base64(nonce 24 || sealed master key)
     wrapped_key: String,
     created: i64,
+    /// Optional offline TOTP 2-step verification (bound into AAD so it cannot be stripped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    totp: Option<VaultTotpHeader>,
 }
 
 impl VaultHeader {
     /// Everything that decides how the key is derived and used is bound to
     /// the wrapped key, so a header cannot be edited into a weaker one.
     fn aad(&self) -> Vec<u8> {
-        format!(
+        let base = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             FORMAT,
             self.version,
@@ -199,8 +213,12 @@ impl VaultHeader {
             self.kdf.p,
             self.kdf.salt,
             self.keyfile
-        )
-        .into_bytes()
+        );
+        if self.totp.is_some() {
+            format!("{base}|totp=1").into_bytes()
+        } else {
+            base.into_bytes()
+        }
     }
     fn params(&self) -> KdfParams {
         KdfParams { m_kib: self.kdf.m_kib, t: self.kdf.t, p: self.kdf.p }
@@ -220,6 +238,12 @@ pub struct VaultInfo {
     pub kdf_memory_mib: u32,
     pub kdf_passes: u32,
     pub uses_keyfile: bool,
+    #[serde(default)]
+    pub uses_totp: bool,
+    #[serde(default)]
+    pub recovery_codes_remaining: usize,
+    #[serde(default)]
+    pub lockout_remaining_secs: u64,
     pub unlocked: bool,
     /// Number of encrypted files (counted without decrypting anything).
     pub entries: usize,
@@ -403,7 +427,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ArkivError> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
+    crate::totp::restrict_file_permissions(&tmp);
     fs::rename(&tmp, path)?;
+    crate::totp::restrict_file_permissions(path);
     Ok(())
 }
 
@@ -557,10 +583,52 @@ fn count_entries(dir: &Path) -> usize {
     fs::read_dir(data_dir(dir))
         .map(|rd| {
             rd.filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().is_some_and(|x| x == ENTRY_EXT))
+                .filter(|e| {
+                    let p = e.path();
+                    p.file_name().and_then(|n| n.to_str()) != Some(AUTH_ACCOUNTS_FILE)
+                        && p.extension().is_some_and(|x| x == ENTRY_EXT)
+                })
                 .count()
         })
         .unwrap_or(0)
+}
+
+fn rate_scope(id: &str) -> String {
+    format!("vault:{id}")
+}
+
+fn seal_vault_totp(
+    h: &VaultHeader,
+    master: &[u8; 32],
+    state: &crate::totp::TotpSecretState,
+) -> Result<VaultTotpHeader, ArkivError> {
+    let nonce: [u8; 24] = random();
+    let json = Zeroizing::new(serde_json::to_vec(state).map_err(|e| ArkivError::Other(e.to_string()))?);
+    let ct = Sealer::new(h.suite, master, CTX_VAULT_TOTP).seal(&nonce, h.id.as_bytes(), &json)?;
+    let mut blob = nonce.to_vec();
+    blob.extend_from_slice(&ct);
+    Ok(VaultTotpHeader {
+        sealed: b64().encode(blob),
+        recovery_remaining: state.remaining_recovery_codes(),
+    })
+}
+
+fn open_vault_totp(
+    h: &VaultHeader,
+    master: &[u8; 32],
+    th: &VaultTotpHeader,
+) -> Result<crate::totp::TotpSecretState, ArkivError> {
+    let blob = b64()
+        .decode(&th.sealed)
+        .map_err(|_| corrupt("the 2-step verification data is not readable"))?;
+    if blob.len() < 24 {
+        return Err(corrupt("the 2-step verification data is too short"));
+    }
+    let nonce: [u8; 24] = blob[..24].try_into().unwrap();
+    let pt = Sealer::new(h.suite, master, CTX_VAULT_TOTP)
+        .open(&nonce, h.id.as_bytes(), &blob[24..])
+        .ok_or_else(|| corrupt("2-step verification data failed authentication"))?;
+    serde_json::from_slice(&pt).map_err(|_| corrupt("2-step verification data is damaged"))
 }
 
 fn info_from(dir: &Path, h: &VaultHeader) -> VaultInfo {
@@ -573,6 +641,9 @@ fn info_from(dir: &Path, h: &VaultHeader) -> VaultInfo {
         kdf_memory_mib: h.kdf.m_kib / 1024,
         kdf_passes: h.kdf.t,
         uses_keyfile: h.keyfile,
+        uses_totp: h.totp.is_some(),
+        recovery_codes_remaining: h.totp.as_ref().map(|t| t.recovery_remaining).unwrap_or(0),
+        lockout_remaining_secs: crate::totp::lockout_remaining_secs(&rate_scope(&h.id)),
         unlocked: is_unlocked(&h.id),
         entries: count_entries(dir),
         created: h.created,
@@ -643,6 +714,7 @@ pub fn create_vault(
         keyfile: keyfile.is_some(),
         wrapped_key: String::new(),
         created: now(),
+        totp: None,
     };
     let kek = key_encryption_key(password, keyfile, params, &salt)?;
     wrap(&mut h, &kek, &master)?;
@@ -657,11 +729,160 @@ pub fn create_vault(
 }
 
 pub fn unlock_vault(dir: &Path, password: &str, keyfile: Option<&Path>) -> Result<VaultInfo, ArkivError> {
-    let h = read_header(dir)?;
-    let master = unlock_header(&h, password, keyfile)?;
-    sessions().lock().map_err(|_| ArkivError::Other("vault lock poisoned".into()))?.insert(h.id.clone(), Session { master });
+    unlock_vault_with_totp(dir, password, keyfile, None)
+}
+
+pub fn unlock_vault_with_totp(
+    dir: &Path,
+    password: &str,
+    keyfile: Option<&Path>,
+    totp_code: Option<&str>,
+) -> Result<VaultInfo, ArkivError> {
+    let mut h = read_header(dir)?;
+    let scope = rate_scope(&h.id);
+    crate::totp::check_rate_limit(&scope)?;
+
+    let master = match unlock_header(&h, password, keyfile) {
+        Ok(m) => m,
+        Err(e) => {
+            let wait = crate::totp::record_unlock_failure(&scope);
+            if wait > 0 {
+                return Err(ArkivError::Other(format!(
+                    "{e} Too many failed attempts — try again in {wait}s."
+                )));
+            }
+            return Err(e);
+        }
+    };
+
+    if let Some(ref th) = h.totp {
+        let code = totp_code.map(str::trim).unwrap_or("");
+        if code.is_empty() {
+            return Err(ArkivError::InvalidOperation(
+                "This secure folder requires a 6-digit authenticator code (or a recovery code).".into(),
+            ));
+        }
+        let mut state = open_vault_totp(&h, &master, th)?;
+        if let Err(e) = state.verify_and_update(code, crate::totp::now_secs()) {
+            let wait = crate::totp::record_unlock_failure(&scope);
+            if wait > 0 {
+                return Err(ArkivError::Other(format!(
+                    "{e} Too many failed attempts — try again in {wait}s."
+                )));
+            }
+            return Err(e);
+        }
+        // Persist replay protection & consumed recovery code; AAD stays unchanged (`|totp=1`).
+        h.totp = Some(seal_vault_totp(&h, &master, &state)?);
+        let _ = write_header(dir, &h);
+    }
+
+    crate::totp::record_unlock_success(&scope);
+    sessions()
+        .lock()
+        .map_err(|_| ArkivError::Other("vault lock poisoned".into()))?
+        .insert(h.id.clone(), Session { master });
     remember_vault(dir);
     Ok(info_from(dir, &h))
+}
+
+/// Begin setting up offline TOTP 2-step verification for an unlocked secure folder.
+pub fn begin_vault_totp(dir: &Path) -> Result<crate::totp::TotpSetup, ArkivError> {
+    let (h, _) = open_session(dir)?;
+    Ok(crate::totp::begin_setup("Arkiv", &h.label))
+}
+
+/// Enable offline TOTP 2-step verification on a secure folder. Re-wraps the
+/// master key so removing `"totp"` from the header breaks decryption.
+pub fn enable_vault_totp(
+    dir: &Path,
+    password: &str,
+    keyfile: Option<&Path>,
+    secret_b32: &str,
+    code: &str,
+) -> Result<crate::totp::TotpRecoveryResult, ArkivError> {
+    let mut h = read_header(dir)?;
+    let master = unlock_header(&h, password, keyfile)?;
+
+    let raw_secret = crate::totp::base32_decode(secret_b32)?;
+    let step = crate::totp::verify_totp_at(
+        &raw_secret,
+        code,
+        crate::totp::now_secs(),
+        crate::totp::DEFAULT_DIGITS,
+        crate::totp::DEFAULT_PERIOD,
+        crate::totp::DEFAULT_SKEW,
+        None,
+    )
+    .ok_or_else(|| {
+        ArkivError::InvalidOperation(
+            "That code did not match. Check the 6-digit code in your authenticator app.".into(),
+        )
+    })?;
+
+    let (mut state, recovery_codes) = crate::totp::TotpSecretState::new_with_recovery(
+        secret_b32.trim().to_ascii_uppercase(),
+        crate::totp::DEFAULT_DIGITS,
+        crate::totp::DEFAULT_PERIOD,
+    );
+    state.last_used_step = Some(step);
+
+    // Re-wrap master key with the updated AAD (`|totp=1`) using the existing KDF salt.
+    let salt = b64()
+        .decode(&h.kdf.salt)
+        .map_err(|_| corrupt("the salt is not readable"))?;
+    let kek = key_encryption_key(password, if h.keyfile { keyfile } else { None }, h.params(), &salt)?;
+    h.totp = Some(seal_vault_totp(&h, &master, &state)?);
+    wrap(&mut h, &kek, &master)?;
+    if *unwrap(&h, &kek)? != *master {
+        return Err(ArkivError::Other("Key check failed while enabling 2-step verification.".into()));
+    }
+    write_header(dir, &h)?;
+    Ok(crate::totp::TotpRecoveryResult { recovery_codes })
+}
+
+/// Disable offline TOTP 2-step verification on a secure folder.
+pub fn disable_vault_totp(
+    dir: &Path,
+    password: &str,
+    keyfile: Option<&Path>,
+    code: &str,
+) -> Result<(), ArkivError> {
+    let mut h = read_header(dir)?;
+    let master = unlock_header(&h, password, keyfile)?;
+    let Some(ref th) = h.totp else { return Ok(()) };
+    let mut state = open_vault_totp(&h, &master, th)?;
+    state.verify_and_update(code, crate::totp::now_secs())?;
+
+    let salt = b64()
+        .decode(&h.kdf.salt)
+        .map_err(|_| corrupt("the salt is not readable"))?;
+    let kek = key_encryption_key(password, if h.keyfile { keyfile } else { None }, h.params(), &salt)?;
+    h.totp = None;
+    wrap(&mut h, &kek, &master)?;
+    if *unwrap(&h, &kek)? != *master {
+        return Err(ArkivError::Other("Key check failed while disabling 2-step verification.".into()));
+    }
+    write_header(dir, &h)
+}
+
+/// Regenerate single-use recovery codes for an unlocked secure folder with TOTP enabled.
+pub fn regenerate_vault_recovery_codes(
+    dir: &Path,
+    code: &str,
+) -> Result<crate::totp::TotpRecoveryResult, ArkivError> {
+    let (mut h, master) = open_session(dir)?;
+    let Some(ref th) = h.totp else {
+        return Err(ArkivError::InvalidOperation(
+            "2-step verification is not enabled on this secure folder.".into(),
+        ));
+    };
+    let mut state = open_vault_totp(&h, &master, th)?;
+    state.verify_and_update(code, crate::totp::now_secs())?;
+    let recovery_codes = state.regenerate_recovery();
+    h.totp = Some(seal_vault_totp(&h, &master, &state)?);
+    write_header(dir, &h)?;
+    Ok(crate::totp::TotpRecoveryResult { recovery_codes })
 }
 
 /// Re-wrap the master key under a new password and/or key file. Files are
@@ -707,6 +928,7 @@ pub fn generate_keyfile(path: &Path) -> Result<(), ArkivError> {
     let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(&random::<64>())?;
     f.sync_all()?;
+    crate::totp::restrict_file_permissions(path);
     Ok(())
 }
 
@@ -860,7 +1082,7 @@ fn decrypt_into<W: Write>(path: &Path, master: &[u8; 32], w: &mut W, limit: Opti
     let mut hasher = blake3::Hasher::new();
     let mut written = 0u64;
     let mut index = 0u64;
-    let mut buf = vec![0u8; CHUNK + MAX_OVERHEAD];
+    let mut buf = Zeroizing::new(vec![0u8; CHUNK + MAX_OVERHEAD]);
     loop {
         let mut lb = [0u8; 4];
         f.read_exact(&mut lb).map_err(|_| corrupt("an entry is truncated"))?;
@@ -895,7 +1117,9 @@ fn decrypt_into<W: Write>(path: &Path, master: &[u8; 32], w: &mut W, limit: Opti
         }
         index += 1;
     }
-    if written != meta.size || hasher.finalize().to_hex().as_str() != meta.blake3 {
+    if written != meta.size
+        || !crate::totp::ct_eq(hasher.finalize().to_hex().as_bytes(), meta.blake3.as_bytes())
+    {
         return Err(corrupt(&format!("\"{}\" does not match its recorded checksum", meta.name)));
     }
     Ok(meta)
@@ -921,6 +1145,9 @@ fn entry_ids(dir: &Path) -> Result<Vec<String>, ArkivError> {
     };
     for e in rd.filter_map(|e| e.ok()) {
         let p = e.path();
+        if p.file_name().and_then(|n| n.to_str()) == Some(AUTH_ACCOUNTS_FILE) {
+            continue;
+        }
         if p.extension().is_some_and(|x| x == ENTRY_EXT) {
             if let Some(stem) = p.file_stem() {
                 ids.push(stem.to_string_lossy().into_owned());
@@ -931,29 +1158,193 @@ fn entry_ids(dir: &Path) -> Result<Vec<String>, ArkivError> {
     Ok(ids)
 }
 
+// ==================== Encrypted offline TOTP Authenticator ====================
+
+fn auth_accounts_path(dir: &Path) -> PathBuf {
+    data_dir(dir).join(AUTH_ACCOUNTS_FILE)
+}
+
+fn read_auth_accounts(
+    dir: &Path,
+    h: &VaultHeader,
+    master: &[u8; 32],
+) -> Result<Vec<crate::totp::VaultTotpAccount>, ArkivError> {
+    let p = auth_accounts_path(dir);
+    if !p.is_file() {
+        return Ok(Vec::new());
+    }
+    let blob = fs::read(&p)?;
+    if blob.len() < 24 {
+        return Err(corrupt("the authenticator store is truncated"));
+    }
+    let nonce: [u8; 24] = blob[..24].try_into().unwrap();
+    let pt = Sealer::new(h.suite, master, CTX_VAULT_AUTH)
+        .open(&nonce, h.id.as_bytes(), &blob[24..])
+        .ok_or_else(|| corrupt("the authenticator store failed authentication"))?;
+    serde_json::from_slice(&pt).map_err(|_| corrupt("the authenticator store is damaged"))
+}
+
+fn write_auth_accounts(
+    dir: &Path,
+    h: &VaultHeader,
+    master: &[u8; 32],
+    accounts: &[crate::totp::VaultTotpAccount],
+) -> Result<(), ArkivError> {
+    let json = Zeroizing::new(serde_json::to_vec(accounts).map_err(|e| ArkivError::Other(e.to_string()))?);
+    let nonce: [u8; 24] = random();
+    let ct = Sealer::new(h.suite, master, CTX_VAULT_AUTH).seal(&nonce, h.id.as_bytes(), &json)?;
+    let mut blob = Vec::with_capacity(24 + ct.len());
+    blob.extend_from_slice(&nonce);
+    blob.extend_from_slice(&ct);
+    write_atomic(&auth_accounts_path(dir), &blob)
+}
+
+/// List all offline TOTP authenticator accounts stored encrypted inside an unlocked secure folder.
+pub fn list_vault_totp_accounts(dir: &Path) -> Result<Vec<crate::totp::VaultTotpAccount>, ArkivError> {
+    let (h, master) = open_session(dir)?;
+    read_auth_accounts(dir, &h, &master)
+}
+
+/// Add an offline TOTP authenticator account (manual secret or parsed URI) to an unlocked secure folder.
+pub fn add_vault_totp_account(
+    dir: &Path,
+    issuer: &str,
+    account: &str,
+    secret: &str,
+    digits: u32,
+    period: u64,
+) -> Result<crate::totp::VaultTotpAccount, ArkivError> {
+    let (h, master) = open_session(dir)?;
+    let clean_secret = secret
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && *c != '-' && *c != '=')
+        .map(|c| c.to_ascii_uppercase())
+        .collect::<String>();
+    // Validate Base32 before saving.
+    let _ = crate::totp::base32_decode(&clean_secret)?;
+    let issuer = issuer.trim();
+    let account = account.trim();
+    if issuer.is_empty() && account.is_empty() {
+        return Err(ArkivError::InvalidOperation("Enter a service name or account label.".into()));
+    }
+    let mut list = read_auth_accounts(dir, &h, &master)?;
+    let item = crate::totp::VaultTotpAccount {
+        id: hex::encode(random::<12>()),
+        issuer: if issuer.is_empty() { "Account".into() } else { issuer.into() },
+        account: account.into(),
+        secret: clean_secret,
+        digits: if digits == 8 { 8 } else { 6 },
+        period: period.clamp(15, 120),
+        added: now(),
+    };
+    list.push(item.clone());
+    list.sort_by_cached_key(|a| (a.issuer.to_lowercase(), a.account.to_lowercase()));
+    write_auth_accounts(dir, &h, &master, &list)?;
+    Ok(item)
+}
+
+/// Import an `otpauth://totp/...` URI into an unlocked secure folder's authenticator.
+pub fn import_vault_totp_uri(dir: &Path, uri: &str) -> Result<crate::totp::VaultTotpAccount, ArkivError> {
+    let parsed = crate::totp::parse_otpauth_uri(uri)?;
+    add_vault_totp_account(
+        dir,
+        &parsed.issuer,
+        &parsed.account,
+        &parsed.secret,
+        parsed.digits,
+        parsed.period,
+    )
+}
+
+/// Delete an offline TOTP authenticator account from an unlocked secure folder.
+pub fn delete_vault_totp_account(dir: &Path, id: &str) -> Result<bool, ArkivError> {
+    let (h, master) = open_session(dir)?;
+    let mut list = read_auth_accounts(dir, &h, &master)?;
+    let before = list.len();
+    list.retain(|a| a.id != id);
+    let removed = list.len() != before;
+    if removed {
+        write_auth_accounts(dir, &h, &master, &list)?;
+    }
+    Ok(removed)
+}
+
 // ==================== Entry operations ====================
 
+fn worker_count(items: usize) -> usize {
+    if items < 16 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(1, 8)
+        .min(items)
+}
+
 /// List every file in an unlocked secure folder (decrypts only the small
-/// metadata block of each). Damaged entries are listed by id with an empty
-/// name so they can be found and removed.
+/// metadata block of each, in parallel for larger vaults). Damaged entries are
+/// listed by id with an empty name so they can be found and removed.
 pub fn list_vault(dir: &Path) -> Result<Vec<VaultEntry>, ArkivError> {
     let (_, master) = open_session(dir)?;
-    let mut out = Vec::new();
-    for id in entry_ids(dir)? {
-        let p = entry_path(dir, &id)?;
-        match read_meta(&p, &master) {
-            Ok((m, _)) => out.push(entry_from(&id, &m)),
-            Err(_) => out.push(VaultEntry {
-                id: id.clone(),
-                name: String::new(),
-                folder: String::new(),
-                size: fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
-                modified: 0,
-                added: 0,
-            }),
+    let ids = entry_ids(dir)?;
+    let workers = worker_count(ids.len());
+    let mut out = if workers <= 1 {
+        let mut v = Vec::with_capacity(ids.len());
+        for id in ids {
+            let p = entry_path(dir, &id)?;
+            match read_meta(&p, &master) {
+                Ok((m, _)) => v.push(entry_from(&id, &m)),
+                Err(_) => v.push(VaultEntry {
+                    id,
+                    name: String::new(),
+                    folder: String::new(),
+                    size: fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+                    modified: 0,
+                    added: 0,
+                }),
+            }
         }
-    }
-    out.sort_by(|a, b| (a.folder.as_str(), a.name.to_lowercase()).cmp(&(b.folder.as_str(), b.name.to_lowercase())));
+        v
+    } else {
+        let chunk_size = ids.len().div_ceil(workers);
+        let master_ref: &[u8; 32] = &master;
+        let parts: Result<Vec<Vec<VaultEntry>>, ArkivError> = std::thread::scope(|s| {
+            let handles: Vec<_> = ids
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    s.spawn(move || -> Result<Vec<VaultEntry>, ArkivError> {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for id in chunk {
+                            let p = entry_path(dir, id)?;
+                            match read_meta(&p, master_ref) {
+                                Ok((m, _)) => local.push(entry_from(id, &m)),
+                                Err(_) => local.push(VaultEntry {
+                                    id: id.clone(),
+                                    name: String::new(),
+                                    folder: String::new(),
+                                    size: fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+                                    modified: 0,
+                                    added: 0,
+                                }),
+                            }
+                        }
+                        Ok(local)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().map_err(|_| ArkivError::Other("vault list worker panicked".into()))?)
+                .collect()
+        });
+        let mut combined = Vec::with_capacity(ids.len());
+        for part in parts? {
+            combined.extend(part);
+        }
+        combined
+    };
+    out.sort_by_cached_key(|e| (e.folder.clone(), e.name.to_lowercase()));
     Ok(out)
 }
 
@@ -1161,16 +1552,57 @@ pub fn move_in_vault(dir: &Path, ids: &[String], folder: &str) -> Result<Vec<Vau
         .collect()
 }
 
-/// Decrypt and authenticate every entry without writing anything out.
+/// Decrypt and authenticate every entry without writing anything out (parallel
+/// across CPU cores for multi-entry vaults).
 pub fn check_vault(dir: &Path) -> Result<VaultCheck, ArkivError> {
     let (_, master) = open_session(dir)?;
-    let mut report = VaultCheck::default();
-    for id in entry_ids(dir)? {
-        report.checked += 1;
-        let p = entry_path(dir, &id)?;
-        if let Err(e) = decrypt_into(&p, &master, &mut io::sink(), None) {
-            let name = read_meta(&p, &master).map(|(m, _)| m.name).unwrap_or_else(|_| id.clone());
-            report.damaged.push(format!("{name}: {e}"));
+    let ids = entry_ids(dir)?;
+    let mut report = VaultCheck { checked: ids.len(), damaged: Vec::new() };
+    if ids.is_empty() {
+        return Ok(report);
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(1, 8)
+        .min(ids.len());
+    if workers <= 1 {
+        for id in &ids {
+            let p = entry_path(dir, id)?;
+            if let Err(e) = decrypt_into(&p, &master, &mut io::sink(), None) {
+                let name = read_meta(&p, &master).map(|(m, _)| m.name).unwrap_or_else(|_| id.clone());
+                report.damaged.push(format!("{name}: {e}"));
+            }
+        }
+    } else {
+        let chunk_size = ids.len().div_ceil(workers);
+        let master_ref: &[u8; 32] = &master;
+        let parts: Result<Vec<Vec<String>>, ArkivError> = std::thread::scope(|s| {
+            let handles: Vec<_> = ids
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    s.spawn(move || -> Result<Vec<String>, ArkivError> {
+                        let mut bad = Vec::new();
+                        for id in chunk {
+                            let p = entry_path(dir, id)?;
+                            if let Err(e) = decrypt_into(&p, master_ref, &mut io::sink(), None) {
+                                let name = read_meta(&p, master_ref)
+                                    .map(|(m, _)| m.name)
+                                    .unwrap_or_else(|_| id.clone());
+                                bad.push(format!("{name}: {e}"));
+                            }
+                        }
+                        Ok(bad)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().map_err(|_| ArkivError::Other("vault check worker panicked".into()))?)
+                .collect()
+        });
+        for bad in parts? {
+            report.damaged.extend(bad);
         }
     }
     Ok(report)
@@ -1257,6 +1689,9 @@ pub fn known_vaults() -> Vec<VaultInfo> {
                 kdf_memory_mib: 0,
                 kdf_passes: 0,
                 uses_keyfile: false,
+                uses_totp: false,
+                recovery_codes_remaining: 0,
+                lockout_remaining_secs: 0,
                 unlocked: false,
                 entries: 0,
                 created: 0,
@@ -1484,6 +1919,57 @@ mod tests {
         h.kdf.m_kib = u32::MAX;
         write_header(&v, &h).unwrap();
         assert!(unlock_vault(&v, "correct horse battery", None).unwrap_err().to_string().contains("damaged"));
+    }
+
+    #[test]
+    fn vault_totp_2fa_aad_binding_recovery_and_authenticator() {
+        crate::totp::reset_rate_limiter_for_tests();
+        let t = tempdir().unwrap();
+        let v = t.path().join("vault");
+        make(&v, CipherSuite::XChaCha20Poly1305);
+
+        let setup = begin_vault_totp(&v).unwrap();
+        let secret_bytes = crate::totp::base32_decode(&setup.secret).unwrap();
+        let code = crate::totp::generate_totp(&secret_bytes, crate::totp::now_secs(), 6, 30);
+        let res = enable_vault_totp(&v, "correct horse battery", None, &setup.secret, &code).unwrap();
+        assert_eq!(res.recovery_codes.len(), crate::totp::RECOVERY_CODE_COUNT);
+        assert!(vault_info(&v).unwrap().uses_totp);
+
+        // Locking requires a code (and rejects missing or wrong codes).
+        lock_vault(&v).unwrap();
+        assert!(unlock_vault(&v, "correct horse battery", None).is_err());
+        assert!(unlock_vault_with_totp(&v, "correct horse battery", None, Some("000000")).is_err());
+
+        // Stripping the `totp` block from arkiv-vault.json breaks AAD authentication!
+        let orig_header = fs::read(v.join(VAULT_HEADER)).unwrap();
+        let mut tampered = read_header(&v).unwrap();
+        tampered.totp = None;
+        write_header(&v, &tampered).unwrap();
+        assert!(unlock_vault(&v, "correct horse battery", None).is_err());
+        // Restore valid header and backup.
+        fs::write(v.join(VAULT_HEADER), &orig_header).unwrap();
+        fs::write(data_dir(&v).join(HEADER_BACKUP), &orig_header).unwrap();
+
+        // Recovery code unlocks once and decrements remaining count.
+        let info = unlock_vault_with_totp(&v, "correct horse battery", None, Some(&res.recovery_codes[0])).unwrap();
+        assert!(info.unlocked);
+        assert_eq!(info.recovery_codes_remaining, crate::totp::RECOVERY_CODE_COUNT - 1);
+
+        // Built-in encrypted offline TOTP Authenticator inside the vault.
+        let acc = import_vault_totp_uri(&v, "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitHub").unwrap();
+        assert_eq!(acc.issuer, "GitHub");
+        assert_eq!(acc.account, "alice");
+        assert_eq!(list_vault_totp_accounts(&v).unwrap().len(), 1);
+        // Authenticator file is NOT counted as a regular file entry.
+        assert_eq!(list_vault(&v).unwrap().len(), 0);
+        assert!(delete_vault_totp_account(&v, &acc.id).unwrap());
+        assert!(list_vault_totp_accounts(&v).unwrap().is_empty());
+
+        // Disable TOTP using another recovery code.
+        disable_vault_totp(&v, "correct horse battery", None, &res.recovery_codes[1]).unwrap();
+        assert!(!vault_info(&v).unwrap().uses_totp);
+        lock_vault(&v).unwrap();
+        unlock_vault(&v, "correct horse battery", None).unwrap();
     }
 }
 

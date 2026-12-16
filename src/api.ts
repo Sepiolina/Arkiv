@@ -1,6 +1,15 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { compileRules } from "./rules";
 import {
+  buildOtpauthUri,
+  DEFAULT_TOTP_DIGITS,
+  DEFAULT_TOTP_PERIOD,
+  generateRecoveryCodes,
+  generateSecretBase32,
+  parseOtpauthUri,
+  verifyTotp,
+} from "./totp";
+import {
   BatchInfo,
   BatchMoveRecord,
   CatalogStatus,
@@ -33,6 +42,8 @@ import {
   TidyReport,
   TidyRequest,
   TidyStay,
+  TotpRecoveryResult,
+  TotpSetup,
   TransferCheckReport,
   TransferOptions,
   TransferPlaces,
@@ -50,6 +61,7 @@ import {
   VaultInfo,
   VaultStrength,
   VaultSuite,
+  VaultTotpAccount,
   VerifyReport,
 } from "./types";
 
@@ -2205,9 +2217,59 @@ export const CATALOG_LOCK_EVENT = "arkiv-catalog-locked";
 export const getCatalogStatus = async (): Promise<CatalogStatus> =>
   isTauri() ? tauriInvoke<CatalogStatus>("catalog_status") : { ...BROWSER_CATALOG, closed: browserClosed };
 
-export const unlockCatalog = async (passphrase: string): Promise<void> => {
+export const unlockCatalog = async (passphrase: string, totpCode?: string): Promise<void> => {
   if (!isTauri()) return;
-  await tauriInvoke<void>("unlock_catalog", { passphrase });
+  const payload: { passphrase: string; totpCode?: string } = { passphrase };
+  if (totpCode !== undefined && totpCode.trim() !== "") {
+    payload.totpCode = totpCode.trim();
+  }
+  await tauriInvoke<void>("unlock_catalog", payload);
+};
+
+export const beginCatalogTotp = async (): Promise<TotpSetup> => {
+  if (!isTauri()) throw new Error("Catalog 2-step verification needs the desktop app.");
+  return tauriInvoke<TotpSetup>("begin_catalog_totp");
+};
+
+export const enableCatalogTotp = async (
+  passphrase: string,
+  secret: string,
+  code: string,
+): Promise<TotpRecoveryResult> => {
+  if (!isTauri()) throw new Error("Catalog 2-step verification needs the desktop app.");
+  return tauriInvoke<TotpRecoveryResult>("enable_catalog_totp", { passphrase, secret, code });
+};
+
+export const disableCatalogTotp = async (passphrase: string, code: string): Promise<void> => {
+  if (!isTauri()) throw new Error("Catalog 2-step verification needs the desktop app.");
+  await tauriInvoke<void>("disable_catalog_totp", { passphrase, code });
+};
+
+export const regenerateCatalogRecoveryCodes = async (
+  passphrase: string,
+  code: string,
+): Promise<TotpRecoveryResult> => {
+  if (!isTauri()) throw new Error("Catalog 2-step verification needs the desktop app.");
+  return tauriInvoke<TotpRecoveryResult>("regenerate_catalog_recovery_codes", { passphrase, code });
+};
+
+/** Immediately lock all unlocked secure folders and (if encrypted) the catalog. */
+export const lockAllSecurity = async (): Promise<{ catalogLocked: boolean }> => {
+  await lockAllVaults();
+  window.dispatchEvent(new Event("arkiv-vaults-locked"));
+  let catalogLocked = false;
+  if (isTauri()) {
+    try {
+      const st = await getCatalogStatus();
+      if (st.encrypted && !st.locked) {
+        await lockCatalog();
+        catalogLocked = true;
+      }
+    } catch {
+      /* catalog not encrypted or already locked */
+    }
+  }
+  return { catalogLocked };
 };
 
 /** Browser preview: simulated "closed for unplugging" state. */
@@ -2260,6 +2322,8 @@ interface PreviewVault {
   info: VaultInfo;
   secret: string;
   entries: (VaultEntry & { data?: string })[];
+  totp?: { secret: string; recoveryCodes: string[] } | null;
+  authAccounts: VaultTotpAccount[];
 }
 const previewVaults = new Map<string, PreviewVault>();
 const pv = (path: string) => {
@@ -2272,7 +2336,13 @@ const pvOpen = (path: string) => {
   if (!v.info.unlocked) throw new Error("This secure folder is locked. Unlock it first.");
   return v;
 };
-const pvInfo = (v: PreviewVault): VaultInfo => ({ ...v.info, entries: v.entries.length });
+const pvInfo = (v: PreviewVault): VaultInfo => ({
+  ...v.info,
+  entries: v.entries.length,
+  usesTotp: !!v.totp,
+  recoveryCodesRemaining: v.totp?.recoveryCodes.length ?? 0,
+  lockoutRemainingSecs: 0,
+});
 const randomId = () =>
   Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
 
@@ -2312,6 +2382,8 @@ export const createVault = async (opts: {
   const v: PreviewVault = {
     secret: opts.password + "\u0000" + (opts.keyfile ?? ""),
     entries: [],
+    totp: null,
+    authAccounts: [],
     info: {
       path: opts.path,
       id: randomId(),
@@ -2321,6 +2393,9 @@ export const createVault = async (opts: {
       kdfMemoryMib: max ? 1024 : 256,
       kdfPasses: max ? 4 : 3,
       usesKeyfile: !!opts.keyfile,
+      usesTotp: false,
+      recoveryCodesRemaining: 0,
+      lockoutRemainingSecs: 0,
       unlocked: true,
       entries: 0,
       created: Math.floor(Date.now() / 1000),
@@ -2331,13 +2406,168 @@ export const createVault = async (opts: {
   return pvInfo(v);
 };
 
-export const unlockVault = async (path: string, password: string, keyfile?: string | null): Promise<VaultInfo> => {
-  if (isTauri()) return invoke<VaultInfo>("unlock_vault", { path, password, keyfile: keyfile ?? null });
+export const unlockVault = async (
+  path: string,
+  password: string,
+  keyfile?: string | null,
+  totpCode?: string | null,
+): Promise<VaultInfo> => {
+  if (isTauri()) {
+    return invoke<VaultInfo>("unlock_vault", {
+      path,
+      password,
+      keyfile: keyfile ?? null,
+      totpCode: totpCode && totpCode.trim() ? totpCode.trim() : null,
+    });
+  }
   const v = pv(path);
   if (v.info.usesKeyfile && !keyfile) throw new Error("This secure folder also needs its key file.");
   if (v.secret !== password + "\u0000" + (keyfile ?? "")) throw new Error("Wrong password or key file.");
+  if (v.totp) {
+    const code = (totpCode || "").trim();
+    if (!code) throw new Error("This secure folder requires a 6-digit authenticator code (or a recovery code).");
+    const normRec = code.replace(/[\s-]+/g, "").toUpperCase();
+    const recIdx = v.totp.recoveryCodes.findIndex((c) => c.replace(/-/g, "") === normRec);
+    if (recIdx >= 0) {
+      v.totp.recoveryCodes.splice(recIdx, 1);
+    } else if (!verifyTotp(v.totp.secret, code)) {
+      throw new Error("Invalid verification code. Check your authenticator app or use a recovery code.");
+    }
+  }
   v.info.unlocked = true;
   return pvInfo(v);
+};
+
+export const beginVaultTotp = async (path: string): Promise<TotpSetup> => {
+  if (isTauri()) return invoke<TotpSetup>("begin_vault_totp", { path });
+  const v = pvOpen(path);
+  const secret = generateSecretBase32();
+  return {
+    secret,
+    uri: buildOtpauthUri("Arkiv", v.info.label, secret, DEFAULT_TOTP_DIGITS, DEFAULT_TOTP_PERIOD),
+    issuer: "Arkiv",
+    account: v.info.label,
+    digits: DEFAULT_TOTP_DIGITS,
+    period: DEFAULT_TOTP_PERIOD,
+  };
+};
+
+export const enableVaultTotp = async (opts: {
+  path: string;
+  password: string;
+  keyfile?: string | null;
+  secret: string;
+  code: string;
+}): Promise<TotpRecoveryResult> => {
+  if (isTauri()) {
+    return invoke<TotpRecoveryResult>("enable_vault_totp", {
+      path: opts.path,
+      password: opts.password,
+      keyfile: opts.keyfile ?? null,
+      secret: opts.secret,
+      code: opts.code,
+    });
+  }
+  const v = pvOpen(opts.path);
+  if (v.secret !== opts.password + "\u0000" + (opts.keyfile ?? "")) throw new Error("Wrong password or key file.");
+  if (!verifyTotp(opts.secret, opts.code)) throw new Error("That code did not match. Check the 6-digit code.");
+  const recoveryCodes = generateRecoveryCodes(8);
+  v.totp = { secret: opts.secret.trim().toUpperCase(), recoveryCodes: [...recoveryCodes] };
+  return { recoveryCodes };
+};
+
+export const disableVaultTotp = async (opts: {
+  path: string;
+  password: string;
+  keyfile?: string | null;
+  code: string;
+}): Promise<void> => {
+  if (isTauri()) {
+    return invoke<void>("disable_vault_totp", {
+      path: opts.path,
+      password: opts.password,
+      keyfile: opts.keyfile ?? null,
+      code: opts.code,
+    });
+  }
+  const v = pvOpen(opts.path);
+  if (v.secret !== opts.password + "\u0000" + (opts.keyfile ?? "")) throw new Error("Wrong password or key file.");
+  if (v.totp) {
+    const normRec = opts.code.replace(/[\s-]+/g, "").toUpperCase();
+    const recIdx = v.totp.recoveryCodes.findIndex((c) => c.replace(/-/g, "") === normRec);
+    if (recIdx < 0 && !verifyTotp(v.totp.secret, opts.code)) {
+      throw new Error("Invalid verification code.");
+    }
+    v.totp = null;
+  }
+};
+
+export const regenerateVaultRecoveryCodes = async (
+  path: string,
+  code: string,
+): Promise<TotpRecoveryResult> => {
+  if (isTauri()) return invoke<TotpRecoveryResult>("regenerate_vault_recovery_codes", { path, code });
+  const v = pvOpen(path);
+  if (!v.totp) throw new Error("2-step verification is not enabled on this secure folder.");
+  if (!verifyTotp(v.totp.secret, code)) throw new Error("Invalid verification code.");
+  const recoveryCodes = generateRecoveryCodes(8);
+  v.totp.recoveryCodes = [...recoveryCodes];
+  return { recoveryCodes };
+};
+
+export const listVaultTotpAccounts = async (path: string): Promise<VaultTotpAccount[]> => {
+  if (isTauri()) return invoke<VaultTotpAccount[]>("list_vault_totp_accounts", { path });
+  return [...pvOpen(path).authAccounts];
+};
+
+export const addVaultTotpAccount = async (opts: {
+  path: string;
+  issuer: string;
+  account: string;
+  secret: string;
+  digits?: number;
+  period?: number;
+}): Promise<VaultTotpAccount> => {
+  if (isTauri()) {
+    return invoke<VaultTotpAccount>("add_vault_totp_account", {
+      path: opts.path,
+      issuer: opts.issuer,
+      account: opts.account,
+      secret: opts.secret,
+      digits: opts.digits ?? DEFAULT_TOTP_DIGITS,
+      period: opts.period ?? DEFAULT_TOTP_PERIOD,
+    });
+  }
+  const v = pvOpen(opts.path);
+  const cleanSecret = opts.secret.replace(/[\s=-]+/g, "").toUpperCase();
+  // Validate by generating a code.
+  verifyTotp(cleanSecret, "000000");
+  const item: VaultTotpAccount = {
+    id: randomId().slice(0, 24),
+    issuer: opts.issuer.trim() || "Account",
+    account: opts.account.trim(),
+    secret: cleanSecret,
+    digits: opts.digits === 8 ? 8 : 6,
+    period: opts.period && opts.period >= 15 && opts.period <= 120 ? opts.period : DEFAULT_TOTP_PERIOD,
+    added: Math.floor(Date.now() / 1000),
+  };
+  v.authAccounts.push(item);
+  v.authAccounts.sort((a, b) => a.issuer.localeCompare(b.issuer) || a.account.localeCompare(b.account));
+  return item;
+};
+
+export const importVaultTotpUri = async (path: string, uri: string): Promise<VaultTotpAccount> => {
+  if (isTauri()) return invoke<VaultTotpAccount>("import_vault_totp_uri", { path, uri });
+  const parsed = parseOtpauthUri(uri);
+  return addVaultTotpAccount({ path, ...parsed });
+};
+
+export const deleteVaultTotpAccount = async (path: string, id: string): Promise<boolean> => {
+  if (isTauri()) return invoke<boolean>("delete_vault_totp_account", { path, id });
+  const v = pvOpen(path);
+  const before = v.authAccounts.length;
+  v.authAccounts = v.authAccounts.filter((a) => a.id !== id);
+  return v.authAccounts.length !== before;
 };
 
 export const lockVault = async (path: string): Promise<void> => {

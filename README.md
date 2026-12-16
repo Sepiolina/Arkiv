@@ -137,13 +137,15 @@ target/release/arkiv-cli.exe
 
 ---
 
-## Secure folders (encrypted)
+## Secure folders (encrypted) & Offline TOTP (2FA)
 
-**Secure folders** (key `7`) keep private files encrypted, on your computer or on the USB stick or SSD next to Arkiv.
+**Secure folders** (key `8`) keep private files and offline 2FA authenticator secrets encrypted, on your computer or on the USB stick or SSD next to Arkiv.
 
-- **New**: choose a location, a password (and optionally a key file), then add files or whole folders. Each file is encrypted, read back and checked before it is stored. You can also remove the unencrypted originals.
+- **New**: choose a location, a password (or generate a strong 5-word passphrase with one click) and optionally a key file, then add files or whole folders. Each file is encrypted, read back and checked before it is stored. You can also remove the unencrypted originals.
 - **Unlock** to browse, find, preview (decrypted in memory only), rename, move, delete, or save decrypted copies.
-- It locks itself after a chosen idle time, when you *Prepare to unplug*, and when Arkiv closes.
+- **Offline 2-step verification (RFC 6238 TOTP)**: protect both your encrypted **Catalog** (*Settings › Storage › Catalog encryption*) and individual **Secure folders** (*More actions › Set up 2-step verification*) with any standard authenticator app (Aegis, 2FAS, KeePassXC, Bitwarden, Google Authenticator, Yubico Authenticator). QR codes are generated 100% locally with zero network requests, 8 single-use recovery codes are provided at setup (stored only as salted BLAKE3 hashes), replay protection rejects reused codes, and brute-force rate limiting adds progressive cooldowns after repeated wrong attempts. On Secure folders, the TOTP flag is cryptographically bound into the header's AAD so stripping it from `arkiv-vault.json` invalidates master key unwrapping.
+- **Built-in Offline TOTP Authenticator**: every unlocked Secure folder includes a **2FA Codes (TOTP)** tab to store your own accounts (`otpauth://totp/...` URI import or manual Base32 key) encrypted inside the vault with live 30s countdown codes, offline QR export, and 20-second automatic clipboard clearing.
+- **Auto-lock & Quick Lock**: both the encrypted catalog and secure folders auto-lock after a chosen idle time (and optionally when the window is hidden). Press **Ctrl+Shift+L** anywhere to lock everything immediately, or **Ctrl+K** to open the Command Palette.
 
 How it is protected:
 

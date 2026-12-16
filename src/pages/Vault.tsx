@@ -20,16 +20,21 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Smartphone,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import {
   addToVault,
+  beginVaultTotp,
   changeVaultPassword,
   checkVault,
   createKeyfile,
   createVault,
   deleteFromVault,
+  disableVaultTotp,
+  enableVaultTotp,
   errorMessage,
   exportFromVault,
   forgetVault,
@@ -44,12 +49,16 @@ import {
   pickFolder,
   previewAddFiles,
   previewVaultEntry,
+  regenerateVaultRecoveryCodes,
   renameInVault,
   renameVault,
   unlockVault,
   vaultInfo,
 } from "../api";
 import { Confirm } from "../components/Confirm";
+import { TotpSetupModal } from "../components/TotpSetupModal";
+import { VaultAuthenticator } from "../components/VaultAuthenticator";
+import { copySensitive, generatePassphrase } from "../security";
 import { formatBytes, getKindIcon } from "../format";
 import { useToast } from "../toast";
 import type { Kind, VaultEntry, VaultInfo, VaultStrength, VaultSuite } from "../types";
@@ -416,8 +425,32 @@ const CreateVaultModal: React.FC<{ onClose: () => void; onCreated: (v: VaultInfo
                 Put it on your USB stick or SSD to carry it with Arkiv. Only the encrypted files are stored there.
               </p>
             </div>
-            <PasswordInput id="vault-pw" label="Password" value={pw} onChange={setPw} showMeter autoComplete="new-password" autoFocus />
-            <PasswordInput id="vault-pw2" label="Repeat password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+            <div className="space-y-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <PasswordInput id="vault-pw" label="Password" value={pw} onChange={setPw} showMeter autoComplete="new-password" autoFocus />
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const g = generatePassphrase(5);
+                    setPw(g);
+                    setPw2(g);
+                    const copied = await copySensitive(g, 30_000);
+                    toast.success(
+                      copied
+                        ? "Strong passphrase generated & copied (clears in 30s)."
+                        : "Strong passphrase generated. Save it somewhere safe.",
+                    );
+                  }}
+                  title="Generate a strong random 5-word passphrase"
+                  className={`${btn} h-[38px] shrink-0`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Generate
+                </button>
+              </div>
+              <PasswordInput id="vault-pw2" label="Repeat password" value={pw2} onChange={setPw2} autoComplete="new-password" />
+            </div>
             {pw && bits < 60 && !keyfile && (
               <p className="text-[11px] text-amber-300">
                 Longer is stronger: four or five random words (“plank orbit maple sunny drift”) are hard to guess and easy to remember.
@@ -513,17 +546,33 @@ const UnlockModal: React.FC<{ vault: VaultInfo; onClose: () => void; onUnlocked:
 }) => {
   const [pw, setPw] = useState("");
   const [keyfile, setKeyfile] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [cooldown, setCooldown] = useState(vault.lockoutRemainingSecs || 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = window.setInterval(() => setCooldown((c) => (c <= 1 ? 0 : c - 1)), 1000);
+    return () => window.clearInterval(id);
+  }, [cooldown > 0]);
+
+  const needsTotp = !!vault.usesTotp;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy || cooldown > 0) return;
     setBusy(true);
     setError(null);
     try {
-      onUnlocked(await unlockVault(vault.path, pw, keyfile));
+      onUnlocked(await unlockVault(vault.path, pw, keyfile, needsTotp ? totpCode.trim() : null));
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      const waitMatch = /try again in (\d+)\s*s/i.exec(msg);
+      if (waitMatch) setCooldown(Number(waitMatch[1]));
       setPw("");
+      setTotpCode("");
     } finally {
       setBusy(false);
     }
@@ -533,6 +582,48 @@ const UnlockModal: React.FC<{ vault: VaultInfo; onClose: () => void; onUnlocked:
       <form onSubmit={submit} className="space-y-4">
         <PasswordInput id="unlock-pw" label="Password" value={pw} onChange={setPw} autoFocus />
         {vault.usesKeyfile && <KeyfilePicker value={keyfile} onChange={setKeyfile} required />}
+        {needsTotp && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="unlock-totp" className="text-neutral-400 flex items-center gap-1">
+                {useRecovery ? (
+                  <>
+                    <KeyRound className="w-3.5 h-3.5 text-amber-400" /> Recovery code
+                  </>
+                ) : (
+                  <>
+                    <Smartphone className="w-3.5 h-3.5 text-emerald-400" /> 6-digit authenticator code
+                  </>
+                )}
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setUseRecovery((v) => !v);
+                  setTotpCode("");
+                }}
+                className="text-[11px] text-emerald-400 hover:text-emerald-300"
+              >
+                {useRecovery ? "Use 6-digit code" : "Use recovery code"}
+              </button>
+            </div>
+            <input
+              id="unlock-totp"
+              type="text"
+              inputMode={useRecovery ? "text" : "numeric"}
+              autoComplete="one-time-code"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              placeholder={useRecovery ? "XXXX-XXXX" : "000 000"}
+              className={`${inputCls} font-mono text-center ${useRecovery ? "uppercase tracking-widest" : "tracking-[0.25em]"}`}
+            />
+          </div>
+        )}
+        {cooldown > 0 && (
+          <p role="status" className="text-xs text-amber-400">
+            Too many failed attempts. Wait {cooldown}s before trying again.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-xs text-red-400">
             {error}
@@ -543,12 +634,148 @@ const UnlockModal: React.FC<{ vault: VaultInfo; onClose: () => void; onUnlocked:
           <button type="button" className={btn} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={btnPrimary} disabled={busy || !pw || (vault.usesKeyfile && !keyfile)}>
+          <button
+            type="submit"
+            className={btnPrimary}
+            disabled={busy || cooldown > 0 || !pw || (vault.usesKeyfile && !keyfile) || (needsTotp && !totpCode.trim())}
+          >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LockOpen className="w-3.5 h-3.5" />}
-            {busy ? "Unlocking…" : "Unlock"}
+            {busy ? "Unlocking…" : cooldown > 0 ? `Wait ${cooldown}s` : "Unlock"}
           </button>
         </div>
       </form>
+    </Modal>
+  );
+};
+
+const ManageVaultTotpModal: React.FC<{
+  vault: VaultInfo;
+  onClose: () => void;
+  onChanged: () => void;
+}> = ({ vault, onClose, onChanged }) => {
+  const toast = useToast();
+  const [action, setAction] = useState<"regen" | "disable">("regen");
+  const [pw, setPw] = useState("");
+  const [keyfile, setKeyfile] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [newCodes, setNewCodes] = useState<string[] | null>(null);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      if (action === "regen") {
+        const res = await regenerateVaultRecoveryCodes(vault.path, code.trim());
+        setNewCodes(res.recoveryCodes);
+        onChanged();
+      } else {
+        await disableVaultTotp({ path: vault.path, password: pw, keyfile, code: code.trim() });
+        toast.success("Offline 2-step verification (TOTP) disabled for this secure folder.");
+        onChanged();
+        onClose();
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="2-step verification (offline TOTP)" icon={<Smartphone className="w-4 h-4 text-emerald-400" />} onClose={onClose}>
+      {newCodes ? (
+        <div className="space-y-4">
+          <p className="text-xs text-emerald-300">
+            Generated 8 fresh recovery codes. Previous codes no longer work — save these offline now.
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 p-3 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-xs text-neutral-100">
+            {newCodes.map((c) => (
+              <div key={c} className="px-2 py-1 rounded bg-neutral-900 border border-neutral-800 text-center">
+                {c}
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className={btn}
+              onClick={async () => {
+                if (await copySensitive(newCodes.join("\n"), 30_000)) {
+                  toast.success("Recovery codes copied (clears in 30s).");
+                }
+              }}
+            >
+              Copy all
+            </button>
+            <button type="button" className={btnPrimary} onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <p className="text-xs text-neutral-400">
+            Offline 2-step verification is active ({vault.recoveryCodesRemaining ?? 0} recovery codes left).
+          </p>
+          <div className="flex gap-1 p-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setAction("regen")}
+              className={`flex-1 py-1.5 rounded-md ${action === "regen" ? "bg-neutral-800 text-neutral-100 font-medium" : "text-neutral-400"}`}
+            >
+              New recovery codes
+            </button>
+            <button
+              type="button"
+              onClick={() => setAction("disable")}
+              className={`flex-1 py-1.5 rounded-md ${action === "disable" ? "bg-red-950/60 text-red-200 font-medium" : "text-neutral-400"}`}
+            >
+              Disable 2FA
+            </button>
+          </div>
+          {action === "disable" && (
+            <>
+              <PasswordInput id="totp-dis-pw" label="Vault password" value={pw} onChange={setPw} autoFocus />
+              {vault.usesKeyfile && <KeyfilePicker value={keyfile} onChange={setKeyfile} required />}
+            </>
+          )}
+          <div className="space-y-1">
+            <label htmlFor="vault-totp-manage-code" className="block text-xs text-neutral-400">
+              Current 6-digit authenticator code (or recovery code)
+            </label>
+            <input
+              id="vault-totp-manage-code"
+              type="text"
+              inputMode="numeric"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="000 000"
+              className={`${inputCls} font-mono text-center tracking-[0.25em]`}
+            />
+          </div>
+          {error && (
+            <p role="alert" className="text-xs text-red-400">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={btn} onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className={btnPrimary}
+              disabled={busy || !code.trim() || (action === "disable" && (!pw || (vault.usesKeyfile && !keyfile)))}
+            >
+              {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {action === "regen" ? "Generate new codes" : "Disable 2FA"}
+            </button>
+          </div>
+        </form>
+      )}
     </Modal>
   );
 };
@@ -779,6 +1006,8 @@ type Dialog =
   | { kind: "rename"; entry: VaultEntry }
   | { kind: "renameVault" }
   | { kind: "password" }
+  | { kind: "totpSetup" }
+  | { kind: "totpManage" }
   | { kind: "delete"; ids: string[] }
   | { kind: "forget" }
   | { kind: "preview"; entry: VaultEntry }
@@ -786,6 +1015,7 @@ type Dialog =
 
 const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: () => void }> = ({ vault, onChanged, onLocked }) => {
   const toast = useToast();
+  const [tab, setTab] = useState<"files" | "totp">("files");
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [folder, setFolder] = useState("");
@@ -930,6 +1160,7 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
             <p className="text-[11px] text-neutral-500 mt-0.5">
               {entries.length.toLocaleString()} files · {formatBytes(totalBytes)} · {vault.suiteLabel} · Argon2id {vault.kdfMemoryMib >= 1024 ? `${vault.kdfMemoryMib / 1024} GB` : `${vault.kdfMemoryMib} MB`}
               {vault.usesKeyfile ? " + key file" : ""}
+              {vault.usesTotp ? " + offline 2FA" : ""}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -956,8 +1187,13 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
                 <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
               {menu && (
-                <div role="menu" className="absolute right-0 mt-1 w-52 z-20 py-1 rounded-md border border-neutral-700 bg-neutral-900 shadow-xl text-xs" onMouseLeave={() => setMenu(false)}>
+                <div role="menu" className="absolute right-0 mt-1 w-56 z-20 py-1 rounded-md border border-neutral-700 bg-neutral-900 shadow-xl text-xs" onMouseLeave={() => setMenu(false)}>
                   {[
+                    {
+                      label: vault.usesTotp ? "2-step verification (active)…" : "Set up 2-step verification (TOTP)…",
+                      icon: Smartphone,
+                      on: () => setDialog({ kind: vault.usesTotp ? "totpManage" : "totpSetup" }),
+                    },
                     { label: "Change password…", icon: KeyRound, on: () => setDialog({ kind: "password" }) },
                     { label: "Rename…", icon: PenLine, on: () => setDialog({ kind: "renameVault" }) },
                     { label: "Check every file", icon: ShieldCheck, on: () => void doCheck() },
@@ -982,38 +1218,75 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
           </div>
         </div>
 
-        {/* Breadcrumbs + search */}
+        {/* Files vs Offline 2FA Authenticator tabs + breadcrumbs/search */}
         <div className="flex flex-wrap items-center gap-3 justify-between">
-          <nav aria-label="Folder" className="flex items-center gap-1 text-xs min-w-0">
-            <button type="button" className={`hover:text-white ${folder ? "text-neutral-400" : "text-neutral-100 font-medium"}`} onClick={() => setFolder("")}>
-              {vault.label}
-            </button>
-            {crumbs.map((c, i) => (
-              <React.Fragment key={i}>
-                <ChevronRight className="w-3 h-3 text-neutral-600" />
-                <button
-                  type="button"
-                  className={`truncate hover:text-white ${i === crumbs.length - 1 ? "text-neutral-100 font-medium" : "text-neutral-400"}`}
-                  onClick={() => setFolder(crumbs.slice(0, i + 1).join("/"))}
-                >
-                  {c}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="inline-flex p-0.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs shrink-0" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "files"}
+                onClick={() => setTab("files")}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 transition-colors ${
+                  tab === "files" ? "bg-neutral-800 text-neutral-100 font-medium" : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                <Folder className="w-3.5 h-3.5" /> Files
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "totp"}
+                onClick={() => setTab("totp")}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 transition-colors ${
+                  tab === "totp" ? "bg-neutral-800 text-neutral-100 font-medium" : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400" /> 2FA Codes (TOTP)
+              </button>
+            </div>
+            {tab === "files" && (
+              <nav aria-label="Folder" className="flex items-center gap-1 text-xs min-w-0">
+                <button type="button" className={`hover:text-white ${folder ? "text-neutral-400" : "text-neutral-100 font-medium"}`} onClick={() => setFolder("")}>
+                  {vault.label}
                 </button>
-              </React.Fragment>
-            ))}
-          </nav>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-            <input
-              type="search"
-              aria-label="Find in this secure folder"
-              placeholder="Find in this secure folder"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 w-60 rounded-md bg-neutral-950 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-600 focus:outline-none focus:border-emerald-700"
-            />
+                {crumbs.map((c, i) => (
+                  <React.Fragment key={i}>
+                    <ChevronRight className="w-3 h-3 text-neutral-600" />
+                    <button
+                      type="button"
+                      className={`truncate hover:text-white ${i === crumbs.length - 1 ? "text-neutral-100 font-medium" : "text-neutral-400"}`}
+                      onClick={() => setFolder(crumbs.slice(0, i + 1).join("/"))}
+                    >
+                      {c}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </nav>
+            )}
           </div>
+          {tab === "files" && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+              <input
+                type="search"
+                aria-label="Find in this secure folder"
+                placeholder="Find in this secure folder"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="pl-8 pr-3 py-1.5 w-60 rounded-md bg-neutral-950 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-600 focus:outline-none focus:border-emerald-700"
+              />
+            </div>
+          )}
         </div>
       </div>
+
+      {tab === "totp" ? (
+        <div className="flex-1 overflow-y-auto p-5">
+          <VaultAuthenticator vaultPath={vault.path} />
+        </div>
+      ) : (
+        <>
 
       {/* Selection bar / progress */}
       {(selIds.length > 0 || progress) && (
@@ -1168,6 +1441,8 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
           </table>
         )}
       </div>
+        </>
+      )}
 
       {/* Browser preview: pick files with the browser's own picker */}
       <input
@@ -1234,6 +1509,33 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
         />
       )}
       {dialog?.kind === "password" && <ChangePasswordModal vault={vault} onClose={() => setDialog(null)} onDone={() => setDialog(null)} />}
+      {dialog?.kind === "totpSetup" && (
+        <TotpSetupModal
+          title={`Set up 2FA for “${vault.label}”`}
+          subtitle="Offline RFC 6238 TOTP · cryptographically bound to header"
+          passwordLabel="Vault password"
+          needsKeyfile={vault.usesKeyfile}
+          onPickKeyfile={() => pickFile("Choose the vault key file")}
+          onBegin={() => beginVaultTotp(vault.path)}
+          onVerify={async ({ password, keyfile, secret, code }) => {
+            const res = await enableVaultTotp({ path: vault.path, password, keyfile, secret, code });
+            return res.recoveryCodes;
+          }}
+          onClose={() => setDialog(null)}
+          onCompleted={() => {
+            setDialog(null);
+            toast.success("Offline 2-step verification (TOTP) is now active on this secure folder.");
+            onChanged();
+          }}
+        />
+      )}
+      {dialog?.kind === "totpManage" && (
+        <ManageVaultTotpModal
+          vault={vault}
+          onClose={() => setDialog(null)}
+          onChanged={onChanged}
+        />
+      )}
       {dialog?.kind === "preview" && <PreviewModal vault={vault} entry={dialog.entry} onClose={() => setDialog(null)} />}
       <Confirm
         open={dialog?.kind === "delete"}

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Usb } from "lucide-react";
-import { CATALOG_LOCK_EVENT, getCatalogStatus, reopenCatalog } from "../api";
+import { CATALOG_LOCK_EVENT, getCatalogStatus, lockAllSecurity, reopenCatalog } from "../api";
+import { getCatalogAutoLockMinutes, getCatalogLockOnHide } from "../security";
 import type { CatalogStatus } from "../types";
 import { LockScreen } from "./LockScreen";
 
@@ -30,12 +31,14 @@ const UnpluggedScreen: React.FC<{ path: string; onReopen: () => void }> = ({ pat
 /**
  * Keeps the app out of sight while an encrypted catalog is locked. Children
  * are mounted only once the catalog is readable, so no page ever asks the
- * backend for data it cannot have.
+ * backend for data it cannot have. Also enforces idle auto-lock and optional
+ * lock-on-hide for encrypted catalogs.
  */
 export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<CatalogStatus | null>(null);
   // Bumped on every unlock so the app remounts and loads fresh data.
   const [session, setSession] = useState(0);
+  const lastActivity = useRef(Date.now());
 
   const refresh = useCallback(async () => {
     try {
@@ -52,6 +55,39 @@ export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener(CATALOG_LOCK_EVENT, onLock);
     return () => window.removeEventListener(CATALOG_LOCK_EVENT, onLock);
   }, [refresh]);
+
+  // Idle auto-lock & lock-on-window-hidden when an encrypted catalog is unlocked.
+  const canAutoLock = !!status?.encrypted && !status.locked && !status.closed && !status.browserPreview;
+  useEffect(() => {
+    if (!canAutoLock) return;
+    lastActivity.current = Date.now();
+    const bump = () => {
+      lastActivity.current = Date.now();
+    };
+    const events = ["mousemove", "mousedown", "keydown", "wheel", "touchstart"];
+    events.forEach((ev) => window.addEventListener(ev, bump, { passive: true }));
+
+    const timer = window.setInterval(() => {
+      const min = getCatalogAutoLockMinutes();
+      if (min > 0 && Date.now() - lastActivity.current > min * 60_000) {
+        lastActivity.current = Date.now();
+        void lockAllSecurity();
+      }
+    }, 20_000);
+
+    const onVis = () => {
+      if (document.hidden && getCatalogLockOnHide()) {
+        void lockAllSecurity();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, bump));
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [canAutoLock]);
 
   if (!status) return <div className="h-screen w-screen bg-neutral-950" />;
   if (status.closed) {
@@ -70,6 +106,8 @@ export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children 
     return (
       <LockScreen
         path={status.path}
+        totpRequired={!!status.totpEnabled}
+        lockoutSecs={status.lockoutRemainingSecs || 0}
         onUnlocked={() => {
           setSession((n) => n + 1);
           void refresh();

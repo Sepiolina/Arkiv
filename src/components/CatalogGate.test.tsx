@@ -7,6 +7,8 @@ vi.mock("../api", () => ({
   CATALOG_LOCK_EVENT: "arkiv-catalog-locked",
   getCatalogStatus: vi.fn(),
   unlockCatalog: vi.fn(),
+  lockAllSecurity: vi.fn(),
+  reopenCatalog: vi.fn(),
   errorMessage: (e: unknown) => String(e),
 }));
 

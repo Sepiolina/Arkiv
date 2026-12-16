@@ -37,6 +37,8 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ["i"], description: "Show or hide the details panel", category: "Actions" },
   { keys: ["Double", "Click"], description: "Open a file with its app", category: "Actions" },
   { keys: ["Alt", "↑"], description: "Go up one folder", category: "Navigation" },
+  { keys: ["Ctrl/⌘", "K"], description: "Open Command Palette (quick jump & actions)", category: "General" },
+  { keys: ["Ctrl/⌘", "Shift", "L"], description: "Lock catalog & all secure folders immediately", category: "General" },
   { keys: ["t"], description: "Toggle Dark / Light Theme", category: "General" },
   { keys: ["?"], description: "Show Keyboard Shortcuts", category: "General" },
   { keys: ["Esc"], description: "Close modal or clear selection", category: "General" },

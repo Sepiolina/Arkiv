@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ExternalLink,
@@ -77,10 +77,16 @@ export const FileTable: React.FC<FileTableProps> = ({
     }
   }, [virtualItems, files.length, hasMore, isLoadingMore, onLoadMore]);
 
+  const tagById = useMemo(() => {
+    const m = new Map<number, Tag>();
+    for (const t of tags) m.set(t.id, t);
+    return m;
+  }, [tags]);
+
   const allSelected =
-    files.length > 0 && files.every((f) => selectedIds.has(f.id));
+    selectedIds.size > 0 && files.length > 0 && files.every((f) => selectedIds.has(f.id));
   const someSelected =
-    files.some((f) => selectedIds.has(f.id)) && !allSelected;
+    selectedIds.size > 0 && !allSelected && files.some((f) => selectedIds.has(f.id));
 
   const renderSortArrow = (key: SortKey) => {
     if (sortKey !== key) return null;
@@ -253,7 +259,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                   {file.tagIds && file.tagIds.length > 0 && tags.length > 0 && (
                     <div className="hidden md:flex items-center gap-1 min-w-0 overflow-hidden ml-1">
                       {file.tagIds.slice(0, 2).map((tid) => {
-                        const t = tags.find((tag) => tag.id === tid);
+                        const t = tagById.get(tid);
                         if (!t) return null;
                         return (
                           <span

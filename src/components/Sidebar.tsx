@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   ChevronLeft,
   ChevronRight,
+  Command,
   FolderLock,
   FolderOpen,
   FolderTree,
@@ -11,6 +12,7 @@ import {
   History,
   Keyboard,
   Laptop,
+  Lock,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,7 +26,7 @@ import {
 } from "lucide-react";
 import { Page, StorageInfo } from "../types";
 import { useTheme } from "../context/ThemeContext";
-import { getStorageInfo, isTauri, openAppDirectory, prepareUnplug } from "../api";
+import { getCatalogStatus, getStorageInfo, isTauri, lockAllSecurity, openAppDirectory, prepareUnplug } from "../api";
 import { useTransfer } from "../transferStore";
 import { useTidy } from "../tidyStore";
 
@@ -32,6 +34,7 @@ interface SidebarProps {
   currentPage: Page;
   onSelectPage: (page: Page) => void;
   onOpenShortcuts?: () => void;
+  onOpenCommandPalette?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
 }
@@ -78,6 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentPage,
   onSelectPage,
   onOpenShortcuts,
+  onOpenCommandPalette,
   isCollapsed: controlledCollapsed,
   onToggleCollapse: controlledToggle,
 }) => {
@@ -105,10 +109,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Where the catalog lives: on this computer, or portable (next to the app,
   // e.g. on a USB stick or external SSD).
   const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [catalogEncrypted, setCatalogEncrypted] = useState(false);
   useEffect(() => {
     getStorageInfo()
       .then(setStorage)
       .catch(() => setStorage(null));
+    getCatalogStatus()
+      .then((s) => setCatalogEncrypted(!!s.encrypted && !s.browserPreview))
+      .catch(() => setCatalogEncrypted(false));
   }, []);
   const portable = !!storage?.isPortable;
 
@@ -272,6 +280,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
+                {onOpenCommandPalette && (
+                  <button
+                    type="button"
+                    onClick={onOpenCommandPalette}
+                    id="sidebar-command-palette-button"
+                    title="Command palette (Ctrl+K)"
+                    className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400 transition-colors cursor-pointer"
+                  >
+                    <Command className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {catalogEncrypted && (
+                  <button
+                    type="button"
+                    onClick={() => void lockAllSecurity()}
+                    id="sidebar-quick-lock-button"
+                    title="Lock catalog & secure folders (Ctrl+Shift+L)"
+                    className="p-1 rounded hover:bg-neutral-800 text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {isTauri() && (
                   <button
                     type="button"

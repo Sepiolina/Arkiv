@@ -295,11 +295,23 @@ pub fn scan_root_into_catalog(
             break;
         }
         with_store_mut(|s| {
+            // Precompute sorted mount lookup once per chunk instead of scanning
+            // drives and allocating path keys on every single file.
+            let mut mount_lookup: Vec<(String, i64, PathBuf)> = s
+                .drives
+                .iter()
+                .filter_map(|d| {
+                    let mp = d.mount_path.as_ref()?;
+                    let p = PathBuf::from(mp);
+                    Some((path_key(&p), d.id, p))
+                })
+                .collect();
+            mount_lookup.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+
             for sc in chunk {
                 let key = path_key(&sc.abs);
-                let vol = s.volume_for_path(&sc.abs).cloned();
-                let (volume_id, rel) = match &vol {
-                    Some(v) => (v.id, s.volume_relative(v, &sc.abs)),
+                let (volume_id, rel) = match mount_lookup.iter().find(|(mk, _, _)| is_within(&key, mk)) {
+                    Some((_, vid, mp)) => (*vid, crate::store::relative_to(mp, &sc.abs)),
                     None => (root.volume_id, crate::store::relative_to(&mount, &sc.abs)),
                 };
                 let ext = Path::new(&sc.name).extension().map(|e| e.to_string_lossy().to_string());

@@ -52,4 +52,15 @@ describe("LockScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show passphrase" }));
     expect(input).toHaveAttribute("type", "text");
   });
+
+  it("requires and forwards the 6-digit TOTP code when 2FA is active", async () => {
+    unlock.mockResolvedValue(undefined);
+    const onUnlocked = vi.fn();
+    render(<LockScreen totpRequired onUnlocked={onUnlocked} />);
+    await userEvent.type(screen.getByLabelText("Passphrase"), "open sesame 1");
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Authenticator code"), "123456{Enter}");
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalledTimes(1));
+    expect(unlock).toHaveBeenCalledWith("open sesame 1", "123456");
+  });
 });

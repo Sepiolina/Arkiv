@@ -15,6 +15,7 @@ pub mod table;
 pub mod tags;
 pub mod thumbs;
 pub mod tidy;
+pub mod totp;
 pub mod vault;
 pub mod verify;
 pub mod volume;

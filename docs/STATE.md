@@ -328,3 +328,9 @@ A simple way to sort a whole drive into group folders, for people who never want
 - [x] **Advanced Rule-based Auto-Organize Chains:** user-configurable regex and metadata rule chains with folder templates and saved chains (§2h).
 - [x] **Catalog phase 2, step 1:** dirty-row tracking at the mutation sites, O(1) id lookups (§2f).
 - [x] **Catalog phase 2, step 2:** SQL-side queries and no in-memory file index (§2g).
+- [x] **Offline TOTP (2FA + Encrypted Authenticator), Security Hardening, Performance & UX (§2r):**
+  - Pure-Rust (`crates/arkiv-core/src/totp.rs`) + pure-TypeScript (`src/totp.ts`, `src/qr.ts`) RFC 6238 TOTP & ISO/IEC 18004 offline QR encoder (zero extra dependencies, zero network calls).
+  - Offline TOTP 2FA with 8 single-use hashed recovery codes, replay protection (`last_used_step`), and exponential-backoff brute-force rate limiting on both encrypted Catalog (`arkiv_catalog.totp`) and Secure Folders (bound into `VaultHeader::aad()`).
+  - Built-in encrypted Offline TOTP Authenticator inside unlocked Secure Folders (`data/.vault-totp.akv`, `VaultAuthenticator.tsx`) with live countdown, 20s auto-clearing clipboard (`src/security.ts`), `otpauth://` import, and offline QR export.
+  - Catalog idle auto-lock + lock-on-window-hidden (`CatalogGate.tsx`), CSPRNG Diceware passphrase generator, global Quick-Lock (`Ctrl+Shift+L`), and Command Palette (`Ctrl+K`, `CommandPalette.tsx`).
+  - Performance: precomputed per-chunk mount lookup in `scan.rs`, multi-core parallel `list_vault` & `check_vault` via `std::thread::scope` + `sort_by_cached_key`, bounded LRU thumbnail cache (`thumbLoader.ts`), O(1) tag lookup maps in `FileTable`/`FileGrid`, `useDeferredValue` quick filter in `Browse`, and route code-splitting (`React.lazy` in `App.tsx`).

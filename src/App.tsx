@@ -1,22 +1,27 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { CommandPalette } from "./components/CommandPalette";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
 import { Browse } from "./pages/Browse";
-import { CleanUp } from "./pages/CleanUp";
-import { Compare } from "./pages/Compare";
 import { Drives } from "./pages/Drives";
 import { History } from "./pages/History";
 import { Vault, VaultAutoLock } from "./pages/Vault";
 import { Search } from "./pages/Search";
-import { Settings } from "./pages/Settings";
 import { Tags } from "./pages/Tags";
-import { Transfer } from "./pages/Transfer";
 import { Organize } from "./pages/Organize";
+import { Transfer } from "./pages/Transfer";
 import { LiveJobBar } from "./components/LiveJobBar";
 import { CatalogGate } from "./components/CatalogGate";
+import { lockAllSecurity, prepareUnplug } from "./api";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
-import { ToastProvider } from "./toast";
+import { ToastProvider, useToast } from "./toast";
+
+// Code-split heavy secondary pages (recharts in CleanUp, zip/archive tooling in Settings, Compare)
+// to reduce initial bundle parse time on cold start.
+const CleanUp = lazy(() => import("./pages/CleanUp").then((m) => ({ default: m.CleanUp })));
+const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 
 /** Number keys follow the sidebar order ("o" for Organize, added later). */
 export const PAGE_KEYS: Record<string, Page> = {
@@ -35,8 +40,10 @@ export const PAGE_KEYS: Record<string, Page> = {
 
 function MainLayout() {
   const [page, setPage] = useState<Page>("browse");
-  const { toggleTheme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
+  const toast = useToast();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // Cross-page navigation: Browse → Tags (with tags preselected) and Tags → Browse (a folder).
   const [tagsInitial, setTagsInitial] = useState<number[] | undefined>(undefined);
   const [browseJump, setBrowseJump] = useState<{ volumeId: number; path: string; nonce: number } | null>(null);
@@ -49,7 +56,7 @@ function MainLayout() {
     }
   });
 
-  const toggleSidebarCollapse = () => {
+  const toggleSidebarCollapse = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
       try {
@@ -57,11 +64,32 @@ function MainLayout() {
       } catch {}
       return next;
     });
-  };
+  }, []);
+
+  const handleLockAll = useCallback(async () => {
+    const res = await lockAllSecurity();
+    if (!res.catalogLocked) {
+      toast.success("Locked all secure folders.");
+    }
+  }, [toast]);
 
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Command Palette (Ctrl+K / Cmd+K) works even when an input is focused.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // Quick-Lock everything (Ctrl+Shift+L / Cmd+Shift+L) works anywhere.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        void handleLockAll();
+        return;
+      }
+
       const activeEl = document.activeElement;
       const isInput =
         activeEl &&
@@ -71,13 +99,17 @@ function MainLayout() {
           (activeEl as HTMLElement).isContentEditable);
 
       if (e.key === "Escape") {
+        if (paletteOpen) {
+          setPaletteOpen(false);
+          return;
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false);
         }
         return;
       }
 
-      if (isInput) return;
+      if (isInput || paletteOpen) return;
 
       if (e.key === "?" || (e.shiftKey && e.key === "/")) {
         e.preventDefault();
@@ -102,7 +134,7 @@ function MainLayout() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [shortcutsOpen, toggleTheme]);
+  }, [shortcutsOpen, paletteOpen, toggleTheme, toggleSidebarCollapse, handleLockAll]);
 
   const renderPageContent = () => {
     switch (page) {
@@ -168,11 +200,20 @@ function MainLayout() {
           currentPage={page}
           onSelectPage={setPage}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
           isCollapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapse}
         />
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-neutral-950">
-          {renderPageContent()}
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
+                Loading…
+              </div>
+            }
+          >
+            {renderPageContent()}
+          </Suspense>
         </main>
       </div>
 
@@ -180,6 +221,19 @@ function MainLayout() {
 
       {/* Persistent JobBar at bottom: hidden when progress is null */}
       <LiveJobBar />
+
+      {/* Command Palette (Ctrl+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        theme={theme}
+        onClose={() => setPaletteOpen(false)}
+        onSelectPage={setPage}
+        onLockAll={() => void handleLockAll()}
+        onToggleTheme={toggleTheme}
+        onToggleSidebar={toggleSidebarCollapse}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onPrepareUnplug={() => void prepareUnplug()}
+      />
 
       {/* Global Keyboard Shortcuts Modal */}
       <ShortcutsModal

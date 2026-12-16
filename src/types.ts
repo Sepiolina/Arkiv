@@ -296,6 +296,37 @@ export interface CatalogStatus {
   browserPreview?: boolean;
   /** Closed so its drive can be unplugged; reopen to continue. */
   closed?: boolean;
+  /** Offline TOTP 2-step verification is active on this encrypted catalog. */
+  totpEnabled?: boolean;
+  /** Number of unused single-use recovery codes remaining. */
+  recoveryCodesRemaining?: number;
+  /** Remaining brute-force cooldown seconds before another unlock attempt is allowed. */
+  lockoutRemainingSecs?: number;
+}
+
+// ==================== Offline TOTP 2FA & Authenticator ====================
+
+export interface TotpSetup {
+  secret: string;
+  uri: string;
+  issuer: string;
+  account: string;
+  digits: number;
+  period: number;
+}
+
+export interface TotpRecoveryResult {
+  recoveryCodes: string[];
+}
+
+export interface VaultTotpAccount {
+  id: string;
+  issuer: string;
+  account: string;
+  secret: string;
+  digits: number;
+  period: number;
+  added: number;
 }
 
 // ==================== Secure folders ====================
@@ -310,6 +341,12 @@ export interface VaultInfo {
   kdfMemoryMib: number;
   kdfPasses: number;
   usesKeyfile: boolean;
+  /** True when offline TOTP 2-step verification is enabled on this vault. */
+  usesTotp?: boolean;
+  /** Unused recovery codes left when `usesTotp` is true. */
+  recoveryCodesRemaining?: number;
+  /** Remaining brute-force cooldown seconds before another unlock attempt is allowed. */
+  lockoutRemainingSecs?: number;
   unlocked: boolean;
   entries: number;
   created: number;

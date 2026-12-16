@@ -62,6 +62,16 @@ describe("Secure folders page (browser preview)", () => {
     await user.click(within(unlock).getByRole("button", { name: /^Unlock$/ }));
     expect(await screen.findByRole("button", { name: /notes\.txt/ })).toBeInTheDocument();
 
+    // Built-in offline TOTP Authenticator tab inside the unlocked vault.
+    await user.click(screen.getByRole("tab", { name: /2FA Codes/ }));
+    await user.click(await screen.findByRole("button", { name: /Add 2FA account/ }));
+    fireEvent.change(screen.getByLabelText(/otpauth:\/\/totp/), {
+      target: { value: "otpauth://totp/GitHub:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save encrypted" }));
+    expect(await screen.findByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+
     // Locking everything (auto-lock, unplug) brings back the locked view.
     await lockAllVaults();
     window.dispatchEvent(new Event("arkiv-vaults-locked"));

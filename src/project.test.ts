@@ -21,7 +21,7 @@ describe("project consistency", () => {
     const v = JSON.parse(read("package.json")).version;
     const lock = read("Cargo.lock");
     for (const name of ["arkiv", "arkiv-core", "arkiv-cli"]) {
-      const m = new RegExp(`name = "${name}"\\nversion = "([^"]+)"`).exec(lock);
+      const m = new RegExp(`name = "${name}"\\r?\\nversion = "([^"]+)"`).exec(lock);
       expect(m?.[1], name).toBe(v);
     }
   });

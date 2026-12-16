@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer, useRef, useState } from "react";
+import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ExternalLink, Folder } from "lucide-react";
 import { openFile, revealFile } from "../api";
@@ -37,6 +37,12 @@ export const FileGrid: React.FC<FileGridProps> = ({
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
+  const tagById = useMemo(() => {
+    const m = new Map<number, Tag>();
+    for (const t of tags) m.set(t.id, t);
+    return m;
+  }, [tags]);
+
   // Re-render when the shared thumbnail cache receives new images.
   const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
   useEffect(() => subscribeThumbs(bumpThumbs), []);
@@ -252,7 +258,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
                         {file.tagIds && file.tagIds.length > 0 && tags.length > 0 && (
                           <div className="flex items-center gap-0.5 shrink-0">
                             {file.tagIds.slice(0, 3).map((tid) => {
-                              const t = tags.find((tag) => tag.id === tid);
+                              const t = tagById.get(tid);
                               if (!t) return null;
                               return (
                                 <span

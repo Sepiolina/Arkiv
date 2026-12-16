@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -106,6 +106,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const [scanMenuOpen, setScanMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [quickFilter, setQuickFilter] = useState<string>("");
+  const deferredQuickFilter = useDeferredValue(quickFilter);
 
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [sortKey, setSortKey] = useState<SortKey>("name");
@@ -243,11 +244,11 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     listTags().then(setTags).catch(() => {});
   });
 
-  // Current filtered file list (respects quick filter and multi-tag filtering)
+  // Current filtered file list (respects deferred quick filter and multi-tag filtering)
   const displayedFiles = useMemo(() => {
     let result = files;
-    if (quickFilter.trim()) {
-      const q = quickFilter.trim().toLowerCase();
+    if (deferredQuickFilter.trim()) {
+      const q = deferredQuickFilter.trim().toLowerCase();
       result = result.filter((f) => f.name.toLowerCase().includes(q));
     }
     if (filterTagIds.length > 0) {
@@ -287,7 +288,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       return cmp * dir;
     });
     return sorted;
-  }, [files, quickFilter, filterTagIds, filterTagMode, sortKey, sortOrder]);
+  }, [files, deferredQuickFilter, filterTagIds, filterTagMode, sortKey, sortOrder]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {

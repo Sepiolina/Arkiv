@@ -7,6 +7,10 @@ vi.mock("../api", () => ({
   getCatalogStatus: vi.fn(),
   setCatalogPassphrase: vi.fn(),
   lockCatalog: vi.fn(),
+  beginCatalogTotp: vi.fn(),
+  enableCatalogTotp: vi.fn(),
+  disableCatalogTotp: vi.fn(),
+  regenerateCatalogRecoveryCodes: vi.fn(),
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
@@ -127,5 +131,13 @@ describe("CatalogSecurityPanel", () => {
     render(<CatalogSecurityPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Lock now" }));
     await waitFor(() => expect(lockCatalog).toHaveBeenCalled());
+  });
+
+  it("shows offline 2FA controls and auto-lock preferences when encrypted", async () => {
+    getStatus.mockResolvedValue(status({ encrypted: true, totpEnabled: true, recoveryCodesRemaining: 6 }));
+    render(<CatalogSecurityPanel />);
+    expect(await screen.findByText(/Active · 6 recovery codes left/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable 2FA" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Catalog auto-lock timeout")).toBeInTheDocument();
   });
 });
