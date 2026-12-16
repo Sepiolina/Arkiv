@@ -35,6 +35,9 @@
 .PARAMETER CleanTarget
     Run `cargo clean --release` before compiling.
 
+.PARAMETER PackageOnly
+    Skip compiling and package existing release binaries already present in target/release/.
+
 .EXAMPLE
     .\scripts\release-exe.ps1
 
@@ -59,11 +62,14 @@ param(
 
     [switch]$InstallDeps,
 
-    [switch]$CleanTarget
+    [switch]$CleanTarget,
+
+    [switch]$PackageOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -227,64 +233,80 @@ try {
     }
     Write-Ok "All 5 manifests match version $ReleaseVersion"
 
-    # 3. Node dependencies
-    $nodeModulesDir = Join-Path $RepoRoot "node_modules"
-    if ($InstallDeps -or -not (Test-Path $nodeModulesDir)) {
-        Write-Step "Installing frontend dependencies"
-        if (Test-Path (Join-Path $RepoRoot "package-lock.json")) {
-            Invoke-Checked $npmPath @("ci")
-        } else {
-            Invoke-Checked $npmPath @("install")
-        }
-    }
-
-    # 4. Verification tests
-    if (-not $SkipTests) {
-        Write-Step "Running lint and unit tests"
-        Invoke-Checked $npmPath @("run", "lint")
-        Invoke-Checked $npmPath @("test")
-        Invoke-Checked $cargoPath @("test", "-p", "arkiv-core", "-p", "arkiv-cli")
-        Write-Ok "All lint and unit tests passed"
-    } else {
-        Write-WarnLine "Skipping lint and tests (-SkipTests)"
-    }
-
-    # 5. Optional clean
-    if ($CleanTarget) {
-        Write-Step "Cleaning previous release Cargo artifacts"
-        Invoke-Checked $cargoPath @("clean", "--release")
-    }
-
-    # 6. Build Tauri desktop .exe and installers
-    Write-Step "Building Arkiv desktop release (bundles: $Bundles)"
-    $tauriArgs = @("tauri", "build", "--ci")
-    switch ($Bundles) {
-        "all"  { }
-        "nsis" { $tauriArgs += @("--bundles", "nsis") }
-        "msi"  { $tauriArgs += @("--bundles", "msi") }
-        "none" { $tauriArgs += @("--no-bundle") }
-    }
-    Invoke-Checked $npxPath $tauriArgs
-
     $TargetReleaseDir = Join-Path (Join-Path $RepoRoot "target") "release"
     $GuiExe = Join-Path $TargetReleaseDir "arkiv.exe"
-    if (-not (Test-Path $GuiExe)) {
-        throw "Expected desktop executable not found at $GuiExe"
-    }
-    Write-Ok "Built desktop executable: $GuiExe"
-
-    # 7. Build CLI .exe
     $CliExe = $null
-    if (-not $SkipCli) {
-        Write-Step "Building arkiv-cli release executable"
-        Invoke-Checked $cargoPath @("build", "--release", "-p", "arkiv-cli")
-        $CliExe = Join-Path $TargetReleaseDir "arkiv-cli.exe"
-        if (-not (Test-Path $CliExe)) {
-            throw "Expected CLI executable not found at $CliExe"
+
+    if (-not $PackageOnly) {
+        # 3. Node dependencies
+        $nodeModulesDir = Join-Path $RepoRoot "node_modules"
+        if ($InstallDeps -or -not (Test-Path $nodeModulesDir)) {
+            Write-Step "Installing frontend dependencies"
+            if (Test-Path (Join-Path $RepoRoot "package-lock.json")) {
+                Invoke-Checked $npmPath @("ci")
+            } else {
+                Invoke-Checked $npmPath @("install")
+            }
         }
-        Write-Ok "Built CLI executable: $CliExe"
+
+        # 4. Verification tests
+        if (-not $SkipTests) {
+            Write-Step "Running lint and unit tests"
+            Invoke-Checked $npmPath @("run", "lint")
+            Invoke-Checked $npmPath @("test")
+            Invoke-Checked $cargoPath @("test", "-p", "arkiv-core", "-p", "arkiv-cli")
+            Write-Ok "All lint and unit tests passed"
+        } else {
+            Write-WarnLine "Skipping lint and tests (-SkipTests)"
+        }
+
+        # 5. Optional clean
+        if ($CleanTarget) {
+            Write-Step "Cleaning previous release Cargo artifacts"
+            Invoke-Checked $cargoPath @("clean", "--release")
+        }
+
+        # 6. Build Tauri desktop .exe and installers
+        Write-Step "Building Arkiv desktop release (bundles: $Bundles)"
+        $tauriArgs = @("tauri", "build", "--ci")
+        switch ($Bundles) {
+            "all"  { }
+            "nsis" { $tauriArgs += @("--bundles", "nsis") }
+            "msi"  { $tauriArgs += @("--bundles", "msi") }
+            "none" { $tauriArgs += @("--no-bundle") }
+        }
+        Invoke-Checked $npxPath $tauriArgs
+
+        if (-not (Test-Path $GuiExe)) {
+            throw "Expected desktop executable not found at $GuiExe"
+        }
+        Write-Ok "Built desktop executable: $GuiExe"
+
+        # 7. Build CLI .exe
+        if (-not $SkipCli) {
+            Write-Step "Building arkiv-cli release executable"
+            Invoke-Checked $cargoPath @("build", "--release", "-p", "arkiv-cli")
+            $CliExe = Join-Path $TargetReleaseDir "arkiv-cli.exe"
+            if (-not (Test-Path $CliExe)) {
+                throw "Expected CLI executable not found at $CliExe"
+            }
+            Write-Ok "Built CLI executable: $CliExe"
+        } else {
+            Write-WarnLine "Skipping arkiv-cli.exe build (-SkipCli)"
+        }
     } else {
-        Write-WarnLine "Skipping arkiv-cli.exe build (-SkipCli)"
+        Write-WarnLine "Packaging existing binaries from $TargetReleaseDir (-PackageOnly)"
+        if (-not (Test-Path $GuiExe)) {
+            throw "Expected desktop executable not found at $GuiExe. Build first or omit -PackageOnly."
+        }
+        if (-not $SkipCli) {
+            $candidateCli = Join-Path $TargetReleaseDir "arkiv-cli.exe"
+            if (Test-Path $candidateCli) {
+                $CliExe = $candidateCli
+            } else {
+                Write-WarnLine "arkiv-cli.exe not found in $TargetReleaseDir; skipping CLI artifact."
+            }
+        }
     }
 
     # 8. Stage and package release artifacts
@@ -355,7 +377,16 @@ try {
         }
 
         $PortableZip = Join-Path $OutputDir "Arkiv_${ReleaseVersion}_x64-portable.zip"
-        Compress-Archive -Path $PortableRoot -DestinationPath $PortableZip -CompressionLevel Optimal -Force
+        if (Test-Path $PortableZip) {
+            Remove-Item -Path $PortableZip -Force
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $PortableStage,
+            $PortableZip,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+        )
         $Artifacts.Add($PortableZip)
     } finally {
         if (Test-Path $PortableStage) {
