@@ -17,46 +17,80 @@ import {
   ChevronsUpDown,
   Copy,
   ExternalLink,
+  EyeOff,
+  Flame,
   Folder,
+  FolderInput,
+  FolderTree,
+  HardDrive,
   Info,
   Loader2,
+  MoreHorizontal,
+  PanelRight,
   RefreshCw,
   Search,
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import {
   cancelDuplicates,
   errorMessage,
   getDuplicates,
+  listDrives,
+  listTags,
+  moveFiles,
   openFile,
   revealFile,
+  shredFiles,
+  tagFiles,
   trashFiles,
 } from "../api";
-import { Confirm } from "../components/Confirm";
+import { DuplicatesFoldersPanel } from "../components/DuplicatesFoldersPanel";
+import { DuplicatesInspector } from "../components/DuplicatesInspector";
+import { DuplicatesReviewModal } from "../components/DuplicatesReviewModal";
 import { Empty } from "../components/Empty";
+import { ErrorState } from "../components/ErrorState";
 import { FileDetailModal } from "../components/FileDetailModal";
+import { MoveModal } from "../components/MoveModal";
+import { ShredDialog, describeShred } from "../components/ShredDialog";
+import { Skeleton } from "../components/Skeleton";
 import {
   GroupSort,
   KeepStrategy,
+  LocationFilter,
+  TriageFilter,
   buildGroupSearchText,
+  classifyGroupLocation,
   computeDuplicateFolders,
+  computeFolderCleanupStats,
+  computePathHighlights,
+  computeStrategyStats,
+  computeVolumeSummaries,
+  findTagTransferCandidates,
   folderOf,
+  isCopyLikeName,
+  isFolderMatch,
   pickKeeper,
   pruneTrashedFromGroups,
   selectByStrategy,
   selectInFolder,
+  selectInVolume,
   selectKeepOnly,
+  selectPreferFolder,
+  selectPreferVolume,
 } from "../duplicatesUtils";
-import { formatBytes, formatDate, getKindIcon } from "../format";
+import { formatBytes, formatDate, formatEta, getKindIcon } from "../format";
 import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
-import type { DupGroup, DupProgress, FileRow, Kind } from "../types";
+import type { DriveInfo, DupGroup, DupProgress, FileRow, Kind, Tag } from "../types";
 
 const MAX_COLLAPSED_COPIES = 5;
 const EXPAND_THRESHOLD = 6;
+const IGNORED_STORAGE_KEY = "arkiv_dup_ignored_hashes";
+const MAX_SELECTION_UNDO = 15;
 
 const KIND_LABELS: Record<Kind, string> = {
   image: "Images",
@@ -80,12 +114,57 @@ const KIND_BADGE_STYLE: Record<Kind, string> = {
   other: "bg-neutral-800 border-neutral-700 text-neutral-400",
 };
 
+const KIND_BAR_COLOR: Record<Kind, string> = {
+  image: "bg-blue-500",
+  video: "bg-purple-500",
+  audio: "bg-amber-500",
+  pdf: "bg-red-500",
+  doc: "bg-neutral-400",
+  archive: "bg-orange-500",
+  code: "bg-emerald-500",
+  other: "bg-neutral-600",
+};
+
 const STRATEGY_ITEMS: { id: KeepStrategy; label: string; hint: string }[] = [
   { id: "oldest", label: "Keep oldest", hint: "Select newer copies for removal" },
   { id: "newest", label: "Keep newest", hint: "Select older copies for removal" },
+  { id: "cleanName", label: "Keep cleanest name", hint: "Avoid keeping (1), Copy, or duplicate suffixes" },
+  { id: "mostTagged", label: "Keep most tagged", hint: "Preserve copies you tagged in Arkiv" },
   { id: "shortestPath", label: "Keep shortest path", hint: "Keep top-level / shorter folder paths" },
   { id: "longestPath", label: "Keep deepest folder", hint: "Keep organized / nested copies" },
 ];
+
+const MIN_SIZE_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: "Any size" },
+  { value: 1024 * 1024, label: "≥ 1 MB" },
+  { value: 10 * 1024 * 1024, label: "≥ 10 MB" },
+  { value: 100 * 1024 * 1024, label: "≥ 100 MB" },
+];
+
+const SCAN_STEPS: { id: DupProgress["phase"]; label: string }[] = [
+  { id: "scanning", label: "Sizes" },
+  { id: "fingerprinting", label: "Fingerprints" },
+  { id: "hashing", label: "Full hash" },
+  { id: "finalizing", label: "Group" },
+];
+
+const stepRank = (phase: DupProgress["phase"]): number => {
+  switch (phase) {
+    case "scanning":
+    case "metadata":
+      return 0;
+    case "fingerprinting":
+      return 1;
+    case "hashing":
+      return 2;
+    case "finalizing":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return 0;
+  }
+};
 
 /** Browser preview can't read file contents, so its groups only share a size. */
 const isSizeOnly = (g: DupGroup) => g.hash.startsWith("size-");
@@ -114,18 +193,45 @@ const phaseLabel = (phase: DupProgress["phase"]): string => {
   }
 };
 
+const loadIgnoredHashes = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(IGNORED_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((x) => typeof x === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const saveIgnoredHashes = (hashes: Set<string>) => {
+  try {
+    localStorage.setItem(IGNORED_STORAGE_KEY, JSON.stringify(Array.from(hashes)));
+  } catch {
+    /* ignore storage errors */
+  }
+};
+
 interface GroupCardProps {
   group: DupGroup;
   selected: Set<number>;
   collapsed: boolean;
   expandedAllCopies: boolean;
+  focused: boolean;
+  ignored: boolean;
   thumbUrl: string | null | undefined;
+  thumbLoading: boolean;
+  driveById: Map<number, DriveInfo>;
+  tagById: Map<number, Tag>;
+  multiDrive: boolean;
   onToggleFile: (group: DupGroup, fileId: number) => void;
   onKeepOnly: (group: DupGroup, fileId: number) => void;
   onKeepOldestInGroup: (group: DupGroup) => void;
   onClearGroup: (group: DupGroup) => void;
   onToggleCollapse: (hash: string) => void;
   onExpandCopies: (hash: string) => void;
+  onToggleIgnore: (hash: string) => void;
+  onFocusGroup: (hash: string, openInspector?: boolean) => void;
   onInspect: (file: FileRow) => void;
 }
 
@@ -135,13 +241,21 @@ const GroupCard = memo(
     selected,
     collapsed,
     expandedAllCopies,
+    focused,
+    ignored,
     thumbUrl,
+    thumbLoading,
+    driveById,
+    tagById,
+    multiDrive,
     onToggleFile,
     onKeepOnly,
     onKeepOldestInGroup,
     onClearGroup,
     onToggleCollapse,
     onExpandCopies,
+    onToggleIgnore,
+    onFocusGroup,
     onInspect,
   }: GroupCardProps) {
     const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
@@ -150,6 +264,7 @@ const GroupCard = memo(
     const primaryFile = group.files[0];
     const title = primaryFile?.name || "Duplicate file";
     const distinctNames = useMemo(() => new Set(group.files.map((f) => f.name)).size, [group.files]);
+    const pathHighlights = useMemo(() => computePathHighlights(group.files), [group.files]);
 
     const { oldestId, newestId } = useMemo(() => {
       if (group.files.length < 2) return { oldestId: null, newestId: null };
@@ -170,14 +285,18 @@ const GroupCard = memo(
 
     return (
       <div
+        data-dup-group={group.hash}
         className={`bg-neutral-900/70 border rounded-xl overflow-hidden transition-colors ${
-          checkedCount > 0
+          focused
+            ? "border-emerald-500/80 ring-1 ring-emerald-500/35"
+            : checkedCount > 0
             ? "border-red-900/60 shadow-xs"
             : "border-neutral-800 hover:border-neutral-700/90"
         }`}
       >
         {/* Group Header */}
         <div
+          onClick={() => onFocusGroup(group.hash, false)}
           className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5 bg-neutral-900/90 ${
             collapsed ? "" : "border-b border-neutral-800/80"
           }`}
@@ -185,7 +304,10 @@ const GroupCard = memo(
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => onToggleCollapse(group.hash)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleCollapse(group.hash);
+              }}
               aria-label={collapsed ? `Expand ${title}` : `Collapse ${title}`}
               aria-expanded={!collapsed}
               className="p-1 rounded-md text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 transition-colors shrink-0 cursor-pointer"
@@ -200,22 +322,31 @@ const GroupCard = memo(
             {thumbUrl ? (
               <button
                 type="button"
-                onClick={() => primaryFile && onInspect(primaryFile)}
-                title="Inspect file details"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFocusGroup(group.hash, true);
+                }}
+                title="Preview duplicate set"
                 className="w-10 h-10 rounded-lg overflow-hidden border border-neutral-700/80 bg-neutral-950 shrink-0 cursor-pointer hover:border-emerald-500/60 transition-colors"
               >
                 <img
                   src={thumbUrl}
                   alt={title}
                   loading="lazy"
-                  className="w-full h-full object-cover"
+                  decoding="async"
+                  className="thumb-in w-full h-full object-cover"
                 />
               </button>
+            ) : thumbLoading ? (
+              <Skeleton className="w-10 h-10 rounded-lg shrink-0" />
             ) : (
               <button
                 type="button"
-                onClick={() => primaryFile && onInspect(primaryFile)}
-                title="Inspect file details"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFocusGroup(group.hash, true);
+                }}
+                title="Preview duplicate set"
                 className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 transition-all ${KIND_BADGE_STYLE[kind]}`}
               >
                 <GroupIcon className="w-4 h-4" />
@@ -230,6 +361,11 @@ const GroupCard = memo(
                 {checkedCount > 0 && (
                   <span className="shrink-0 px-1.5 py-px rounded-full bg-red-950/70 border border-red-800/70 text-[10px] font-medium text-red-300 tabular-nums">
                     {checkedCount}/{group.files.length} selected
+                  </span>
+                )}
+                {ignored && (
+                  <span className="shrink-0 px-1.5 py-px rounded-full bg-amber-950/70 border border-amber-800/70 text-[10px] font-medium text-amber-300">
+                    Ignored
                   </span>
                 )}
               </div>
@@ -251,7 +387,7 @@ const GroupCard = memo(
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
             <span className="px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-800/70 text-[11px] font-semibold text-emerald-300 tabular-nums">
               Save {formatBytes(group.wasted)}
             </span>
@@ -273,6 +409,32 @@ const GroupCard = memo(
                 Keep oldest
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onFocusGroup(group.hash, true)}
+              title="Open preview panel for this set"
+              aria-label={`Preview set ${title}`}
+              className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                focused
+                  ? "bg-emerald-950/60 border-emerald-700 text-emerald-300"
+                  : "border-transparent text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800"
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleIgnore(group.hash)}
+              title={ignored ? "Restore from ignored sets" : "Keep all copies and hide this set"}
+              aria-label={ignored ? `Restore ignored set ${title}` : `Ignore set ${title}`}
+              className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                ignored
+                  ? "bg-amber-950/60 border-amber-800 text-amber-300"
+                  : "border-transparent text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -286,20 +448,29 @@ const GroupCard = memo(
               const fullPath = file.absPath || file.relPath;
               const isOldest = file.id === oldestId;
               const isNewest = file.id === newestId;
+              const copyName = isCopyLikeName(file.name);
+              const hl = pathHighlights.get(file.id);
+              const drive = multiDrive ? driveById.get(file.volumeId) : undefined;
+              const fileTags = (file.tagIds || [])
+                .map((tid) => tagById.get(tid))
+                .filter((t): t is Tag => !!t);
 
               return (
                 <div
                   key={file.id}
-                  onClick={() => !isLastUnchecked && onToggleFile(group, file.id)}
+                  onClick={() => {
+                    onFocusGroup(group.hash, false);
+                    if (!isLastUnchecked && !file.offline) onToggleFile(group, file.id);
+                  }}
                   className={`group/row relative flex items-center gap-2.5 py-2 pl-3 pr-2.5 transition-colors ${
-                    isLastUnchecked ? "cursor-default" : "cursor-pointer"
+                    isLastUnchecked || file.offline ? "cursor-default" : "cursor-pointer"
                   } ${
                     isChecked
                       ? "bg-red-950/30 text-red-100"
                       : isLastUnchecked
                       ? "bg-emerald-950/20"
                       : "hover:bg-neutral-800/50"
-                  }`}
+                  } ${file.offline ? "opacity-65" : ""}`}
                 >
                   {/* Status accent bar */}
                   <span
@@ -316,12 +487,14 @@ const GroupCard = memo(
                   <input
                     type="checkbox"
                     checked={isChecked}
-                    disabled={isLastUnchecked}
+                    disabled={isLastUnchecked || file.offline}
                     aria-label={`Select ${file.name} in ${folderOf(file)} for removal`}
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => onToggleFile(group, file.id)}
                     title={
-                      isLastUnchecked
+                      file.offline
+                        ? "Drive is offline — plug it in to remove this copy"
+                        : isLastUnchecked
                         ? "At least one copy must be kept"
                         : "Select this copy for removal"
                     }
@@ -339,7 +512,7 @@ const GroupCard = memo(
                   />
 
                   <div className="min-w-0 flex-1" title={fullPath}>
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span
                         className={`truncate font-sans text-xs font-medium ${
                           isChecked ? "text-red-200 line-through decoration-red-400/50" : "text-neutral-200"
@@ -367,9 +540,55 @@ const GroupCard = memo(
                           Newest
                         </span>
                       )}
+                      {copyName && (
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/50 border border-amber-800/60 text-[10px] text-amber-300">
+                          Copy name
+                        </span>
+                      )}
+                      {file.offline && (
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                          Offline
+                        </span>
+                      )}
+                      {fileTags.slice(0, 2).map((t) => (
+                        <span
+                          key={t.id}
+                          className="hidden sm:inline-flex items-center gap-1 shrink-0 px-1.5 py-px rounded-full bg-neutral-900 border border-neutral-700/80 text-[10px] text-neutral-300 max-w-[90px]"
+                          title={`${t.category ? `${t.category} / ` : ""}${t.name}`}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: t.color || "#10b981" }}
+                          />
+                          <span className="truncate">{t.name}</span>
+                        </span>
+                      ))}
+                      {fileTags.length > 2 && (
+                        <span className="hidden sm:inline shrink-0 text-[10px] font-mono text-neutral-500">
+                          +{fileTags.length - 2}
+                        </span>
+                      )}
                     </div>
-                    <div className="truncate text-[11px] font-mono text-neutral-500 mt-0.5">
-                      {folderOf(file)}
+                    <div className="flex items-center gap-1.5 truncate text-[11px] font-mono text-neutral-500 mt-0.5">
+                      {multiDrive && (
+                        <span className="inline-flex items-center gap-0.5 px-1 py-px rounded bg-neutral-800/80 border border-neutral-700/70 text-[10px] font-sans text-neutral-300 shrink-0">
+                          <HardDrive className="w-2.5 h-2.5 text-neutral-400" />
+                          {drive?.label || `Drive #${file.volumeId}`}
+                        </span>
+                      )}
+                      <span className="truncate">
+                        {hl ? (
+                          <>
+                            <span>{hl.prefix}</span>
+                            {hl.diff && (
+                              <span className="text-neutral-300 font-medium">{hl.diff}</span>
+                            )}
+                            <span>{hl.suffix}</span>
+                          </>
+                        ) : (
+                          folderOf(file)
+                        )}
+                      </span>
                     </div>
                   </div>
 
@@ -408,8 +627,9 @@ const GroupCard = memo(
                       type="button"
                       title="Open file"
                       aria-label={`Open ${file.name}`}
+                      disabled={file.offline}
                       onClick={() => openFile(file.id)}
-                      className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </button>
@@ -417,8 +637,9 @@ const GroupCard = memo(
                       type="button"
                       title="Show in folder"
                       aria-label={`Show ${file.name} in folder`}
+                      disabled={file.offline}
                       onClick={() => revealFile(file.id)}
-                      className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       <Folder className="w-3.5 h-3.5" />
                     </button>
@@ -446,13 +667,21 @@ const GroupCard = memo(
     prev.group === next.group &&
     prev.collapsed === next.collapsed &&
     prev.expandedAllCopies === next.expandedAllCopies &&
+    prev.focused === next.focused &&
+    prev.ignored === next.ignored &&
     prev.thumbUrl === next.thumbUrl &&
+    prev.thumbLoading === next.thumbLoading &&
+    prev.driveById === next.driveById &&
+    prev.tagById === next.tagById &&
+    prev.multiDrive === next.multiDrive &&
     prev.onToggleFile === next.onToggleFile &&
     prev.onKeepOnly === next.onKeepOnly &&
     prev.onKeepOldestInGroup === next.onKeepOldestInGroup &&
     prev.onClearGroup === next.onClearGroup &&
     prev.onToggleCollapse === next.onToggleCollapse &&
     prev.onExpandCopies === next.onExpandCopies &&
+    prev.onToggleIgnore === next.onToggleIgnore &&
+    prev.onFocusGroup === next.onFocusGroup &&
     prev.onInspect === next.onInspect &&
     prev.group.files.every((f) => prev.selected.has(f.id) === next.selected.has(f.id))
 );
@@ -461,6 +690,8 @@ export const Duplicates: React.FC = () => {
   const toast = useToast();
 
   const [groups, setGroups] = useState<DupGroup[]>([]);
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<DupProgress | null>(null);
   const [cancelled, setCancelled] = useState(false);
@@ -469,32 +700,87 @@ export const Duplicates: React.FC = () => {
   const [isTrashing, setIsTrashing] = useState(false);
 
   const [selectedFileIds, setSelectedFileIds] = useState<Set<number>>(new Set());
-  const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
+  const [selectionUndoStack, setSelectionUndoStack] = useState<Set<number>[]>([]);
+  const [ignoredHashes, setIgnoredHashes] = useState<Set<string>>(() => loadIgnoredHashes());
+
+  const [reviewTrashOpen, setReviewTrashOpen] = useState(false);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [shredOpen, setShredOpen] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [detailFile, setDetailFile] = useState<FileRow | null>(null);
 
   const [filter, setFilter] = useState("");
   const deferredFilter = useDeferredValue(filter);
   const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
+  const [triageFilter, setTriageFilter] = useState<TriageFilter>("all");
+  const [locationFilter, setLocationFilter] = useState<LocationFilter>("all");
+  const [minSize, setMinSize] = useState<number>(0);
+  const [folderFilter, setFolderFilter] = useState<string | null>(null);
+  const [includeSubfolders, setIncludeSubfolders] = useState(true);
   const [sortBy, setSortBy] = useState<GroupSort>("wasted");
 
   const [collapsedHashes, setCollapsedHashes] = useState<Set<string>>(new Set());
   const [expandedCopyHashes, setExpandedCopyHashes] = useState<Set<string>>(new Set());
 
+  const [foldersPanelOpen, setFoldersPanelOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [focusedHash, setFocusedHash] = useState<string | null>(null);
+
   const [smartMenuOpen, setSmartMenuOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const smartMenuRef = useRef<HTMLDivElement>(null);
+  const moreActionsRef = useRef<HTMLDivElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
   const scanTokenRef = useRef(0);
   const suppressNextReloadRef = useRef(false);
+  const progressSampleRef = useRef<{
+    phase: DupProgress["phase"];
+    t: number;
+    done: number;
+    bytesDone: number;
+  } | null>(null);
 
   // Re-render when shared thumbnail cache delivers loaded previews.
   const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
   useEffect(() => subscribeThumbs(bumpThumbs), []);
+
+  const driveById = useMemo(() => {
+    const m = new Map<number, DriveInfo>();
+    for (const d of drives) m.set(d.id, d);
+    return m;
+  }, [drives]);
+
+  const tagById = useMemo(() => {
+    const m = new Map<number, Tag>();
+    for (const t of tags) m.set(t.id, t);
+    return m;
+  }, [tags]);
+
+  const commitSelection = useCallback((updater: (prev: Set<number>) => Set<number>, recordUndo = false) => {
+    setSelectedFileIds((prev) => {
+      const next = updater(prev);
+      if (recordUndo && next !== prev) {
+        setSelectionUndoStack((stack) => [...stack.slice(-(MAX_SELECTION_UNDO - 1)), prev]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndoSelection = useCallback(() => {
+    setSelectionUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const last = stack[stack.length - 1];
+      setSelectedFileIds(last);
+      return stack.slice(0, -1);
+    });
+  }, []);
 
   const fetchDuplicates = useCallback(async () => {
     const token = ++scanTokenRef.current;
     setLoading(true);
     setCancelled(false);
     setErrorMsg(null);
+    progressSampleRef.current = { phase: "scanning", t: Date.now(), done: 0, bytesDone: 0 };
     setProgress({
       phase: "scanning",
       done: 0,
@@ -503,9 +789,31 @@ export const Duplicates: React.FC = () => {
       bytesTotal: 0,
       cachedCount: 0,
     });
+
+    // Refresh drives and tags in parallel without blocking duplicates results.
+    void Promise.all([
+      listDrives().catch(() => [] as DriveInfo[]),
+      listTags().catch(() => [] as Tag[]),
+    ]).then(([d, t]) => {
+      if (scanTokenRef.current === token) {
+        setDrives(d);
+        setTags(t);
+      }
+    });
+
     try {
       const res = await getDuplicates(null, (p) => {
-        if (scanTokenRef.current === token) setProgress(p);
+        if (scanTokenRef.current !== token) return;
+        const sample = progressSampleRef.current;
+        if (!sample || sample.phase !== p.phase) {
+          progressSampleRef.current = {
+            phase: p.phase,
+            t: Date.now(),
+            done: p.done,
+            bytesDone: p.bytesDone,
+          };
+        }
+        setProgress(p);
       });
       if (scanTokenRef.current !== token) return;
       if (res.cancelled) {
@@ -529,6 +837,7 @@ export const Duplicates: React.FC = () => {
       if (scanTokenRef.current === token) {
         setLoading(false);
         setProgress(null);
+        progressSampleRef.current = null;
       }
     }
   }, []);
@@ -550,16 +859,22 @@ export const Duplicates: React.FC = () => {
     void fetchDuplicates();
   });
 
-  // Close Smart Select dropdown on click outside or Escape.
+  // Close Smart Select & More Actions dropdowns on click outside or Escape.
   useEffect(() => {
-    if (!smartMenuOpen) return;
+    if (!smartMenuOpen && !moreActionsOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (smartMenuRef.current && !smartMenuRef.current.contains(e.target as Node)) {
+      if (smartMenuOpen && smartMenuRef.current && !smartMenuRef.current.contains(e.target as Node)) {
         setSmartMenuOpen(false);
+      }
+      if (moreActionsOpen && moreActionsRef.current && !moreActionsRef.current.contains(e.target as Node)) {
+        setMoreActionsOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSmartMenuOpen(false);
+      if (e.key === "Escape") {
+        setSmartMenuOpen(false);
+        setMoreActionsOpen(false);
+      }
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -567,10 +882,12 @@ export const Duplicates: React.FC = () => {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [smartMenuOpen]);
+  }, [smartMenuOpen, moreActionsOpen]);
 
-  // Precompute lookup maps and summary metrics once per groups change.
+  // Precompute lookup maps and summary metrics once per groups/ignored change.
   const {
+    activeGroups,
+    ignoredGroupsCount,
     searchIndex,
     fileById,
     groupHashByFileId,
@@ -579,35 +896,52 @@ export const Duplicates: React.FC = () => {
     totalExtraCopies,
     kindCounts,
     topFolders,
+    volumeSummaries,
+    multiDrive,
+    hasAnyTaggedCopy,
   } = useMemo(() => {
     const sIdx = new Map<string, string>();
     const fMap = new Map<number, FileRow>();
     const gMap = new Map<number, string>();
     const kCounts = new Map<Kind, { count: number; wasted: number }>();
+    const active: DupGroup[] = [];
+    let ignoredCount = 0;
     let wasted = 0;
     let extra = 0;
     let sizeOnly = false;
+    let anyTagged = false;
 
     for (const g of groups) {
       sIdx.set(g.hash, buildGroupSearchText(g));
+      if (isSizeOnly(g)) sizeOnly = true;
+      for (const f of g.files) {
+        fMap.set(f.id, f);
+        gMap.set(f.id, g.hash);
+        if (f.tagIds && f.tagIds.length > 0) anyTagged = true;
+      }
+
+      if (ignoredHashes.has(g.hash)) {
+        ignoredCount++;
+        continue;
+      }
+
+      active.push(g);
       wasted += g.wasted;
       extra += Math.max(0, g.count - 1);
-      if (isSizeOnly(g)) sizeOnly = true;
       const k = groupKind(g);
       const cur = kCounts.get(k) || { count: 0, wasted: 0 };
       cur.count += 1;
       cur.wasted += g.wasted;
       kCounts.set(k, cur);
-      for (const f of g.files) {
-        fMap.set(f.id, f);
-        gMap.set(f.id, g.hash);
-      }
     }
 
     const sortedKinds = Array.from(kCounts.entries()).sort((a, b) => b[1].wasted - a[1].wasted);
-    const folders = computeDuplicateFolders(groups).slice(0, 6);
+    const folders = computeDuplicateFolders(active).slice(0, 6);
+    const volumes = computeVolumeSummaries(active);
 
     return {
+      activeGroups: active,
+      ignoredGroupsCount: ignoredCount,
       searchIndex: sIdx,
       fileById: fMap,
       groupHashByFileId: gMap,
@@ -616,23 +950,68 @@ export const Duplicates: React.FC = () => {
       totalExtraCopies: extra,
       kindCounts: sortedKinds,
       topFolders: folders,
+      volumeSummaries: volumes,
+      multiDrive: volumes.length > 1,
+      hasAnyTaggedCopy: anyTagged,
     };
-  }, [groups]);
+  }, [groups, ignoredHashes]);
 
-  // Reset kind filter if that kind disappears after pruning/rescan.
+  const folderCleanupStats = useMemo(
+    () => (foldersPanelOpen ? computeFolderCleanupStats(activeGroups, includeSubfolders) : []),
+    [foldersPanelOpen, activeGroups, includeSubfolders]
+  );
+
+  // Triage counts across active groups.
+  const { selectedSetsCount, undecidedSetsCount } = useMemo(() => {
+    let sel = 0;
+    for (const g of activeGroups) {
+      if (g.files.some((f) => selectedFileIds.has(f.id))) sel++;
+    }
+    return {
+      selectedSetsCount: sel,
+      undecidedSetsCount: activeGroups.length - sel,
+    };
+  }, [activeGroups, selectedFileIds]);
+
+  // Reset kind/triage filters if they become empty.
   useEffect(() => {
     if (kindFilter !== "all" && !kindCounts.some(([k]) => k === kindFilter)) {
       setKindFilter("all");
     }
   }, [kindFilter, kindCounts]);
 
+  useEffect(() => {
+    if (triageFilter === "ignored" && ignoredGroupsCount === 0) {
+      setTriageFilter("all");
+    }
+  }, [triageFilter, ignoredGroupsCount]);
+
   const visibleGroups = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase();
-    const list = groups.filter((g) => {
+    const base = triageFilter === "ignored"
+      ? groups.filter((g) => ignoredHashes.has(g.hash))
+      : activeGroups;
+
+    const list = base.filter((g) => {
       if (kindFilter !== "all" && groupKind(g) !== kindFilter) return false;
+      if (minSize > 0 && g.size < minSize) return false;
+      if (locationFilter !== "all" && classifyGroupLocation(g) !== locationFilter) return false;
+      if (
+        folderFilter &&
+        !g.files.some((f) => isFolderMatch(folderOf(f), folderFilter, includeSubfolders))
+      ) {
+        return false;
+      }
+      if (triageFilter === "selected" && !g.files.some((f) => selectedFileIds.has(f.id))) {
+        return false;
+      }
+      if (triageFilter === "undecided" && g.files.some((f) => selectedFileIds.has(f.id))) {
+        return false;
+      }
       if (q && !(searchIndex.get(g.hash) || "").includes(q)) return false;
       return true;
     });
+
     list.sort((a, b) => {
       if (sortBy === "size") return b.size - a.size || b.wasted - a.wasted;
       if (sortBy === "count") return b.count - a.count || b.wasted - a.wasted;
@@ -645,34 +1024,66 @@ export const Duplicates: React.FC = () => {
       return b.wasted - a.wasted;
     });
     return list;
-  }, [groups, deferredFilter, kindFilter, sortBy, searchIndex]);
+  }, [
+    groups,
+    activeGroups,
+    ignoredHashes,
+    deferredFilter,
+    kindFilter,
+    triageFilter,
+    locationFilter,
+    minSize,
+    folderFilter,
+    includeSubfolders,
+    selectedFileIds,
+    sortBy,
+    searchIndex,
+  ]);
 
   const filteredWasted = useMemo(
     () => visibleGroups.reduce((acc, g) => acc + g.wasted, 0),
     [visibleGroups]
   );
 
+  // Strategy preview stats (only computed while Smart Select menu is open).
+  const strategyPreview = useMemo(() => {
+    if (!smartMenuOpen) return null;
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    const stats = computeStrategyStats(target, "oldest");
+    return { ...stats, targetCount: target.length };
+  }, [smartMenuOpen, triageFilter, activeGroups, visibleGroups]);
+
   // O(selectedFileIds.size) instead of scanning every group.
-  const { selectedBytes, selectedGroupCount, selectedPreview } = useMemo(() => {
+  const { selectedBytes, selectedGroupCount, selectedFilesList } = useMemo(() => {
     let bytes = 0;
     const groupHashes = new Set<string>();
-    const preview: { name: string; size?: number }[] = [];
+    const list: FileRow[] = [];
     for (const id of selectedFileIds) {
       const f = fileById.get(id);
       if (!f) continue;
       bytes += f.size;
+      list.push(f);
       const gh = groupHashByFileId.get(id);
       if (gh) groupHashes.add(gh);
-      if (preview.length < 7) preview.push({ name: f.name, size: f.size });
     }
     return {
       selectedBytes: bytes,
       selectedGroupCount: groupHashes.size,
-      selectedPreview: preview,
+      selectedFilesList: list,
     };
   }, [selectedFileIds, fileById, groupHashByFileId]);
 
   const selectionPct = totalWasted > 0 ? Math.min(100, (selectedBytes / totalWasted) * 100) : 0;
+
+  // Keep focusedHash synced with visibleGroups.
+  const focusedIndex = useMemo(() => {
+    if (visibleGroups.length === 0) return -1;
+    if (!focusedHash) return 0;
+    const idx = visibleGroups.findIndex((g) => g.hash === focusedHash);
+    return idx >= 0 ? idx : 0;
+  }, [visibleGroups, focusedHash]);
+
+  const focusedGroup = focusedIndex >= 0 ? visibleGroups[focusedIndex] : null;
 
   const rowVirtualizer = useVirtualizer({
     count: visibleGroups.length,
@@ -701,11 +1112,11 @@ export const Duplicates: React.FC = () => {
   // Scroll back to top on filter/sort changes.
   useEffect(() => {
     if (parentRef.current) parentRef.current.scrollTop = 0;
-  }, [deferredFilter, kindFilter, sortBy]);
+  }, [deferredFilter, kindFilter, triageFilter, locationFilter, minSize, folderFilter, sortBy]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
 
-  // Request at most 1 thumbnail per visible virtualized image group.
+  // Request at most 1 thumbnail per visible virtualized image group (+ focused inspector group).
   const firstVisIdx = virtualItems.length ? virtualItems[0].index : 0;
   const lastVisIdx = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
   useEffect(() => {
@@ -716,8 +1127,12 @@ export const Duplicates: React.FC = () => {
       const candidate = thumbCandidateOf(g);
       if (candidate) ids.push(candidate.id);
     }
+    if (inspectorOpen && focusedGroup) {
+      const c = thumbCandidateOf(focusedGroup);
+      if (c && !ids.includes(c.id)) ids.push(c.id);
+    }
     if (ids.length > 0) requestThumbs(ids);
-  }, [firstVisIdx, lastVisIdx, visibleGroups]);
+  }, [firstVisIdx, lastVisIdx, visibleGroups, inspectorOpen, focusedGroup]);
 
   const handleToggleFile = useCallback((group: DupGroup, fileId: number) => {
     setSelectedFileIds((prev) => {
@@ -735,6 +1150,14 @@ export const Duplicates: React.FC = () => {
   const handleKeepOnly = useCallback((group: DupGroup, fileId: number) => {
     setSelectedFileIds((prev) => selectKeepOnly(group, fileId, prev));
   }, []);
+
+  const handleKeepStrategyInGroup = useCallback(
+    (group: DupGroup, strategy: "oldest" | "newest" | "cleanName") => {
+      const keep = pickKeeper(group.files, strategy);
+      setSelectedFileIds((prev) => selectKeepOnly(group, keep.id, prev));
+    },
+    []
+  );
 
   const handleKeepOldestInGroup = useCallback((group: DupGroup) => {
     const keep = pickKeeper(group.files, "oldest");
@@ -766,6 +1189,127 @@ export const Duplicates: React.FC = () => {
     });
   }, []);
 
+  const handleToggleIgnore = useCallback(
+    (hash: string) => {
+      setIgnoredHashes((prev) => {
+        const next = new Set(prev);
+        if (next.has(hash)) {
+          next.delete(hash);
+          toast.info("Restored duplicate set to cleanup list");
+        } else {
+          next.add(hash);
+          // Clear any selections in the newly ignored set so it's never trashed accidentally.
+          const grp = groups.find((g) => g.hash === hash);
+          if (grp) {
+            setSelectedFileIds((sel) => {
+              const s = new Set(sel);
+              for (const f of grp.files) s.delete(f.id);
+              return s;
+            });
+          }
+          toast.info("Kept all copies — hidden from cleanup list");
+        }
+        saveIgnoredHashes(next);
+        return next;
+      });
+    },
+    [groups, toast]
+  );
+
+  const handleFocusGroup = useCallback((hash: string, openInspector = false) => {
+    setFocusedHash(hash);
+    if (openInspector) setInspectorOpen(true);
+  }, []);
+
+  const stepFocus = useCallback(
+    (delta: number) => {
+      if (visibleGroups.length === 0) return;
+      const nextIdx = Math.max(0, Math.min(visibleGroups.length - 1, focusedIndex + delta));
+      const target = visibleGroups[nextIdx];
+      if (!target) return;
+      setFocusedHash(target.hash);
+      rowVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
+    },
+    [visibleGroups, focusedIndex, rowVirtualizer]
+  );
+
+  // Page-scoped keyboard triage shortcuts (guarded against inputs, modals, and hidden tab).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!containerRef.current || containerRef.current.offsetParent === null) return;
+      if (reviewTrashOpen || moveModalOpen || shredOpen || !!detailFile) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const activeEl = document.activeElement;
+      const isInput =
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT" ||
+          (activeEl as HTMLElement).isContentEditable);
+      if (isInput) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (selectionUndoStack.length > 0) {
+          e.preventDefault();
+          handleUndoSelection();
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (k === "j" || e.key === "ArrowDown") {
+        if (visibleGroups.length > 0) {
+          e.preventDefault();
+          stepFocus(1);
+        }
+      } else if (k === "k" || e.key === "ArrowUp") {
+        if (visibleGroups.length > 0) {
+          e.preventDefault();
+          stepFocus(-1);
+        }
+      } else if (k === "p") {
+        e.preventDefault();
+        setInspectorOpen((v) => !v);
+      } else if (k === "f") {
+        e.preventDefault();
+        setFoldersPanelOpen((v) => !v);
+      } else if (k === "e" && focusedGroup) {
+        e.preventDefault();
+        handleKeepStrategyInGroup(focusedGroup, "oldest");
+      } else if (k === "n" && focusedGroup) {
+        e.preventDefault();
+        handleKeepStrategyInGroup(focusedGroup, "newest");
+      } else if (k === "c" && focusedGroup) {
+        e.preventDefault();
+        handleKeepStrategyInGroup(focusedGroup, "cleanName");
+      } else if (k === "x" && focusedGroup) {
+        e.preventDefault();
+        handleClearGroup(focusedGroup);
+      } else if (k === "h" && focusedGroup) {
+        e.preventDefault();
+        handleToggleIgnore(focusedGroup.hash);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    reviewTrashOpen,
+    moveModalOpen,
+    shredOpen,
+    detailFile,
+    selectionUndoStack.length,
+    visibleGroups.length,
+    focusedGroup,
+    stepFocus,
+    handleUndoSelection,
+    handleKeepStrategyInGroup,
+    handleClearGroup,
+    handleToggleIgnore,
+  ]);
+
   const allVisibleCollapsed =
     visibleGroups.length > 0 && visibleGroups.every((g) => collapsedHashes.has(g.hash));
 
@@ -786,38 +1330,83 @@ export const Duplicates: React.FC = () => {
   };
 
   const handleApplyStrategy = (strategy: KeepStrategy) => {
-    setSelectedFileIds(selectByStrategy(visibleGroups, strategy));
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    commitSelection(() => selectByStrategy(target, strategy), true);
     setSmartMenuOpen(false);
   };
 
-  const handleSelectInFolder = (folder: string) => {
-    setSelectedFileIds((prev) => selectInFolder(visibleGroups, folder, prev));
+  const handleSelectInFolder = (folder: string, sub = false) => {
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    commitSelection((prev) => selectInFolder(target, folder, prev, sub), true);
     setSmartMenuOpen(false);
+  };
+
+  const handlePreferFolder = (folder: string, sub = false) => {
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    commitSelection((prev) => selectPreferFolder(target, folder, prev, sub), true);
+  };
+
+  const handleSelectInVolume = (volumeId: number) => {
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    commitSelection((prev) => selectInVolume(target, volumeId, prev), true);
+  };
+
+  const handlePreferVolume = (volumeId: number) => {
+    const target = triageFilter === "ignored" ? activeGroups : visibleGroups;
+    commitSelection((prev) => selectPreferVolume(target, volumeId, prev), true);
+  };
+
+  const handleDeselectOffline = () => {
+    commitSelection((prev) => {
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (!fileById.get(id)?.offline) next.add(id);
+      }
+      return next;
+    }, true);
   };
 
   const handleStopScan = () => {
     scanTokenRef.current++;
     setLoading(false);
     setProgress(null);
+    progressSampleRef.current = null;
     setCancelled(true);
     void cancelDuplicates();
   };
 
-  const handleTrashSelected = async () => {
+  const handleTrashSelected = async (preserveTags: boolean) => {
     const ids = Array.from(selectedFileIds);
     if (ids.length === 0) return;
     setIsTrashing(true);
     try {
+      // Optionally preserve unique tags from trashed copies onto kept copies first.
+      let preservedCount = 0;
+      if (preserveTags) {
+        const plan = findTagTransferCandidates(groups, selectedFileIds);
+        for (const item of plan.transfers) {
+          try {
+            await tagFiles(item.targetFileIds, item.tagId);
+            preservedCount += item.targetFileIds.length;
+          } catch (tagErr) {
+            console.warn("Tag preservation failed for tag", item.tagId, tagErr);
+          }
+        }
+      }
+
       const report = await trashFiles(ids);
-      const summary = describeReport("Moved to safe trash:", report);
+      const baseSummary = describeReport("Moved to safe trash:", report);
+      const summary =
+        preservedCount > 0 ? `${baseSummary} · preserved tags on kept copies` : baseSummary;
       if (report.failed > 0) {
         toast.error(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
       } else {
         toast.success(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
       }
 
-      setConfirmTrashOpen(false);
+      setReviewTrashOpen(false);
       setSelectedFileIds(new Set());
+      setSelectionUndoStack([]);
 
       if (report.failed === 0 && report.skipped === 0 && report.ok > 0) {
         // Optimistically remove trashed copies without re-scanning disk.
@@ -832,13 +1421,50 @@ export const Duplicates: React.FC = () => {
       const msg = `Trash failed: ${errorMessage(err)}`;
       setErrorMsg(msg);
       toast.error(msg);
-      setConfirmTrashOpen(false);
+      setReviewTrashOpen(false);
     } finally {
       setIsTrashing(false);
     }
   };
 
-  const hasActiveFilters = filter.trim().length > 0 || kindFilter !== "all";
+  const handleMoveSelected = async (destination: string) => {
+    const ids = Array.from(selectedFileIds);
+    if (ids.length === 0) return;
+    try {
+      const report = await moveFiles(ids, destination);
+      const summary = describeReport("Moved duplicates:", report);
+      if (report.failed > 0) {
+        toast.error(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      } else {
+        toast.success(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      }
+      setMoveModalOpen(false);
+      setSelectedFileIds(new Set());
+      setSelectionUndoStack([]);
+      notifyCatalogChanged();
+      await fetchDuplicates();
+    } catch (err) {
+      toast.error(`Move failed: ${errorMessage(err)}`);
+    }
+  };
+
+  const hasActiveFilters =
+    filter.trim().length > 0 ||
+    kindFilter !== "all" ||
+    triageFilter !== "all" ||
+    locationFilter !== "all" ||
+    minSize > 0 ||
+    folderFilter !== null;
+
+  const resetAllFilters = () => {
+    setFilter("");
+    setKindFilter("all");
+    setTriageFilter("all");
+    setLocationFilter("all");
+    setMinSize(0);
+    setFolderFilter(null);
+  };
+
   const progressPct = (() => {
     if (!progress) return null;
     if (progress.phase === "hashing" && progress.bytesTotal > 0) {
@@ -850,8 +1476,40 @@ export const Duplicates: React.FC = () => {
     return null;
   })();
 
+  const progressRateAndEta = (() => {
+    const sample = progressSampleRef.current;
+    if (!progress || !sample || sample.phase !== progress.phase) return null;
+    const elapsedSec = (Date.now() - sample.t) / 1000;
+    if (elapsedSec < 1.5) return null;
+    if (progress.bytesTotal > 0 && progress.bytesDone > sample.bytesDone) {
+      const bps = (progress.bytesDone - sample.bytesDone) / elapsedSec;
+      const rem = progress.bytesTotal - progress.bytesDone;
+      return {
+        rate: `${formatBytes(bps)}/s`,
+        eta: rem > 0 ? formatEta(rem / bps) : null,
+      };
+    }
+    if (progress.total > 0 && progress.done > sample.done) {
+      const fps = (progress.done - sample.done) / elapsedSec;
+      const rem = progress.total - progress.done;
+      return {
+        rate: `${Math.round(fps).toLocaleString()} files/s`,
+        eta: rem > 0 ? formatEta(rem / fps) : null,
+      };
+    }
+    return null;
+  })();
+
+  const inspectorThumbCand = focusedGroup ? thumbCandidateOf(focusedGroup) : undefined;
+  const inspectorThumbCached = inspectorThumbCand ? getCachedThumb(inspectorThumbCand.id) : null;
+  const inspectorThumbLoading = inspectorThumbCand !== undefined && inspectorThumbCached === undefined;
+
   return (
-    <div id="page-duplicates" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 relative">
+    <div
+      ref={containerRef}
+      id="page-duplicates"
+      className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 relative"
+    >
       {/* Top Metrics & Actions Bar */}
       <div className="px-4 py-2.5 border-b border-neutral-800 bg-neutral-900/50 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
@@ -860,13 +1518,13 @@ export const Duplicates: React.FC = () => {
             <h2 className="text-sm font-semibold text-neutral-100">Exact duplicates</h2>
           </div>
 
-          {groups.length > 0 && (
+          {activeGroups.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
               <span className="px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-800/70 text-emerald-300 font-semibold">
                 {formatBytes(totalWasted)} recoverable
               </span>
               <span className="text-neutral-400">
-                {groups.length.toLocaleString()} {groups.length === 1 ? "set" : "sets"}
+                {activeGroups.length.toLocaleString()} {activeGroups.length === 1 ? "set" : "sets"}
               </span>
               <span className="text-neutral-600" aria-hidden="true">·</span>
               <span className="text-neutral-400">
@@ -893,31 +1551,56 @@ export const Duplicates: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {selectionUndoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUndoSelection}
+              title="Undo last selection change (Ctrl+Z)"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-xs text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Undo select</span>
+            </button>
+          )}
+
           {/* Smart Select Dropdown */}
           <div className="relative" ref={smartMenuRef}>
             <button
               type="button"
               onClick={() => setSmartMenuOpen((o) => !o)}
-              disabled={visibleGroups.length === 0}
+              disabled={activeGroups.length === 0}
               aria-haspopup="menu"
               aria-expanded={smartMenuOpen}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-xs font-medium text-neutral-200 disabled:opacity-40 transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
               <span>Smart select</span>
-              <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform ${smartMenuOpen ? "rotate-180" : ""}`} />
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-neutral-400 transition-transform ${
+                  smartMenuOpen ? "rotate-180" : ""
+                }`}
+              />
             </button>
 
             {smartMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-64 rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
+                className="absolute right-0 mt-1.5 w-72 rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
               >
-                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                  Auto-select copies
+                <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                  <span>Auto-select copies</span>
+                  {strategyPreview && (
+                    <span className="font-mono normal-case text-emerald-400/90 tabular-nums">
+                      {hasActiveFilters
+                        ? `${strategyPreview.targetCount} shown · ${formatBytes(strategyPreview.bytes)}`
+                        : `${strategyPreview.files} · ${formatBytes(strategyPreview.bytes)}`}
+                    </span>
+                  )}
                 </div>
-                {STRATEGY_ITEMS.map((item) => (
+                {STRATEGY_ITEMS.filter(
+                  (item) => item.id !== "mostTagged" || hasAnyTaggedCopy
+                ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -933,15 +1616,25 @@ export const Duplicates: React.FC = () => {
                 {topFolders.length > 0 && (
                   <>
                     <div className="my-1.5 border-t border-neutral-800" />
-                    <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                      By folder (keeps at least 1 copy)
+                    <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                      <span>By folder (keeps ≥ 1 copy)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSmartMenuOpen(false);
+                          setFoldersPanelOpen(true);
+                        }}
+                        className="text-emerald-400 hover:text-emerald-300 normal-case font-medium cursor-pointer"
+                      >
+                        All folders →
+                      </button>
                     </div>
                     {topFolders.map((item) => (
                       <button
                         key={item.folder}
                         type="button"
                         role="menuitem"
-                        onClick={() => handleSelectInFolder(item.folder)}
+                        onClick={() => handleSelectInFolder(item.folder, false)}
                         className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-neutral-800 transition-colors cursor-pointer"
                         title={`Select duplicates in ${item.folder}`}
                       >
@@ -963,7 +1656,7 @@ export const Duplicates: React.FC = () => {
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        setSelectedFileIds(new Set());
+                        commitSelection(() => new Set(), true);
                         setSmartMenuOpen(false);
                       }}
                       className="w-full px-3 py-1.5 text-left text-red-400 hover:bg-red-950/40 transition-colors cursor-pointer"
@@ -975,6 +1668,38 @@ export const Duplicates: React.FC = () => {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setFoldersPanelOpen((v) => !v)}
+            disabled={activeGroups.length === 0}
+            aria-pressed={foldersPanelOpen}
+            title="Show folders & drives cleanup rules (F)"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium disabled:opacity-40 transition-colors cursor-pointer ${
+              foldersPanelOpen
+                ? "bg-emerald-950/60 border-emerald-700 text-emerald-300"
+                : "border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100"
+            }`}
+          >
+            <FolderTree className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Folders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((v) => !v)}
+            disabled={visibleGroups.length === 0}
+            aria-pressed={inspectorOpen}
+            title="Toggle side preview panel (P)"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium disabled:opacity-40 transition-colors cursor-pointer ${
+              inspectorOpen
+                ? "bg-emerald-950/60 border-emerald-700 text-emerald-300"
+                : "border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100"
+            }`}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Preview</span>
+          </button>
 
           <button
             type="button"
@@ -1004,7 +1729,53 @@ export const Duplicates: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter, Kind Pills & Sort Bar */}
+      {/* Visual Recoverable Space Breakdown Bar */}
+      {activeGroups.length > 0 && kindCounts.length > 1 && totalWasted > 0 && (
+        <div className="px-4 py-1.5 border-b border-neutral-800/70 bg-neutral-950 flex items-center gap-3 shrink-0">
+          <div
+            className="flex-1 h-2 rounded-full bg-neutral-900 overflow-hidden flex gap-px"
+            aria-label="Recoverable space by file type"
+          >
+            {kindCounts.map(([k, info]) => {
+              const pct = (info.wasted / totalWasted) * 100;
+              if (pct <= 0) return null;
+              const isSelected = kindFilter === k;
+              const dimmed = kindFilter !== "all" && !isSelected;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setKindFilter(isSelected ? "all" : k)}
+                  style={{ width: `${Math.max(pct, 1.5)}%` }}
+                  title={`${KIND_LABELS[k]}: ${formatBytes(info.wasted)} (${Math.round(pct)}%) — click to filter`}
+                  aria-label={`Filter space bar by ${KIND_LABELS[k]}`}
+                  className={`h-full transition-opacity cursor-pointer ${KIND_BAR_COLOR[k]} ${
+                    dimmed ? "opacity-25 hover:opacity-60" : "opacity-85 hover:opacity-100"
+                  }`}
+                />
+              );
+            })}
+          </div>
+          <div className="hidden lg:flex items-center gap-2.5 text-[10px] text-neutral-400 shrink-0 tabular-nums">
+            {kindCounts.slice(0, 4).map(([k, info]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setKindFilter(kindFilter === k ? "all" : k)}
+                className={`inline-flex items-center gap-1 hover:text-neutral-200 transition-colors cursor-pointer ${
+                  kindFilter === k ? "text-emerald-300 font-medium" : ""
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${KIND_BAR_COLOR[k]}`} />
+                <span>{KIND_LABELS[k]}</span>
+                <span className="text-neutral-500">{formatBytes(info.wasted)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Filter, Kind Pills, Triage & Sort Bar */}
       {groups.length > 0 && (
         <div className="px-4 py-2 border-b border-neutral-800/80 bg-neutral-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
@@ -1021,7 +1792,7 @@ export const Duplicates: React.FC = () => {
                   }
                 }}
                 placeholder="Filter by name, path, ext…"
-                className="w-56 pl-8 pr-7 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-200 placeholder:text-neutral-500 focus:outline-none focus:border-emerald-500/70 transition-colors"
+                className="w-52 pl-8 pr-7 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-200 placeholder:text-neutral-500 focus:outline-none focus:border-emerald-500/70 transition-colors"
               />
               {filter ? (
                 <button
@@ -1050,7 +1821,7 @@ export const Duplicates: React.FC = () => {
                       : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
                   }`}
                 >
-                  All ({groups.length})
+                  All ({activeGroups.length})
                 </button>
                 {kindCounts.map(([k, info]) => (
                   <button
@@ -1069,14 +1840,87 @@ export const Duplicates: React.FC = () => {
                 ))}
               </div>
             )}
+
+            {/* Triage status pills */}
+            <div
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px]"
+              role="group"
+              aria-label="Filter by review status"
+            >
+              {(
+                [
+                  { id: "all", label: "All sets" },
+                  { id: "undecided", label: `Undecided (${undecidedSetsCount})` },
+                  { id: "selected", label: `Selected (${selectedSetsCount})` },
+                  ...(ignoredGroupsCount > 0
+                    ? [{ id: "ignored" as const, label: `Ignored (${ignoredGroupsCount})` }]
+                    : []),
+                ] as { id: TriageFilter; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTriageFilter(item.id)}
+                  className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                    triageFilter === item.id
+                      ? "bg-neutral-800 text-neutral-100"
+                      : "text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {folderFilter && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-[11px] font-mono text-emerald-300 max-w-[200px]">
+                <span className="truncate" title={folderFilter}>
+                  {folderFilter}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter(null)}
+                  aria-label="Remove folder filter"
+                  className="hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {hasActiveFilters && (
               <span className="text-[11px] text-neutral-400 tabular-nums hidden sm:inline">
                 {visibleGroups.length.toLocaleString()} shown · {formatBytes(filteredWasted)}
               </span>
             )}
+
+            <select
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value as LocationFilter)}
+              aria-label="Filter by location"
+              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
+            >
+              <option value="all">Any location</option>
+              <option value="sameFolder">Same folder</option>
+              <option value="crossFolder">Different folders</option>
+              {multiDrive && <option value="crossDrive">Across drives</option>}
+            </select>
+
+            <select
+              value={minSize}
+              onChange={(e) => setMinSize(Number(e.target.value))}
+              aria-label="Minimum duplicate file size"
+              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
+            >
+              {MIN_SIZE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as GroupSort)}
@@ -1111,6 +1955,12 @@ export const Duplicates: React.FC = () => {
                 </span>
               </div>
             )}
+            {progressRateAndEta && (
+              <span className="hidden md:inline text-[11px] font-mono text-neutral-400 tabular-nums shrink-0">
+                {progressRateAndEta.rate}
+                {progressRateAndEta.eta ? ` · ETA ${progressRateAndEta.eta}` : ""}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -1123,167 +1973,266 @@ export const Duplicates: React.FC = () => {
         </div>
       )}
 
-      {/* Error Notice */}
-      {errorMsg && (
-        <div className="mx-3 mt-3 px-3 py-2 rounded-lg border bg-red-950/60 border-red-800 text-red-200 text-xs flex items-center justify-between gap-3 shrink-0">
-          <span>{errorMsg}</span>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            aria-label="Dismiss error"
-            className="opacity-70 hover:opacity-100 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+      {/* Compact error banner when results are already shown */}
+      {errorMsg && groups.length > 0 && (
+        <div className="mx-3 mt-3 shrink-0">
+          <ErrorState
+            compact
+            title="Duplicate check failed"
+            message={errorMsg}
+            onRetry={() => void fetchDuplicates()}
+          />
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="flex-1 flex min-h-0 px-3 pt-3 overflow-hidden">
-        {loading && groups.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-6">
-            <div className="w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-900/70 p-6 flex flex-col items-center text-center gap-4 shadow-lg">
-              <div className="w-11 h-11 rounded-xl bg-emerald-950/70 border border-emerald-800/70 flex items-center justify-center text-emerald-400">
-                <Loader2 className="w-5 h-5 animate-spin" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold text-neutral-100">
-                  {progress ? phaseLabel(progress.phase) : "Scanning for duplicates…"}
-                </h3>
-                <p className="text-xs text-neutral-400">
-                  Only files that share a size are inspected, and hashes are cached for instant re-checks.
-                </p>
-              </div>
+      {/* Main Split: Optional Folders Panel + Groups List + Optional Preview Inspector */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {foldersPanelOpen && activeGroups.length > 0 && (
+          <DuplicatesFoldersPanel
+            folders={folderCleanupStats}
+            volumes={volumeSummaries}
+            driveById={driveById}
+            includeSubfolders={includeSubfolders}
+            activeFolderFilter={folderFilter}
+            onToggleSubfolders={setIncludeSubfolders}
+            onFilterFolder={setFolderFilter}
+            onPreferFolder={(dir) => handlePreferFolder(dir, includeSubfolders)}
+            onSelectInFolder={(dir) => handleSelectInFolder(dir, includeSubfolders)}
+            onPreferVolume={handlePreferVolume}
+            onSelectInVolume={handleSelectInVolume}
+            onClose={() => setFoldersPanelOpen(false)}
+          />
+        )}
 
-              <div className="w-full space-y-1.5">
-                <div className="h-2 w-full rounded-full bg-neutral-800 overflow-hidden">
-                  {progressPct !== null ? (
-                    <div
-                      className="h-full bg-emerald-500 rounded-full transition-all duration-150"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  ) : (
-                    <div className="h-full w-1/3 bg-emerald-500/80 rounded-full animate-pulse" />
+        <div className="flex-1 flex min-w-0 min-h-0 px-3 pt-3 overflow-hidden">
+          {loading && groups.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <div className="w-full max-w-lg rounded-2xl border border-neutral-800 bg-neutral-900/70 p-6 flex flex-col items-center text-center gap-4 shadow-lg">
+                <div className="w-11 h-11 rounded-xl bg-emerald-950/70 border border-emerald-800/70 flex items-center justify-center text-emerald-400">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                </div>
+
+                {/* Phase pipeline */}
+                <div className="flex items-center gap-1.5 text-[10px] font-medium">
+                  {SCAN_STEPS.map((step, idx) => {
+                    const cur = progress ? stepRank(progress.phase) : 0;
+                    const done = idx < cur;
+                    const active = idx === cur;
+                    return (
+                      <React.Fragment key={step.id}>
+                        <span
+                          className={`px-2 py-0.5 rounded-full border transition-colors ${
+                            done
+                              ? "bg-emerald-950/70 border-emerald-800 text-emerald-300"
+                              : active
+                              ? "bg-neutral-800 border-emerald-600/80 text-neutral-100"
+                              : "bg-neutral-950 border-neutral-800 text-neutral-500"
+                          }`}
+                        >
+                          {step.label}
+                        </span>
+                        {idx < SCAN_STEPS.length - 1 && (
+                          <span className="text-neutral-700" aria-hidden="true">›</span>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-neutral-100">
+                    {progress ? phaseLabel(progress.phase) : "Scanning for duplicates…"}
+                  </h3>
+                  <p className="text-xs text-neutral-400">
+                    Only files that share a size are inspected, and hashes are cached for instant re-checks.
+                  </p>
+                </div>
+
+                <div className="w-full space-y-1.5">
+                  <div className="h-2 w-full rounded-full bg-neutral-800 overflow-hidden">
+                    {progressPct !== null ? (
+                      <div
+                        className="h-full bg-emerald-500 rounded-full transition-all duration-150"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    ) : (
+                      <div className="progress-indeterminate h-full w-1/3 bg-emerald-500/80 rounded-full" />
+                    )}
+                  </div>
+                  {progress && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-400 tabular-nums">
+                      <span>
+                        {progress.total > 0
+                          ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()} files`
+                          : "Preparing…"}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {progressRateAndEta && (
+                          <span className="text-emerald-400/90">
+                            {progressRateAndEta.rate}
+                            {progressRateAndEta.eta ? ` · ${progressRateAndEta.eta} left` : ""}
+                          </span>
+                        )}
+                        {progress.bytesTotal > 0 ? (
+                          <span>
+                            {formatBytes(progress.bytesDone)} / {formatBytes(progress.bytesTotal)}
+                          </span>
+                        ) : progress.cachedCount > 0 ? (
+                          <span>{progress.cachedCount.toLocaleString()} cached</span>
+                        ) : null}
+                      </span>
+                    </div>
                   )}
                 </div>
-                {progress && (
-                  <div className="flex items-center justify-between text-[11px] font-mono text-neutral-400 tabular-nums">
-                    <span>
-                      {progress.total > 0
-                        ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()} files`
-                        : "Preparing…"}
-                    </span>
-                    <span>
-                      {progress.bytesTotal > 0
-                        ? `${formatBytes(progress.bytesDone)} / ${formatBytes(progress.bytesTotal)}`
-                        : progress.cachedCount > 0
-                        ? `${progress.cachedCount.toLocaleString()} cached`
-                        : ""}
-                    </span>
-                  </div>
-                )}
-              </div>
 
-              <button
-                type="button"
-                onClick={handleStopScan}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
-              >
-                <Square className="w-3 h-3" />
-                Stop scan
-              </button>
-            </div>
-          </div>
-        ) : cancelled && groups.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-6">
-            <div className="flex flex-col items-center text-center gap-3 max-w-sm">
-              <div className="w-11 h-11 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-neutral-400">
-                <Copy className="w-5 h-5" />
+                <button
+                  type="button"
+                  onClick={handleStopScan}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
+                >
+                  <Square className="w-3 h-3" />
+                  Stop scan
+                </button>
               </div>
-              <h3 className="text-sm font-semibold text-neutral-200">Duplicate scan stopped</h3>
-              <p className="text-xs text-neutral-500">
-                Progress made so far was saved, so running the scan again picks up faster.
-              </p>
-              <button
-                type="button"
-                onClick={() => void fetchDuplicates()}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+            </div>
+          ) : errorMsg && groups.length === 0 ? (
+            <ErrorState
+              title="Couldn't check for duplicates"
+              message={errorMsg}
+              onRetry={() => void fetchDuplicates()}
+            />
+          ) : cancelled && groups.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <div className="flex flex-col items-center text-center gap-3 max-w-sm">
+                <div className="w-11 h-11 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-neutral-400">
+                  <Copy className="w-5 h-5" />
+                </div>
+                <h3 className="text-sm font-semibold text-neutral-200">Duplicate scan stopped</h3>
+                <p className="text-xs text-neutral-500">
+                  Progress made so far was saved, so running the scan again picks up faster.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void fetchDuplicates()}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Scan again
+                </button>
+              </div>
+            </div>
+          ) : groups.length === 0 ? (
+            <Empty
+              title="No duplicate files found"
+              description="No files in your catalog share identical content."
+              icon={Copy}
+            />
+          ) : visibleGroups.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500 p-6 text-center">
+              <span>
+                {activeGroups.length === 0 && ignoredGroupsCount > 0 && triageFilter !== "ignored"
+                  ? `All ${ignoredGroupsCount} duplicate ${ignoredGroupsCount === 1 ? "set is" : "sets are"} marked as Keep all (ignored).`
+                  : `No duplicate sets match ${filter.trim() ? `“${filter.trim()}”` : "the selected filters"}.`}
+              </span>
+              {activeGroups.length === 0 && ignoredGroupsCount > 0 && triageFilter !== "ignored" ? (
+                <button
+                  type="button"
+                  onClick={() => setTriageFilter("ignored")}
+                  className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+                >
+                  Show ignored sets ({ignoredGroupsCount})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <div ref={parentRef} className="flex-1 min-h-0 overflow-auto pr-1 pb-4 text-xs select-none">
+              <div
+                style={{
+                  height: `${rowVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Scan again
-              </button>
+                {virtualItems.map((virtualRow) => {
+                  const group = visibleGroups[virtualRow.index];
+                  if (!group) return null;
+                  const thumbCand = thumbCandidateOf(group);
+                  const cached = thumbCand ? getCachedThumb(thumbCand.id) : null;
+                  const thumbLoading = thumbCand !== undefined && cached === undefined;
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      data-index={virtualRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${virtualRow.start}px)`,
+                        paddingBottom: "12px",
+                      }}
+                    >
+                      <GroupCard
+                        group={group}
+                        selected={selectedFileIds}
+                        collapsed={collapsedHashes.has(group.hash)}
+                        expandedAllCopies={expandedCopyHashes.has(group.hash)}
+                        focused={inspectorOpen && focusedGroup?.hash === group.hash}
+                        ignored={ignoredHashes.has(group.hash)}
+                        thumbUrl={cached}
+                        thumbLoading={thumbLoading}
+                        driveById={driveById}
+                        tagById={tagById}
+                        multiDrive={multiDrive}
+                        onToggleFile={handleToggleFile}
+                        onKeepOnly={handleKeepOnly}
+                        onKeepOldestInGroup={handleKeepOldestInGroup}
+                        onClearGroup={handleClearGroup}
+                        onToggleCollapse={handleToggleCollapse}
+                        onExpandCopies={handleExpandCopies}
+                        onToggleIgnore={handleToggleIgnore}
+                        onFocusGroup={handleFocusGroup}
+                        onInspect={setDetailFile}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ) : groups.length === 0 ? (
-          <Empty
-            title="No duplicate files found"
-            description="No files in your catalog share identical content."
-            icon={Copy}
+          )}
+        </div>
+
+        {inspectorOpen && focusedGroup && (
+          <DuplicatesInspector
+            group={focusedGroup}
+            groupIndex={focusedIndex}
+            totalGroups={visibleGroups.length}
+            selected={selectedFileIds}
+            ignored={ignoredHashes.has(focusedGroup.hash)}
+            thumbUrl={inspectorThumbCached}
+            thumbLoading={inspectorThumbLoading}
+            driveById={driveById}
+            tagById={tagById}
+            multiDrive={multiDrive}
+            onPrev={() => stepFocus(-1)}
+            onNext={() => stepFocus(1)}
+            onClose={() => setInspectorOpen(false)}
+            onToggleFile={handleToggleFile}
+            onKeepOnly={handleKeepOnly}
+            onKeepStrategy={handleKeepStrategyInGroup}
+            onClearGroup={handleClearGroup}
+            onToggleIgnore={handleToggleIgnore}
+            onInspectFile={setDetailFile}
           />
-        ) : visibleGroups.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500 p-6">
-            <span>
-              No duplicate sets match{" "}
-              {filter.trim() ? `“${filter.trim()}”` : "the selected filter"}.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setFilter("");
-                setKindFilter("all");
-              }}
-              className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
-            >
-              Reset filters
-            </button>
-          </div>
-        ) : (
-          <div ref={parentRef} className="flex-1 min-h-0 overflow-auto pr-1 pb-4 text-xs select-none">
-            <div
-              style={{
-                height: `${rowVirtualizer.getTotalSize()}px`,
-                width: "100%",
-                position: "relative",
-              }}
-            >
-              {virtualItems.map((virtualRow) => {
-                const group = visibleGroups[virtualRow.index];
-                if (!group) return null;
-                const thumbCand = thumbCandidateOf(group);
-                const thumbUrl = thumbCand ? getCachedThumb(thumbCand.id) : null;
-                return (
-                  <div
-                    key={virtualRow.key}
-                    data-index={virtualRow.index}
-                    ref={rowVirtualizer.measureElement}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${virtualRow.start}px)`,
-                      paddingBottom: "12px",
-                    }}
-                  >
-                    <GroupCard
-                      group={group}
-                      selected={selectedFileIds}
-                      collapsed={collapsedHashes.has(group.hash)}
-                      expandedAllCopies={expandedCopyHashes.has(group.hash)}
-                      thumbUrl={thumbUrl}
-                      onToggleFile={handleToggleFile}
-                      onKeepOnly={handleKeepOnly}
-                      onKeepOldestInGroup={handleKeepOldestInGroup}
-                      onClearGroup={handleClearGroup}
-                      onToggleCollapse={handleToggleCollapse}
-                      onExpandCopies={handleExpandCopies}
-                      onInspect={setDetailFile}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
         )}
       </div>
 
@@ -1304,7 +2253,10 @@ export const Duplicates: React.FC = () => {
             <span className="text-emerald-400 font-semibold tabular-nums">
               Frees {formatBytes(selectedBytes)}
             </span>
-            <div className="hidden md:flex items-center gap-2 w-28" title={`${Math.round(selectionPct)}% of recoverable space`}>
+            <div
+              className="hidden md:flex items-center gap-2 w-28"
+              title={`${Math.round(selectionPct)}% of recoverable space`}
+            >
               <div className="h-1.5 flex-1 rounded-full bg-neutral-800 overflow-hidden">
                 <div
                   className="h-full bg-emerald-500 rounded-full transition-all duration-150"
@@ -1323,15 +2275,67 @@ export const Duplicates: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setSelectedFileIds(new Set())}
+              onClick={() => commitSelection(() => new Set(), true)}
               disabled={isTrashing}
               className="px-3 py-1.5 rounded-lg text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
             >
               Clear
             </button>
+
+            <div className="relative" ref={moreActionsRef}>
+              <button
+                type="button"
+                onClick={() => setMoreActionsOpen((o) => !o)}
+                disabled={isTrashing}
+                aria-label="More cleanup actions"
+                title="Move to folder or permanently shred"
+                className="p-1.5 rounded-lg border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              {moreActionsOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full right-0 mb-1.5 w-56 rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreActionsOpen(false);
+                      setMoveModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2 text-left text-neutral-200 hover:bg-neutral-800 transition-colors cursor-pointer"
+                  >
+                    <FolderInput className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <div>
+                      <div className="font-medium">Move to folder…</div>
+                      <div className="text-[10px] text-neutral-500">Quarantine copies for later</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreActionsOpen(false);
+                      setShredOpen(true);
+                    }}
+                    className="w-full px-3 py-2 flex items-center gap-2 text-left text-red-300 hover:bg-red-950/40 transition-colors cursor-pointer"
+                  >
+                    <Flame className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <div>
+                      <div className="font-medium">Safe delete permanently…</div>
+                      <div className="text-[10px] text-neutral-500">Overwrite &amp; destroy (no undo)</div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              onClick={() => setConfirmTrashOpen(true)}
+              onClick={() => setReviewTrashOpen(true)}
               disabled={isTrashing}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
@@ -1346,24 +2350,57 @@ export const Duplicates: React.FC = () => {
         </div>
       )}
 
-      <Confirm
-        open={confirmTrashOpen}
-        title="Move duplicates to safe trash"
-        description={`Move ${selectedFileIds.size.toLocaleString()} duplicate ${
+      <DuplicatesReviewModal
+        open={reviewTrashOpen}
+        groups={groups}
+        selectedIds={selectedFileIds}
+        selectedBytes={selectedBytes}
+        selectedGroupCount={selectedGroupCount}
+        tagById={tagById}
+        isTrashing={isTrashing}
+        onDeselectOffline={handleDeselectOffline}
+        onConfirm={(preserveTags) => void handleTrashSelected(preserveTags)}
+        onCancel={() => setReviewTrashOpen(false)}
+      />
+
+      <MoveModal
+        open={moveModalOpen}
+        onClose={() => setMoveModalOpen(false)}
+        selectedFiles={selectedFilesList}
+        currentPath="Duplicates_Review"
+        onConfirmMove={handleMoveSelected}
+      />
+
+      <ShredDialog
+        open={shredOpen}
+        title={`Safely delete ${selectedFileIds.size.toLocaleString()} duplicate ${
           selectedFileIds.size === 1 ? "copy" : "copies"
-        } (${formatBytes(
-          selectedBytes
-        )}) to Arkiv's safe trash? At least one copy of every file is always kept, and you can undo this from the notification or History.`}
-        confirmLabel="Move to trash"
-        isDestructive
-        itemsCount={selectedFileIds.size}
-        itemsPreview={selectedPreview}
-        onConfirm={() => void handleTrashSelected()}
-        onCancel={() => setConfirmTrashOpen(false)}
+        }?`}
+        items={selectedFilesList.map((f) => ({ name: f.name, size: f.size }))}
+        summary={{ files: selectedFileIds.size, bytes: selectedBytes }}
+        run={(method, onProgress) => shredFiles(Array.from(selectedFileIds), method, onProgress)}
+        onClose={() => setShredOpen(false)}
+        onDone={(report) => {
+          setShredOpen(false);
+          const ids = new Set(selectedFileIds);
+          setSelectedFileIds(new Set());
+          setSelectionUndoStack([]);
+          if (report.failed.length === 0) {
+            toast.success(describeShred(report));
+            setGroups((prev) => pruneTrashedFromGroups(prev, ids));
+            suppressNextReloadRef.current = true;
+            notifyCatalogChanged();
+          } else {
+            toast.error(`${describeShred(report)}, ${report.failed.length} failed`);
+            notifyCatalogChanged();
+            void fetchDuplicates();
+          }
+        }}
       />
 
       <FileDetailModal
         file={detailFile}
+        tags={tags}
         onClose={() => setDetailFile(null)}
       />
     </div>

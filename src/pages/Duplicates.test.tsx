@@ -158,4 +158,38 @@ describe("Duplicates page", () => {
     expect(screen.getByText("report.pdf")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Undo/i })).toBeInTheDocument();
   });
+
+  it("supports Folders panel keep-here rule, selection undo, preview panel, and ignoring sets", async () => {
+    localStorage.removeItem("arkiv_dup_ignored_hashes");
+    const user = userEvent.setup();
+    wrap(<Duplicates />);
+
+    await screen.findByText("3 KB recoverable");
+
+    // Open Folders & drives cleanup panel
+    await user.click(screen.getByRole("button", { name: /^Folders$/i }));
+    const foldersAside = screen.getByRole("complementary", { name: "Folders and drives cleanup" });
+    expect(within(foldersAside).getByText("/Downloads")).toBeInTheDocument();
+
+    // Remove copies in /Downloads -> selects photo-copy.jpg
+    const removeButtons = within(foldersAside).getAllByRole("button", { name: "Remove here" });
+    await user.click(removeButtons[0]);
+    expect(screen.getByRole("region", { name: "Selected duplicates" })).toBeInTheDocument();
+
+    // Undo selection restores empty selection
+    await user.click(screen.getByRole("button", { name: /Undo select/i }));
+    expect(screen.queryByRole("region", { name: "Selected duplicates" })).not.toBeInTheDocument();
+
+    // Open Preview inspector panel
+    await user.click(screen.getByRole("button", { name: /^Preview$/i }));
+    const inspector = screen.getByRole("complementary", { name: "Duplicate set preview" });
+    expect(within(inspector).getByText("1 / 2")).toBeInTheDocument();
+
+    // Ignore the active set ("Keep all") -> hides it from active list and creates Ignored (1) filter
+    await user.click(within(inspector).getByRole("button", { name: /Keep all/i }));
+    expect(await screen.findByText("1 KB recoverable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ignored (1)" })).toBeInTheDocument();
+
+    localStorage.removeItem("arkiv_dup_ignored_hashes");
+  });
 });

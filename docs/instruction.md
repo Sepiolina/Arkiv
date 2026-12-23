@@ -54,6 +54,9 @@
 │   │   ├── ErrorBoundary.tsx # App & per-page crash recovery boundary
 │   │   ├── ErrorState.tsx    # Inline/full error view with retry and copy details
 │   │   ├── Skeleton.tsx      # Shimmer skeleton placeholders & TopProgress bar
+│   │   ├── DuplicatesInspector.tsx   # Side preview & copy-diff panel for duplicate sets
+│   │   ├── DuplicatesFoldersPanel.tsx # Folder/subtree & multi-drive duplicate cleanup rules
+│   │   ├── DuplicatesReviewModal.tsx  # Pre-trash review with folder breakdown & tag preservation
 │   │   └── TagManagerModal.tsx # Tag categorization & bulk management modal
 │   │   # (plus FileTable, InspectorPanel, OrganizeModal, RulesEditor, ... see src/components)
 │   └── pages/

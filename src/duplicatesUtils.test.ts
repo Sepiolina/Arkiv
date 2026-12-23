@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildFolderBreakdown,
   buildGroupSearchText,
+  classifyGroupLocation,
   computeDuplicateFolders,
+  computeFolderCleanupStats,
+  computePathHighlights,
+  computeVolumeSummaries,
+  findTagTransferCandidates,
   folderOf,
+  isCopyLikeName,
   pickKeeper,
   pruneTrashedFromGroups,
   selectByStrategy,
   selectInFolder,
+  selectInVolume,
   selectKeepOnly,
+  selectPreferFolder,
+  selectPreferVolume,
 } from "./duplicatesUtils";
 import type { DupGroup, FileRow } from "./types";
 
@@ -160,5 +170,85 @@ describe("duplicatesUtils", () => {
     expect(text).toContain("docs/2025/report.pdf");
     expect(text).toContain("pdf");
     expect(text).toContain("abcdef123456");
+  });
+
+  it("detects copy-like filenames and picks cleanest name / most tagged keepers", () => {
+    expect(isCopyLikeName("photo (1).jpg")).toBe(true);
+    expect(isCopyLikeName("report - Copy.pdf")).toBe(true);
+    expect(isCopyLikeName("Copy of budget.xlsx")).toBe(true);
+    expect(isCopyLikeName("notes_copy2.txt")).toBe(true);
+    expect(isCopyLikeName("photo.jpg")).toBe(false);
+    expect(isCopyLikeName("copyright.txt")).toBe(false);
+
+    const copyFile = { ...makeFile(1, "photo (1).jpg", "Downloads", 100), tagIds: [1, 2] };
+    const cleanFile = { ...makeFile(2, "photo.jpg", "Pictures", 200), tagIds: [] };
+    expect(pickKeeper([copyFile, cleanFile], "cleanName").id).toBe(2);
+    expect(pickKeeper([copyFile, cleanFile], "mostTagged").id).toBe(1);
+  });
+
+  it("supports subfolder matching, prefer-folder, and prefer-volume rules safely", () => {
+    const g1 = makeGroup("h1", 500, [
+      { ...makeFile(1, "a.jpg", "Archive/2024/Trip", 100), volumeId: 1 },
+      { ...makeFile(2, "a.jpg", "Downloads/Temp", 200), volumeId: 2 },
+    ]);
+    const g2 = makeGroup("h2", 200, [
+      { ...makeFile(3, "b.jpg", "Archive/2023", 100), volumeId: 1 },
+      { ...makeFile(4, "b.jpg", "Archive/2024", 200), volumeId: 1 },
+    ]);
+
+    // Subtree prefer-folder keeps /Archive copies and removes /Downloads copy (leaves g2 untouched)
+    const keptArchive = selectPreferFolder([g1, g2], "/Archive", new Set(), true);
+    expect([...keptArchive]).toEqual([2]);
+
+    // Subtree selectInFolder on /Archive removes copy 1 (since 2 is outside) and copy 4 (keeping oldest 3)
+    const remArchive = selectInFolder([g1, g2], "/Archive", new Set(), true);
+    expect([...remArchive].sort()).toEqual([1, 4]);
+
+    // Volume summaries and prefer/remove volume
+    const vols = computeVolumeSummaries([g1, g2]);
+    expect(vols.map((v) => v.volumeId)).toEqual([1, 2]);
+    expect([...selectPreferVolume([g1, g2], 1, new Set())]).toEqual([2]);
+    expect([...selectInVolume([g1, g2], 2, new Set())]).toEqual([2]);
+
+    // Location classification
+    expect(classifyGroupLocation(g1)).toBe("crossDrive");
+    expect(classifyGroupLocation(g2)).toBe("crossFolder");
+    expect(
+      classifyGroupLocation(
+        makeGroup("h3", 10, [makeFile(5, "x", "Same", 1), makeFile(6, "y", "Same", 2)])
+      )
+    ).toBe("sameFolder");
+
+    // Folder cleanup stats with subtree rollup
+    const stats = computeFolderCleanupStats([g1, g2], true);
+    const archiveStat = stats.find((s) => s.folder === "/Archive");
+    expect(archiveStat).toMatchObject({
+      removableFiles: 2,
+      removableBytes: 700,
+      groupCount: 2,
+      preferKeepRemovableFiles: 1,
+      preferKeepRemovableBytes: 500,
+    });
+  });
+
+  it("computes path diff highlights, tag transfer candidates, and folder breakdown", () => {
+    const f1 = { ...makeFile(1, "img.png", "Media/2024/Vacation/RAW", 100, 400), tagIds: [10] };
+    const f2 = { ...makeFile(2, "img.png", "Media/Backups/Old/RAW", 200, 400), tagIds: [10, 20, 30] };
+    const hl = computePathHighlights([f1, f2]);
+    expect(hl.get(1)).toEqual({ prefix: "/Media", diff: "/2024/Vacation", suffix: "/RAW" });
+    expect(hl.get(2)).toEqual({ prefix: "/Media", diff: "/Backups/Old", suffix: "/RAW" });
+
+    const g = makeGroup("h1", 400, [f1, f2]);
+    const plan = findTagTransferCandidates([g], new Set([2]));
+    expect(plan.affectedGroups).toBe(1);
+    expect(plan.uniqueTagIds.sort()).toEqual([20, 30]);
+    expect(plan.transfers).toEqual([
+      { tagId: 20, targetFileIds: [1] },
+      { tagId: 30, targetFileIds: [1] },
+    ]);
+
+    expect(buildFolderBreakdown([g], new Set([2]))).toEqual([
+      { folder: "/Media/Backups/Old/RAW", count: 1, bytes: 400 },
+    ]);
   });
 });
