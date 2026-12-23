@@ -76,10 +76,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   };
 
   return (
-    <div className="h-screen w-screen flex items-center justify-center bg-neutral-950 text-neutral-200 p-4">
+    <div className="flex-1 min-h-full w-full flex items-center justify-center bg-neutral-950 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.08),transparent_60%)] text-neutral-200 p-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-sm bg-neutral-900/70 border border-neutral-800 rounded-2xl p-6 space-y-4 shadow-xl"
+        className="w-full max-w-sm bg-neutral-900/75 border border-neutral-800/90 rounded-2xl p-6 space-y-4 shadow-2xl"
       >
         <div className="flex flex-col items-center text-center gap-2">
           <div className="w-12 h-12 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-emerald-400">

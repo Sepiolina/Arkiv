@@ -395,6 +395,12 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       if (filters?.ext) {
         filtered = filtered.filter((f) => f.ext && f.ext.toLowerCase() === filters.ext?.toLowerCase());
       }
+      if (typeof filters?.minSize === "number") {
+        filtered = filtered.filter((f) => f.size >= filters.minSize!);
+      }
+      if (typeof filters?.maxSize === "number") {
+        filtered = filtered.filter((f) => f.size <= filters.maxSize!);
+      }
       if (filters?.tagIds && filters.tagIds.length > 0) {
         const mode = filters.tagMode || "any";
         filtered = filtered.filter((f) => {

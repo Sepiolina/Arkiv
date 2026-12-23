@@ -1,16 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
   Check,
-  CheckCircle2,
-  ChevronRight,
   Download,
   FileCode,
   FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
-  FolderPlus,
   FolderSync,
   FolderTree,
   GitCompare,
@@ -18,7 +16,6 @@ import {
   Laptop,
   RefreshCw,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -31,9 +28,19 @@ import {
   pickLocalDirectory,
 } from "../api";
 import { formatBytes, formatDate } from "../format";
-import { CompareItem, CompareResult, DiffStatus, DriveInfo, FileRow, Root } from "../types";
+import { useToast } from "../toast";
+import { CompareResult, DiffStatus, DriveInfo, FileRow, Root } from "../types";
+
+const escapeHtml = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
 export const Compare: React.FC = () => {
+  const toast = useToast();
   const [roots, setRoots] = useState<Root[]>([]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [catalogFiles, setCatalogFiles] = useState<FileRow[]>([]);
@@ -46,7 +53,7 @@ export const Compare: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<"all" | DiffStatus>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const deferredSearch = useDeferredValue(searchQuery);
 
   // Folder Picker Modal state
   const [activePickerTarget, setActivePickerTarget] = useState<"A" | "B" | null>(null);
@@ -57,6 +64,20 @@ export const Compare: React.FC = () => {
   // Hidden native file input fallbacks
   const fileInputRefA = useRef<HTMLInputElement>(null);
   const fileInputRefB = useRef<HTMLInputElement>(null);
+  const diffScrollRef = useRef<HTMLDivElement>(null);
+
+  // Close Catalog Folder Picker modal on Escape.
+  useEffect(() => {
+    if (!activePickerTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setActivePickerTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activePickerTarget]);
 
   useEffect(() => {
     const loadPrereqs = async () => {
@@ -139,7 +160,7 @@ export const Compare: React.FC = () => {
           else setFolderB(picked.name);
           const updated = getStoredFiles();
           setCatalogFiles(updated);
-          setActionNotice(
+          toast.success(
             `Selected ${target === "A" ? "Source (A)" : "Target (B)"}: "${picked.name}" (${picked.fileCount} files indexed)`
           );
         }
@@ -165,7 +186,7 @@ export const Compare: React.FC = () => {
       if (target === "A") setFolderA(folderName);
       else setFolderB(folderName);
       setCatalogFiles(getStoredFiles());
-      setActionNotice(
+      toast.success(
         `Selected ${target === "A" ? "Source (A)" : "Target (B)"}: "${folderName}" (${res.count} files indexed)`
       );
     }
@@ -175,12 +196,13 @@ export const Compare: React.FC = () => {
     if (!folderA.trim() || !folderB.trim()) return;
     setComparing(true);
     setError(null);
-    setActionNotice(null);
     try {
       const res = await compareFolders(folderA.trim(), folderB.trim(), verifyContents);
       setResult(res);
     } catch (err) {
-      setError(`Comparison failed: ${String(err)}`);
+      const msg = `Comparison failed: ${String(err)}`;
+      setError(msg);
+      toast.error(msg);
     } finally {
       setComparing(false);
     }
@@ -200,33 +222,37 @@ export const Compare: React.FC = () => {
     }
   };
 
-  const handleExportReport = () => {
-    if (!result) return;
-    const blob = new Blob([JSON.stringify(result, null, 2)], {
-      type: "application/json",
+  const filteredItems = useMemo(() => {
+    const items = result?.items || [];
+    const q = deferredSearch.trim().toLowerCase();
+    return items.filter((item) => {
+      if (filterStatus !== "all" && item.status !== filterStatus) {
+        return false;
+      }
+      if (q) {
+        return item.relPath.toLowerCase().includes(q) || item.name.toLowerCase().includes(q);
+      }
+      return true;
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `arkiv-diff-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setActionNotice("Exported comparison report to JSON");
-  };
+  }, [result, filterStatus, deferredSearch]);
 
-  const filteredItems = (result?.items || []).filter((item) => {
-    if (filterStatus !== "all" && item.status !== filterStatus) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        item.relPath.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q)
-      );
-    }
-    return true;
+  const diffVirtualizer = useVirtualizer({
+    count: filteredItems.length,
+    getScrollElement: () => diffScrollRef.current,
+    initialRect: { width: 900, height: 500 },
+    estimateSize: () => 52,
+    overscan: 12,
   });
+
+  useEffect(() => {
+    if (diffScrollRef.current) diffScrollRef.current.scrollTop = 0;
+  }, [filterStatus, deferredSearch]);
+
+  useEffect(() => {
+    if (filteredItems.length > 0 && diffScrollRef.current) {
+      diffVirtualizer.measure();
+    }
+  }, [filteredItems.length, diffVirtualizer]);
 
   // Filtered picker items
   const qLower = pickerSearchQuery.trim().toLowerCase();
@@ -255,16 +281,17 @@ export const Compare: React.FC = () => {
       item.sizeB !== null ? item.sizeB : "",
       item.mtimeB ? new Date(Math.floor(item.mtimeB / 1000000)).toISOString() : "",
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `compare_${result.pathA.replace(/[^a-zA-Z0-9]/g, "_")}_vs_${result.pathB.replace(/[^a-zA-Z0-9]/g, "_")}.csv`);
+    link.href = url;
+    link.download = `compare_${result.pathA.replace(/[^a-zA-Z0-9]/g, "_")}_vs_${result.pathB.replace(/[^a-zA-Z0-9]/g, "_")}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    setActionNotice("Exported comparison results as CSV");
-    setTimeout(() => setActionNotice(null), 3000);
+    URL.revokeObjectURL(url);
+    toast.success("Exported comparison results as CSV");
   };
 
   const exportAsJSON = () => {
@@ -278,8 +305,7 @@ export const Compare: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setActionNotice("Exported comparison results as JSON");
-    setTimeout(() => setActionNotice(null), 3000);
+    toast.success("Exported comparison results as JSON");
   };
 
   const exportAsHTML = () => {
@@ -288,7 +314,7 @@ export const Compare: React.FC = () => {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Comparison Report: ${result.pathA} vs ${result.pathB}</title>
+  <title>Comparison Report: ${escapeHtml(result.pathA)} vs ${escapeHtml(result.pathB)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 30px; background: #0a0a0a; color: #f5f5f5; }
     h1 { font-size: 18px; margin-bottom: 6px; }
@@ -317,9 +343,9 @@ export const Compare: React.FC = () => {
 <body>
   <h1>Folder Comparison Report</h1>
   <div class="meta">
-    Folder A: ${result.pathA}<br>
-    Folder B: ${result.pathB}<br>
-    Generated: ${new Date().toLocaleString()}
+    Folder A: ${escapeHtml(result.pathA)}<br>
+    Folder B: ${escapeHtml(result.pathB)}<br>
+    Generated: ${escapeHtml(new Date().toLocaleString())}
   </div>
   <div class="summary">
     <div class="card"><div class="title">Identical</div><div class="num" style="color: #34d399">${result.summary.identical}</div></div>
@@ -340,8 +366,8 @@ export const Compare: React.FC = () => {
       ${result.items
         .map(
           (item) => `<tr>
-        <td>${item.relPath}</td>
-        <td><span class="badge badge-${item.status}">${item.status}</span></td>
+        <td>${escapeHtml(item.relPath)}</td>
+        <td><span class="badge badge-${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
         <td>${item.sizeA !== null ? item.sizeA.toLocaleString() + " B" : "—"}</td>
         <td>${item.sizeB !== null ? item.sizeB.toLocaleString() + " B" : "—"}</td>
       </tr>`
@@ -360,8 +386,7 @@ export const Compare: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setActionNotice("Exported printable HTML comparison report");
-    setTimeout(() => setActionNotice(null), 3000);
+    toast.success("Exported printable HTML comparison report");
   };
 
   return (
@@ -405,7 +430,7 @@ export const Compare: React.FC = () => {
         {result && (
           <div className="flex items-center gap-2">
             <button
-              onClick={handleExportReport}
+              onClick={exportAsJSON}
               id="btn-export-diff"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
             >
@@ -487,7 +512,7 @@ export const Compare: React.FC = () => {
                         setActivePickerTarget("A");
                         setPickerSearchQuery("");
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-white text-xs font-medium cursor-pointer transition-colors"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-neutral-100 text-xs font-medium cursor-pointer transition-colors"
                       title="Pick a folder that is already in the catalog"
                     >
                       <FolderTree className="w-3 h-3 text-neutral-400" />
@@ -549,7 +574,7 @@ export const Compare: React.FC = () => {
                 id="btn-swap-folders"
                 onClick={handleSwap}
                 title="Swap Folder A and Folder B"
-                className="group p-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-white transition-all shadow-sm cursor-pointer hover:rotate-180 duration-300"
+                className="group p-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-neutral-100 transition-all shadow-sm cursor-pointer hover:rotate-180 duration-300"
               >
                 <ArrowLeftRight className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
               </button>
@@ -586,7 +611,7 @@ export const Compare: React.FC = () => {
                         setActivePickerTarget("B");
                         setPickerSearchQuery("");
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-white text-xs font-medium cursor-pointer transition-colors"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-neutral-100 text-xs font-medium cursor-pointer transition-colors"
                       title="Pick a folder that is already in the catalog"
                     >
                       <FolderTree className="w-3 h-3 text-neutral-400" />
@@ -674,8 +699,16 @@ export const Compare: React.FC = () => {
 
         {/* Catalog Folder Picker Modal */}
         {activePickerTarget && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
-            <div className="w-full max-w-lg bg-neutral-900 border border-neutral-700/80 rounded-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setActivePickerTarget(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-neutral-900 border border-neutral-700/80 rounded-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+            >
               {/* Modal Header */}
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -873,13 +906,6 @@ export const Compare: React.FC = () => {
           </div>
         )}
 
-        {actionNotice && (
-          <div className="p-3 rounded-lg bg-emerald-950/60 border border-emerald-800 text-xs text-emerald-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>{actionNotice}</span>
-          </div>
-        )}
-
         {/* Results Section */}
         {result && (
           <div className="space-y-4">
@@ -887,9 +913,9 @@ export const Compare: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <button
                 onClick={() => setFilterStatus("all")}
-                className={`p-3 rounded-xl border text-left transition-colors ${
+                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                   filterStatus === "all"
-                    ? "bg-neutral-800 border-neutral-600 text-white"
+                    ? "bg-neutral-800 border-neutral-600 text-neutral-100"
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
@@ -958,14 +984,35 @@ export const Compare: React.FC = () => {
             {/* Filter Search & Export Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[240px]">
-                <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  data-page-filter
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && searchQuery) {
+                      e.stopPropagation();
+                      setSearchQuery("");
+                    }
+                  }}
                   placeholder="Filter by relative path or file name..."
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-hidden focus:border-neutral-700"
+                  className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-neutral-900 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500/70 transition-colors"
                 />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label="Clear filter"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                    /
+                  </kbd>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -1027,80 +1074,103 @@ export const Compare: React.FC = () => {
                   No files matching current filter criteria.
                 </div>
               ) : (
-                <div className="divide-y divide-neutral-800/60 text-xs">
-                  {filteredItems.map((item) => (
-                    <div
-                      key={item.relPath}
-                      className="grid grid-cols-[1.5fr_100px_1.5fr] items-center px-4 py-2.5 hover:bg-neutral-800/30 transition-colors"
-                    >
-                      {/* Left: Folder A details */}
-                      <div className="min-w-0 pr-3">
-                        <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
-                        {item.sizeA !== null ? (
-                          <div className="text-[10px] text-neutral-500 flex items-center gap-2 mt-0.5">
-                            <span>{formatBytes(item.sizeA)}</span>
-                            <span>•</span>
-                            <span>{formatDate(item.mtimeA || 0)}</span>
-                            {item.hashA && (
-                              <span className="font-mono text-neutral-600 truncate max-w-[120px]">
-                                {item.hashA.substring(0, 10)}...
-                              </span>
+                <div
+                  ref={diffScrollRef}
+                  className="h-[min(60vh,560px)] overflow-auto text-xs"
+                >
+                  <div
+                    style={{
+                      height: `${diffVirtualizer.getTotalSize()}px`,
+                      width: "100%",
+                      position: "relative",
+                    }}
+                  >
+                    {diffVirtualizer.getVirtualItems().map((vRow) => {
+                      const item = filteredItems[vRow.index];
+                      if (!item) return null;
+                      return (
+                        <div
+                          key={item.relPath}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            left: 0,
+                            width: "100%",
+                            height: `${vRow.size}px`,
+                            transform: `translateY(${vRow.start}px)`,
+                          }}
+                          className="grid grid-cols-[1.5fr_100px_1.5fr] items-center px-4 border-b border-neutral-800/60 hover:bg-neutral-800/30 transition-colors"
+                        >
+                          {/* Left: Folder A details */}
+                          <div className="min-w-0 pr-3">
+                            <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
+                            {item.sizeA !== null ? (
+                              <div className="text-[10px] text-neutral-500 flex items-center gap-2 mt-0.5 tabular-nums">
+                                <span>{formatBytes(item.sizeA)}</span>
+                                <span>•</span>
+                                <span>{formatDate(item.mtimeA || 0)}</span>
+                                {item.hashA && (
+                                  <span className="font-mono text-neutral-600 truncate max-w-[120px]">
+                                    {item.hashA.substring(0, 10)}...
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-neutral-600 italic">Not present in A</div>
                             )}
                           </div>
-                        ) : (
-                          <div className="text-[10px] text-neutral-600 italic">Not present in A</div>
-                        )}
-                      </div>
 
-                      {/* Center: Status Indicator */}
-                      <div className="flex items-center justify-center">
-                        {item.status === "identical" && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                            <span>Identical</span>
-                          </div>
-                        )}
-                        {item.status === "modified" && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            <span>Modified</span>
-                          </div>
-                        )}
-                        {item.status === "only_in_a" && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-blue-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                            <span>Only in A</span>
-                          </div>
-                        )}
-                        {item.status === "only_in_b" && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-purple-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                            <span>Only in B</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Right: Folder B details */}
-                      <div className="min-w-0 pl-3 text-right">
-                        <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
-                        {item.sizeB !== null ? (
-                          <div className="text-[10px] text-neutral-500 flex items-center gap-2 justify-end mt-0.5">
-                            {item.hashB && (
-                              <span className="font-mono text-neutral-600 truncate max-w-[120px]">
-                                {item.hashB.substring(0, 10)}...
-                              </span>
+                          {/* Center: Status Indicator */}
+                          <div className="flex items-center justify-center">
+                            {item.status === "identical" && (
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                <span>Identical</span>
+                              </div>
                             )}
-                            <span>•</span>
-                            <span>{formatDate(item.mtimeB || 0)}</span>
-                            <span>•</span>
-                            <span>{formatBytes(item.sizeB)}</span>
+                            {item.status === "modified" && (
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                                <span>Modified</span>
+                              </div>
+                            )}
+                            {item.status === "only_in_a" && (
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-blue-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                                <span>Only in A</span>
+                              </div>
+                            )}
+                            {item.status === "only_in_b" && (
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-purple-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
+                                <span>Only in B</span>
+                              </div>
+                            )}
                           </div>
-                        ) : (
-                          <div className="text-[10px] text-neutral-600 italic">Not present in B</div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+
+                          {/* Right: Folder B details */}
+                          <div className="min-w-0 pl-3 text-right">
+                            <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
+                            {item.sizeB !== null ? (
+                              <div className="text-[10px] text-neutral-500 flex items-center gap-2 justify-end mt-0.5 tabular-nums">
+                                {item.hashB && (
+                                  <span className="font-mono text-neutral-600 truncate max-w-[120px]">
+                                    {item.hashB.substring(0, 10)}...
+                                  </span>
+                                )}
+                                <span>•</span>
+                                <span>{formatDate(item.mtimeB || 0)}</span>
+                                <span>•</span>
+                                <span>{formatBytes(item.sizeB)}</span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-neutral-600 italic">Not present in B</div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

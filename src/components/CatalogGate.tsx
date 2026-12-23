@@ -7,8 +7,8 @@ import { LockScreen } from "./LockScreen";
 
 /** Shown after "Prepare to unplug": nothing is open, the drive can go. */
 const UnpluggedScreen: React.FC<{ path: string; onReopen: () => void }> = ({ path, onReopen }) => (
-  <div className="h-screen w-screen flex items-center justify-center bg-neutral-950 text-neutral-200 p-6">
-    <div className="max-w-sm text-center space-y-3">
+  <div className="flex-1 min-h-full w-full flex items-center justify-center bg-neutral-950 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.08),transparent_60%)] text-neutral-200 p-6">
+    <div className="max-w-sm w-full text-center space-y-3 rounded-2xl bg-neutral-900/75 border border-neutral-800/90 p-7 shadow-2xl">
       <div className="mx-auto w-12 h-12 rounded-xl bg-emerald-950/60 border border-emerald-800 flex items-center justify-center">
         <Usb className="w-6 h-6 text-emerald-400" />
       </div>
@@ -20,7 +20,7 @@ const UnpluggedScreen: React.FC<{ path: string; onReopen: () => void }> = ({ pat
       <button
         type="button"
         onClick={onReopen}
-        className="mt-2 px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+        className="mt-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors cursor-pointer"
       >
         Keep working
       </button>
@@ -89,7 +89,7 @@ export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [canAutoLock]);
 
-  if (!status) return <div className="h-screen w-screen bg-neutral-950" />;
+  if (!status) return <div className="flex-1 min-h-full w-full bg-neutral-950" />;
   if (status.closed) {
     return (
       <UnpluggedScreen

@@ -1,7 +1,9 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { ShortcutsModal } from "./components/ShortcutsModal";
-import { Sidebar } from "./components/Sidebar";
+import { NAV_GROUPS, Sidebar } from "./components/Sidebar";
+import { TitleBar } from "./components/TitleBar";
 import { Browse } from "./pages/Browse";
 import { Drives } from "./pages/Drives";
 import { History } from "./pages/History";
@@ -12,7 +14,7 @@ import { Organize } from "./pages/Organize";
 import { Transfer } from "./pages/Transfer";
 import { LiveJobBar } from "./components/LiveJobBar";
 import { CatalogGate } from "./components/CatalogGate";
-import { lockAllSecurity, prepareUnplug } from "./api";
+import { isTauri, lockAllSecurity, prepareUnplug } from "./api";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider, useToast } from "./toast";
@@ -38,7 +40,24 @@ export const PAGE_KEYS: Record<string, Page> = {
   "0": "settings",
 };
 
-function MainLayout() {
+interface TitleBarSlot {
+  pageLabel: string | null;
+  onOpenCommandPalette: (() => void) | null;
+}
+
+const PAGE_LABELS: Record<Page, string> = (() => {
+  const map: Record<string, string> = { settings: "Settings" };
+  for (const g of NAV_GROUPS) {
+    for (const item of g.items) map[item.id] = item.label;
+  }
+  return map as Record<Page, string>;
+})();
+
+function MainLayout({
+  onTitleBarChange,
+}: {
+  onTitleBarChange: (slot: TitleBarSlot) => void;
+}) {
   const [page, setPage] = useState<Page>("browse");
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
@@ -65,6 +84,22 @@ function MainLayout() {
       return next;
     });
   }, []);
+
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+
+  // Publish active page label and command palette trigger to the outer TitleBar.
+  useEffect(() => {
+    onTitleBarChange({
+      pageLabel: PAGE_LABELS[page] ?? null,
+      onOpenCommandPalette: openPalette,
+    });
+  }, [page, openPalette, onTitleBarChange]);
+
+  useEffect(() => {
+    return () => {
+      onTitleBarChange({ pageLabel: null, onOpenCommandPalette: null });
+    };
+  }, [onTitleBarChange]);
 
   const handleLockAll = useCallback(async () => {
     const res = await lockAllSecurity();
@@ -193,9 +228,9 @@ function MainLayout() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-neutral-950 text-neutral-100 font-sans transition-colors duration-150">
+    <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-neutral-950 text-neutral-100 font-sans transition-colors duration-150">
       {/* Main split: Sidebar + current page */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar
           currentPage={page}
           onSelectPage={setPage}
@@ -207,12 +242,15 @@ function MainLayout() {
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-neutral-950">
           <Suspense
             fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
-                Loading…
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500">
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                <span>Loading…</span>
               </div>
             }
           >
-            {renderPageContent()}
+            <div key={page} className="page-enter flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
+              {renderPageContent()}
+            </div>
           </Suspense>
         </main>
       </div>
@@ -244,13 +282,39 @@ function MainLayout() {
   );
 }
 
+function AppShell() {
+  const [slot, setSlot] = useState<TitleBarSlot>({
+    pageLabel: null,
+    onOpenCommandPalette: null,
+  });
+  const [isMaximized, setIsMaximized] = useState(false);
+  const inTauri = useMemo(() => isTauri(), []);
+
+  return (
+    <div
+      className={`flex flex-col h-screen w-screen overflow-hidden bg-neutral-950 text-neutral-100 font-sans transition-colors duration-150 ${
+        inTauri && !isMaximized ? "border border-neutral-800/90" : ""
+      }`}
+    >
+      <TitleBar
+        pageLabel={slot.pageLabel}
+        onOpenCommandPalette={slot.onOpenCommandPalette}
+        onMaximizedChange={setIsMaximized}
+      />
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <CatalogGate>
+          <MainLayout onTitleBarChange={setSlot} />
+        </CatalogGate>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <CatalogGate>
-          <MainLayout />
-        </CatalogGate>
+        <AppShell />
       </ToastProvider>
     </ThemeProvider>
   );

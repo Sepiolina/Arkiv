@@ -142,29 +142,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       } bg-neutral-900 border-r border-neutral-800 flex flex-col justify-between shrink-0 select-none text-neutral-300 transition-all duration-200 ease-in-out relative group`}
     >
       <div>
-        {/* Header / Logo / Collapse Button */}
-        <div className="h-14 px-3 flex items-center justify-between border-b border-neutral-800">
+        {/* Header / Collapse Button (brand lives in the top TitleBar) */}
+        <div className="h-11 px-3 flex items-center justify-between border-b border-neutral-800/80">
           {!isCollapsed ? (
             <>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded bg-neutral-800 border border-neutral-700 flex items-center justify-center text-emerald-400 shrink-0">
-                  <HardDrive className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold tracking-wider text-neutral-100 uppercase truncate">
-                    Arkiv
-                  </div>
-                  <div className="text-[10px] text-neutral-400 font-mono tracking-tight truncate">
-                    Portable Catalog
-                  </div>
-                </div>
-              </div>
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 pl-1">
+                Navigation
+              </span>
               <button
                 type="button"
                 id="sidebar-collapse-btn"
                 onClick={handleToggle}
                 title="Collapse sidebar ([)"
-                className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer shrink-0 ml-1"
+                className="p-1.5 rounded-md text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
               >
                 <PanelLeftClose className="w-4 h-4" />
               </button>
@@ -176,10 +166,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 id="sidebar-expand-btn"
                 onClick={handleToggle}
                 title="Expand sidebar ([)"
-                className="w-9 h-9 rounded-md bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 hover:border-neutral-600 flex items-center justify-center text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-md bg-neutral-800/70 hover:bg-neutral-800 border border-neutral-700/80 flex items-center justify-center text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
               >
-                <HardDrive className="w-4 h-4 group-hover:hidden" />
-                <PanelLeftOpen className="w-4 h-4 hidden group-hover:inline-block text-neutral-300" />
+                <PanelLeftOpen className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -215,14 +204,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 id={`nav-item-${item.id}`}
                 onClick={() => onSelectPage(item.id)}
                 title={isCollapsed ? `${item.label} (${item.shortcut})` : undefined}
-                className={`w-full flex items-center rounded-md text-xs font-medium transition-colors ${
+                className={`relative w-full flex items-center rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   isCollapsed ? "justify-center p-2.5" : "gap-3 px-3 py-2 text-left"
                 } ${
                   isActive
-                    ? "bg-neutral-800 text-neutral-100 shadow-sm border border-neutral-700/60"
-                    : "hover:bg-neutral-800/60 text-neutral-400 hover:text-neutral-200"
+                    ? "bg-emerald-950/50 text-neutral-100 shadow-xs border border-emerald-800/60"
+                    : "hover:bg-neutral-800/60 text-neutral-400 hover:text-neutral-200 border border-transparent"
                 }`}
               >
+                {!isCollapsed && isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 rounded-full bg-emerald-400"
+                  />
+                )}
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
                     isActive ? "text-emerald-400" : "text-neutral-400"
@@ -237,9 +232,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 ) : (
                   !isCollapsed && (
-                    <span className="text-[10px] text-neutral-400 font-mono opacity-60">
+                    <kbd className="px-1 py-px rounded bg-neutral-950/60 border border-neutral-800/90 text-[10px] text-neutral-500 font-mono leading-none">
                       {item.shortcut}
-                    </span>
+                    </kbd>
                   )
                 )}
               </button>
@@ -255,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return (
       <div className="p-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
         {!isCollapsed ? (
-          <div className="space-y-2">
+          <div className="space-y-2 rounded-lg bg-neutral-950/60 border border-neutral-800/80 p-2">
             <div className="flex items-center justify-between gap-2" title={statusTitle}>
               <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-neutral-300">
                 <StatusIcon className={`w-3.5 h-3.5 shrink-0 ${portable ? "text-emerald-400" : "text-neutral-500"}`} />
@@ -272,7 +267,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   id="sidebar-unplug"
                   onClick={() => void prepareUnplug()}
                   title="Save and close the catalog so this drive can be removed"
-                  className="shrink-0 px-2 py-0.5 rounded border border-neutral-700 text-[10px] text-neutral-300 hover:text-white hover:border-emerald-600"
+                  className="shrink-0 px-2 py-0.5 rounded border border-neutral-700 text-[10px] text-neutral-300 hover:text-neutral-100 hover:border-emerald-600 transition-colors cursor-pointer"
                 >
                   Unplug
                 </button>

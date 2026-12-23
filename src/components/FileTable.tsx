@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ExternalLink,
   Folder,
+  Loader2,
   Tag as TagIcon,
   Trash2,
 } from "lucide-react";
@@ -57,6 +58,7 @@ export const FileTable: React.FC<FileTableProps> = ({
   const rowVirtualizer = useVirtualizer({
     count: hasMore ? files.length + 1 : files.length,
     getScrollElement: () => parentRef.current,
+    initialRect: { width: 800, height: 600 },
     estimateSize: () => 36,
     overscan: 15,
   });
@@ -186,6 +188,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                   }}
                   className="flex items-center justify-center text-xs text-neutral-500 py-2"
                 >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400 mr-2" />
                   Loading more items...
                 </div>
               );

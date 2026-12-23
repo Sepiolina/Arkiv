@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
-  CheckCircle2,
   Filter,
   FolderInput,
   LayoutGrid,
   List,
+  Loader2,
   Search as SearchIcon,
   Tag as TagIcon,
   Trash2,
@@ -27,9 +27,9 @@ import {
   updateTag,
   errorMessage,
   isTauri,
-  notifyError,
 } from "../api";
-import { sortFileRows } from "../format";
+import { formatBytes, sortFileRows } from "../format";
+import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import { Confirm } from "../components/Confirm";
 import { ContextMenu } from "../components/ContextMenu";
 import { Empty } from "../components/Empty";
@@ -43,6 +43,7 @@ import { TagPicker } from "../components/TagPicker";
 import { FileRow, Filters, Kind, SortKey, Tag as TagType } from "../types";
 
 export const Search: React.FC = () => {
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [filters, setFilters] = useState<Filters>({
@@ -54,6 +55,7 @@ export const Search: React.FC = () => {
     tagId: null,
     tagIds: [],
     tagMode: "any",
+    untagged: false,
     volumeId: null,
   });
 
@@ -76,7 +78,6 @@ export const Search: React.FC = () => {
   const [tagFilterPickerOpen, setTagFilterPickerOpen] = useState(false);
   const [batchTagPickerOpen, setBatchTagPickerOpen] = useState(false);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
-  const [batchMessage, setBatchMessage] = useState<string | null>(null);
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
 
   // Context Menu & Rename States
@@ -98,10 +99,13 @@ export const Search: React.FC = () => {
 
   // Ignore responses from searches that were superseded by a newer one.
   const requestSeq = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressNextReloadRef = useRef(false);
 
-  const executeSearch = async (reset = true) => {
+  const executeSearch = async (reset = true, queryOverride?: string) => {
     if (!reset && (isLoadingMore || cursor === null)) return;
     const seq = reset ? ++requestSeq.current : requestSeq.current;
+    const activeQuery = queryOverride !== undefined ? queryOverride : query;
     if (reset) {
       setLoading(true);
     } else {
@@ -109,7 +113,7 @@ export const Search: React.FC = () => {
     }
 
     try {
-      const res = await search(query, filters, sortKey, reset ? null : cursor, sortOrder);
+      const res = await search(activeQuery, filters, sortKey, reset ? null : cursor, sortOrder);
       if (seq !== requestSeq.current) return; // stale
       // The desktop backend returns pages already in the requested order.
       const order = (rows: FileRow[]) => (isTauri() ? rows : sortFileRows(rows, sortKey, sortOrder));
@@ -123,7 +127,7 @@ export const Search: React.FC = () => {
     } catch (err) {
       if (seq !== requestSeq.current) return;
       console.error("Search failed:", err);
-      notifyError(`Search failed: ${errorMessage(err)}`);
+      toast.error(`Search failed: ${errorMessage(err)}`);
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -137,6 +141,40 @@ export const Search: React.FC = () => {
     setLastSelectedId(null);
     executeSearch(true);
   }, [filters, sortKey]);
+
+  // Live debounced search as the user types (skips initial mount).
+  const firstQueryRun = useRef(true);
+  useEffect(() => {
+    if (firstQueryRun.current) {
+      firstQueryRun.current = false;
+      return;
+    }
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      executeSearch(true, query);
+    }, 180);
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, [query]);
+
+  // Sync automatically when an Undo or another page modifies the catalog.
+  useCatalogChanged(() => {
+    if (suppressNextReloadRef.current) {
+      suppressNextReloadRef.current = false;
+      return;
+    }
+    void executeSearch(true);
+    void refreshTags();
+  });
+
+  const selectedBytes = useMemo(() => {
+    if (selectedIds.size === 0) return 0;
+    let sum = 0;
+    for (const f of files) if (selectedIds.has(f.id)) sum += f.size;
+    return sum;
+  }, [files, selectedIds]);
 
   // Direction changed: the desktop backend re-sorts all pages; the browser
   // preview re-orders what it has.
@@ -320,8 +358,9 @@ export const Search: React.FC = () => {
     if (detailFile && detailFile.id === fileId) {
       setDetailFile(updated);
     }
-    setBatchMessage(`Renamed to "${newName}"`);
-    setTimeout(() => setBatchMessage(null), 3500);
+    toast.success(`Renamed to "${newName}"`);
+    suppressNextReloadRef.current = true;
+    notifyCatalogChanged();
   };
 
   const handleRequestMove = async (destination: string) => {
@@ -338,11 +377,18 @@ export const Search: React.FC = () => {
       setConfirmMoveOpen(false);
       setSelectedIds(new Set());
       setLastSelectedId(null);
-      setBatchMessage(`Moved ${report.ok} item(s) to "${destination || "root"}"`);
-      setTimeout(() => setBatchMessage(null), 4000);
-      executeSearch(true);
+      const summary = describeReport(`Moved to "${destination || "root"}":`, report);
+      if (report.failed > 0) {
+        toast.error(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      } else {
+        toast.success(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      }
+      suppressNextReloadRef.current = true;
+      notifyCatalogChanged();
+      await executeSearch(true);
     } catch (err) {
       console.error("Move failed:", err);
+      toast.error(`Move failed: ${errorMessage(err)}`);
     } finally {
       setConfirmMoveOpen(false);
       setPendingMoveDest("");
@@ -361,15 +407,22 @@ export const Search: React.FC = () => {
   const handleTrashSelected = async () => {
     const ids = Array.from(selectedIds);
     try {
-      await trashFiles(ids);
+      const report = await trashFiles(ids);
       setConfirmTrashOpen(false);
       setSelectedIds(new Set());
       setLastSelectedId(null);
-      setBatchMessage(`Moved ${ids.length} file(s) to safe trash`);
-      setTimeout(() => setBatchMessage(null), 4000);
-      executeSearch(true);
+      const summary = describeReport("Moved to safe trash:", report);
+      if (report.failed > 0) {
+        toast.error(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      } else {
+        toast.success(summary, { undoBatch: report.ok > 0 ? report.batch : undefined });
+      }
+      suppressNextReloadRef.current = true;
+      notifyCatalogChanged();
+      await executeSearch(true);
     } catch (err) {
       console.error("Trash failed:", err);
+      toast.error(`Trash failed: ${errorMessage(err)}`);
       setConfirmTrashOpen(false);
     }
   };
@@ -407,22 +460,28 @@ export const Search: React.FC = () => {
 
   const handleBatchTag = async (tagId: number) => {
     const ids = Array.from(selectedIds);
-    await tagFiles(ids, tagId);
-    const tag = tags.find((t) => t.id === tagId);
-    setBatchMessage(`Tagged ${ids.length} files with "${tag?.name || "Tag"}"`);
-    setTimeout(() => setBatchMessage(null), 3500);
-    refreshTags();
+    try {
+      await tagFiles(ids, tagId);
+      const tag = tags.find((t) => t.id === tagId);
+      toast.success(`Tagged ${ids.length} ${ids.length === 1 ? "file" : "files"} with "${tag?.name || "Tag"}"`);
+      await refreshTags();
+    } catch (err) {
+      toast.error(`Tagging failed: ${errorMessage(err)}`);
+    }
   };
 
   const handleBatchMultiTag = async (selectedTagsList: TagType[]) => {
     const ids = Array.from(selectedIds);
-    for (const t of selectedTagsList) {
-      await tagFiles(ids, t.id);
+    try {
+      for (const t of selectedTagsList) {
+        await tagFiles(ids, t.id);
+      }
+      const tagNames = selectedTagsList.map((t) => t.name).join(", ");
+      toast.success(`Applied ${selectedTagsList.length} tags (${tagNames}) to ${ids.length} ${ids.length === 1 ? "file" : "files"}`);
+      await refreshTags();
+    } catch (err) {
+      toast.error(`Tagging failed: ${errorMessage(err)}`);
     }
-    const tagNames = selectedTagsList.map((t) => t.name).join(", ");
-    setBatchMessage(`Applied ${selectedTagsList.length} tags (${tagNames}) to ${ids.length} files`);
-    setTimeout(() => setBatchMessage(null), 3500);
-    refreshTags();
   };
 
   const handleRemoveFilterTag = (tagIdToRemove: number) => {
@@ -451,6 +510,30 @@ export const Search: React.FC = () => {
     }));
   };
 
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    filters.kind !== null ||
+    filters.minSize !== null ||
+    !!filters.untagged ||
+    (filters.tagIds?.length ?? 0) > 0;
+
+  const handleResetFilters = () => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    setQuery("");
+    setFilters({
+      kind: null,
+      ext: null,
+      minSize: null,
+      maxSize: null,
+      modifiedAfter: null,
+      tagId: null,
+      tagIds: [],
+      tagMode: "any",
+      untagged: false,
+      volumeId: null,
+    });
+  };
+
   const kinds: (Kind | "all")[] = ["all", "image", "video", "audio", "pdf", "doc", "archive", "code", "other"];
 
   return (
@@ -461,29 +544,45 @@ export const Search: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              executeSearch(true);
+              if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+              void executeSearch(true, query);
             }}
             className="flex-1 relative flex items-center"
           >
             <SearchIcon className="w-4 h-4 text-neutral-500 absolute left-3 pointer-events-none" />
             <input
+              data-page-filter
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) {
+                  e.stopPropagation();
+                  if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+                  setQuery("");
+                  void executeSearch(true, "");
+                }
+              }}
               placeholder="Search file and folder names…"
-              className="w-full pl-9 pr-8 py-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500 transition-colors"
+              className="w-full pl-9 pr-9 py-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500 transition-colors"
             />
-            {query && (
+            {query ? (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => {
+                  if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
                   setQuery("");
-                  executeSearch(true);
+                  void executeSearch(true, "");
                 }}
-                className="absolute right-2.5 text-neutral-500 hover:text-neutral-300"
+                className="absolute right-2.5 text-neutral-500 hover:text-neutral-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
+            ) : (
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2.5 pointer-events-none">
+                /
+              </kbd>
             )}
           </form>
 
@@ -536,6 +635,53 @@ export const Search: React.FC = () => {
               </button>
             );
           })}
+
+          {/* Min size & Untagged filters */}
+          <select
+            aria-label="Minimum file size"
+            value={filters.minSize ?? ""}
+            onChange={(e) =>
+              setFilters((prev) => ({
+                ...prev,
+                minSize: e.target.value ? Number(e.target.value) : null,
+              }))
+            }
+            className="px-2 py-0.5 rounded bg-neutral-900 border border-neutral-700 text-[11px] text-neutral-300 focus:outline-hidden focus:border-emerald-500 cursor-pointer"
+          >
+            <option value="">Any size</option>
+            <option value={1024 * 1024}>≥ 1 MB</option>
+            <option value={10 * 1024 * 1024}>≥ 10 MB</option>
+            <option value={100 * 1024 * 1024}>≥ 100 MB</option>
+            <option value={1024 * 1024 * 1024}>≥ 1 GB</option>
+          </select>
+
+          <button
+            type="button"
+            aria-pressed={!!filters.untagged}
+            onClick={() =>
+              setFilters((prev) => ({
+                ...prev,
+                untagged: !prev.untagged,
+              }))
+            }
+            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+              filters.untagged
+                ? "bg-emerald-950 border border-emerald-800 text-emerald-300"
+                : "bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 text-neutral-400"
+            }`}
+          >
+            Untagged
+          </button>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium px-1 cursor-pointer"
+            >
+              Reset filters
+            </button>
+          )}
 
           {/* Categorized Multi-Tag filter controls */}
           <div className="ml-auto relative flex flex-wrap items-center gap-1.5">
@@ -601,7 +747,7 @@ export const Search: React.FC = () => {
               onClick={() => setTagFilterPickerOpen((prev) => !prev)}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer border ${
                 (filters.tagIds || []).length > 0
-                  ? "bg-neutral-800 border-neutral-700 text-neutral-200 hover:text-white"
+                  ? "bg-neutral-800 border-neutral-700 text-neutral-200 hover:text-neutral-100"
                   : "bg-neutral-800/80 hover:bg-neutral-800 border-neutral-700 text-neutral-300"
               }`}
             >
@@ -643,21 +789,14 @@ export const Search: React.FC = () => {
         </div>
       </div>
 
-      {/* Batch Actions Feedback */}
-      {batchMessage && (
-        <div className="h-8 px-4 bg-emerald-950/80 border-b border-emerald-800 flex items-center justify-between text-xs text-emerald-300 shrink-0 animate-in fade-in duration-150">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{batchMessage}</span>
-          </div>
-        </div>
-      )}
-
       {/* Batch Actions Bar */}
       {selectedIds.size > 0 && (
         <div className="h-10 px-4 bg-emerald-950/40 border-b border-emerald-900/60 flex items-center justify-between text-xs text-emerald-200 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold tabular-nums">{selectedIds.size}</span> files selected
+          <div className="flex items-center gap-2 tabular-nums">
+            <span className="font-semibold">{selectedIds.size}</span>
+            <span>{selectedIds.size === 1 ? "file" : "files"} selected</span>
+            <span className="text-neutral-500">·</span>
+            <span className="font-mono text-emerald-300">{formatBytes(selectedBytes)}</span>
             <button
               type="button"
               onClick={() => handleSelectAll(false)}
@@ -676,7 +815,7 @@ export const Search: React.FC = () => {
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-850 border border-neutral-700 text-neutral-200 text-xs font-medium cursor-pointer transition-colors"
               >
                 <TagIcon className="w-3 h-3 text-emerald-400" />
-                <span>Tag Selected ({tags.length})</span>
+                <span>Tag</span>
               </button>
 
               {batchTagPickerOpen && (
@@ -739,8 +878,9 @@ export const Search: React.FC = () => {
       {/* Results Container */}
       <div className="flex-1 flex min-h-0 p-3 overflow-hidden">
         {loading ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
-            Executing search...
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500">
+            <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+            <span>Searching catalog…</span>
           </div>
         ) : files.length === 0 ? (
           <Empty
@@ -788,7 +928,7 @@ export const Search: React.FC = () => {
         title={selectedIds.size > 1 ? `Confirm Bulk Deletion (${selectedIds.size} files)` : "Confirm Deletion"}
         description={`Are you sure you want to move ${selectedIds.size} selected file${
           selectedIds.size > 1 ? "s" : ""
-        } to safe trash? This will remove the files from their current location. You can undo this anytime from Settings.`}
+        } to safe trash? This will remove the files from their current location. You can undo this anytime from the notification or History.`}
         confirmLabel={selectedIds.size > 1 ? `Delete ${selectedIds.size} Files` : "Delete File"}
         cancelLabel="Cancel"
         isDestructive

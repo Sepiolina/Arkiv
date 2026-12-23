@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useReducer, useState } from "react";
 import {
   Check,
   Clock,
@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { openFile, revealFile } from "../api";
 import { formatBytes, formatDate, getKindIcon } from "../format";
+import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
 import { FileRow, Tag as TagType } from "../types";
 import { TagPicker } from "./TagPicker";
 
@@ -39,6 +40,15 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
+
+  useEffect(() => subscribeThumbs(bumpThumbs), []);
+
+  useEffect(() => {
+    if (file && file.hasThumb && !file.offline && !file.missing) {
+      requestThumbs([file.id]);
+    }
+  }, [file]);
 
   // Escape closes the picker first, then the dialog.
   useEffect(() => {
@@ -55,6 +65,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
   if (!file) return null;
 
   const Icon = getKindIcon(file.kind);
+  const thumbUrl = file.hasThumb && !file.offline && !file.missing ? getCachedThumb(file.id) : null;
 
   const fullPath = file.parentPath
     ? `${file.parentPath}/${file.name}`.replace(/\/+/g, "/")
@@ -141,6 +152,17 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
 
         {/* Content Body */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {/* Image Thumbnail Preview */}
+          {thumbUrl && (
+            <div className="rounded-lg bg-neutral-950/80 border border-neutral-800 p-1.5 flex items-center justify-center">
+              <img
+                src={thumbUrl}
+                alt={file.name}
+                className="max-h-48 w-full object-contain rounded"
+              />
+            </div>
+          )}
+
           {/* Path Card */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-medium text-neutral-400">
