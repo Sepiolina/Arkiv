@@ -40,9 +40,9 @@ pub use organize::{
 };
 pub use query::{
     add_scanned_files_to_catalog, browse_files, calculate_stats, determine_kind, find_duplicates,
-    get_catalog_files, open_file_externally, open_path_with_system, resolve_thumb_url,
-    reveal_file_in_explorer, search_files, DupGroup, DupPage, FilePage, FileRow, Filters, Kind,
-    KindStat, Stats,
+    find_duplicates_with_progress, get_catalog_files, open_file_externally, open_path_with_system,
+    resolve_thumb_url, reveal_file_in_explorer, search_files, DupGroup, DupPage, DupProgress,
+    FilePage, FileRow, Filters, Kind, KindStat, Stats,
 };
 pub use scan::{
     cancel_scan_job, finish_scan_job, scan_root_into_catalog, start_scan_job,

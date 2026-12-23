@@ -24,8 +24,18 @@ export const CleanUp: React.FC = () => {
       return "duplicates";
     }
   });
+  // Mount tabs lazily on first visit and keep them alive so switching is instant
+  // and preserves scroll position, filters, and selection.
+  const [visited, setVisited] = useState<Set<View>>(() => new Set([view]));
+
   const choose = (v: View) => {
     setView(v);
+    setVisited((prev) => {
+      if (prev.has(v)) return prev;
+      const next = new Set(prev);
+      next.add(v);
+      return next;
+    });
     try {
       localStorage.setItem(KEY, v);
     } catch {
@@ -52,8 +62,10 @@ export const CleanUp: React.FC = () => {
                 aria-selected={active}
                 title={v.hint}
                 onClick={() => choose(v.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium ${
-                  active ? "bg-neutral-800 text-emerald-300 border border-neutral-700" : "text-neutral-400 hover:text-neutral-200"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? "bg-neutral-800 text-emerald-300 border border-neutral-700 shadow-xs"
+                    : "border border-transparent text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/50"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -63,7 +75,22 @@ export const CleanUp: React.FC = () => {
           })}
         </div>
       </div>
-      {view === "duplicates" ? <Duplicates /> : view === "space" ? <Stats /> : <SafeDelete />}
+
+      {visited.has("duplicates") && (
+        <div className={view === "duplicates" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
+          <Duplicates />
+        </div>
+      )}
+      {visited.has("space") && (
+        <div className={view === "space" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
+          <Stats />
+        </div>
+      )}
+      {visited.has("shred") && (
+        <div className={view === "shred" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
+          <SafeDelete />
+        </div>
+      )}
     </div>
   );
 };

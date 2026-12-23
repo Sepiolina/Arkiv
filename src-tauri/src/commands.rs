@@ -220,9 +220,50 @@ pub fn search(text: String, filters: Option<Filters>, sort: String, cursor: Opti
     core::search_files(&text, &filters.unwrap_or_default(), &sort, cursor.as_deref())
 }
 
+static DUP_CANCEL: std::sync::OnceLock<
+    std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+> = std::sync::OnceLock::new();
+
+fn dup_cancel_slot(
+) -> &'static std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+    DUP_CANCEL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 #[tauri::command(async)]
-pub fn get_duplicates(cursor: Option<String>) -> DupPage {
-    core::find_duplicates(cursor.as_deref())
+pub fn get_duplicates(app: AppHandle, cursor: Option<String>) -> DupPage {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let _ = cursor;
+    let flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut guard = dup_cancel_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = guard.replace(Arc::clone(&flag)) {
+            prev.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let page = core::find_duplicates_with_progress(&flag, |p| {
+        let _ = app.emit("duplicates-progress", p);
+    });
+
+    {
+        let mut guard = dup_cancel_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &flag)) {
+            *guard = None;
+        }
+    }
+
+    page
+}
+
+#[tauri::command]
+pub fn cancel_duplicates() {
+    use std::sync::atomic::Ordering;
+    let guard = dup_cancel_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(flag) = guard.as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command(async)]

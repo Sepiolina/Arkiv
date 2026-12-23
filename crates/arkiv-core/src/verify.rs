@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,32 @@ pub struct VerifyReport {
     pub missing_ids: Vec<i64>,
     #[serde(default)]
     pub unreadable_ids: Vec<i64>,
+}
+
+/// Computes the BLAKE3 hash of a file on disk using a caller-owned buffer,
+/// supporting cancellation and live byte-level progress updates.
+///
+/// Returns `Ok(None)` if `cancel` is set before finishing.
+pub(crate) fn compute_file_blake3_with_buf(
+    path: &Path,
+    buf: &mut [u8],
+    cancel: &AtomicBool,
+    bytes_done: &AtomicU64,
+) -> io::Result<Option<String>> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let n = file.read(buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        bytes_done.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    Ok(Some(hasher.finalize().to_hex().to_string()))
 }
 
 /// Computes the BLAKE3 hash of a file on disk (hex). This is the one content

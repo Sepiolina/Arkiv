@@ -3,6 +3,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use rusqlite::types::Value;
 use rusqlite::params_from_iter;
@@ -118,9 +121,25 @@ pub struct DupGroup {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DupProgress {
+    /// "scanning" | "metadata" | "fingerprinting" | "hashing" | "finalizing" | "cancelled" | "done"
+    pub phase: String,
+    pub done: u64,
+    pub total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub cached_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DupPage {
     pub groups: Vec<DupGroup>,
     pub cursor: Option<String>,
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -540,18 +559,18 @@ pub fn search_files(text: &str, filters: &Filters, sort: &str, cursor: Option<&s
 }
 
 const PARTIAL_BLOCK: u64 = 64 * 1024;
+const DUP_PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
 
-/// Cheap fingerprint: first + last 64 KiB. Used to rule out most non-duplicates
-/// before paying for a full content hash.
-fn partial_hash(path: &Path, size: u64) -> std::io::Result<String> {
+/// Cheap fingerprint: first + last 64 KiB, reusing a caller-owned buffer.
+/// Used to rule out most non-duplicates before paying for a full content hash.
+fn partial_hash_with_buf(path: &Path, size: u64, buf: &mut [u8]) -> std::io::Result<String> {
     let mut f = fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; PARTIAL_BLOCK as usize];
-    let n = f.read(&mut buf)?;
+    let n = f.read(buf)?;
     hasher.update(&buf[..n]);
     if size > PARTIAL_BLOCK * 2 {
         f.seek(SeekFrom::End(-(PARTIAL_BLOCK as i64)))?;
-        let n = f.read(&mut buf)?;
+        let n = f.read(buf)?;
         hasher.update(&buf[..n]);
     }
     Ok(hasher.finalize().to_hex().to_string())
@@ -566,17 +585,79 @@ struct DupCandidate {
     hash: Option<String>,
 }
 
+fn emit_dup_progress(
+    throttle: &Mutex<(Instant, &mut (dyn FnMut(DupProgress) + Send))>,
+    force: bool,
+    progress: DupProgress,
+) {
+    let mut guard = throttle.lock().unwrap_or_else(|e| e.into_inner());
+    if force || guard.0.elapsed() >= DUP_PROGRESS_INTERVAL {
+        guard.0 = Instant::now();
+        (guard.1)(progress);
+    }
+}
+
 /// Finds files with identical content (same size *and* same BLAKE3 hash).
 ///
-/// Only files that share a size are read; large files are first compared by a
-/// partial fingerprint. Computed hashes are cached in the catalog.
+/// Only files that share a size are read; large files are first narrowed in
+/// parallel by a partial fingerprint, and remaining uncached candidates are
+/// hashed in parallel with reusable 1 MiB buffers. Computed hashes are batch-
+/// cached in SQLite in a single transaction (even when cancelled).
 ///
 /// All groups are returned in one page (`cursor` is always `None`). This is
 /// deliberate: the Duplicates view computes the wasted-space total, the text
 /// filter and its alternative sort orders over the full list, which would be
 /// silently wrong over a partial page. The parameter is kept for API stability.
 pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
+    find_duplicates_with_progress(&AtomicBool::new(false), |_| {})
+}
+
+/// Same as [`find_duplicates`], with cooperative cancellation and live progress.
+pub fn find_duplicates_with_progress(
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(DupProgress) + Send,
+) -> DupPage {
+    let started = Instant::now();
+    let elapsed_ms = || started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 6);
+
     let online = online_volumes();
+    let throttle = Mutex::new((
+        Instant::now() - DUP_PROGRESS_INTERVAL,
+        &mut on_progress as &mut (dyn FnMut(DupProgress) + Send),
+    ));
+
+    emit_dup_progress(
+        &throttle,
+        true,
+        DupProgress {
+            phase: "scanning".into(),
+            done: 0,
+            total: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            cached_count: 0,
+        },
+    );
+
+    if cancel.load(Ordering::Relaxed) {
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "cancelled".into(),
+                done: 0,
+                total: 0,
+                bytes_done: 0,
+                bytes_total: 0,
+                cached_count: 0,
+            },
+        );
+        return DupPage { groups: Vec::new(), cursor: None, cancelled: true, duration_ms: elapsed_ms() };
+    }
 
     // Files on reachable volumes whose size is shared by at least one other
     // such file (GROUP BY on the size index; only these are ever read).
@@ -614,78 +695,404 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
         })
     };
 
-    // Group by size, then narrow with partial hashes, then full hashes.
+    if candidates.is_empty() {
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "done".into(),
+                done: 0,
+                total: 0,
+                bytes_done: 0,
+                bytes_total: 0,
+                cached_count: 0,
+            },
+        );
+        return DupPage { groups: Vec::new(), cursor: None, cancelled: false, duration_ms: elapsed_ms() };
+    }
+
+    // Phase 2: verify metadata in parallel to drop vanished files and distrust
+    // cached hashes of files whose modification timestamp changed.
+    let meta_total = candidates.len() as u64;
+    let meta_done = AtomicU64::new(0);
+    let meta_idx = AtomicUsize::new(0);
+    let meta_workers = workers.min(candidates.len().max(1));
+
+    emit_dup_progress(
+        &throttle,
+        true,
+        DupProgress {
+            phase: "metadata".into(),
+            done: 0,
+            total: meta_total,
+            bytes_done: 0,
+            bytes_total: 0,
+            cached_count: 0,
+        },
+    );
+
+    let survivors: Vec<DupCandidate> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(meta_workers);
+        for _ in 0..meta_workers {
+            let candidates = &candidates;
+            let meta_idx = &meta_idx;
+            let meta_done = &meta_done;
+            let throttle = &throttle;
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::new();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = meta_idx.fetch_add(1, Ordering::Relaxed);
+                    if i >= candidates.len() {
+                        break;
+                    }
+                    let mut c = candidates[i].clone();
+                    if let Ok(meta) = fs::metadata(&c.abs) {
+                        let mtime = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_nanos() as i64)
+                            .unwrap_or(0);
+                        if meta.len() == c.size {
+                            if mtime != c.mtime {
+                                c.hash = None;
+                                c.mtime = mtime;
+                            }
+                            local.push(c);
+                        }
+                    }
+                    let d = meta_done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if d == meta_total || d % 64 == 0 {
+                        emit_dup_progress(
+                            throttle,
+                            false,
+                            DupProgress {
+                                phase: "metadata".into(),
+                                done: d,
+                                total: meta_total,
+                                bytes_done: 0,
+                                bytes_total: 0,
+                                cached_count: 0,
+                            },
+                        );
+                    }
+                }
+                local
+            }));
+        }
+        let mut out = Vec::with_capacity(candidates.len());
+        for h in handles {
+            if let Ok(part) = h.join() {
+                out.extend(part);
+            }
+        }
+        out
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "cancelled".into(),
+                done: meta_done.load(Ordering::Relaxed),
+                total: meta_total,
+                bytes_done: 0,
+                bytes_total: 0,
+                cached_count: 0,
+            },
+        );
+        return DupPage { groups: Vec::new(), cursor: None, cancelled: true, duration_ms: elapsed_ms() };
+    }
+
     let mut by_size: HashMap<u64, Vec<DupCandidate>> = HashMap::new();
-    for c in candidates {
+    for c in survivors {
         by_size.entry(c.size).or_default().push(c);
     }
 
-    let mut new_hashes: Vec<(i64, u64, i64, String)> = Vec::new();
     let mut by_hash: HashMap<(u64, String), Vec<i64>> = HashMap::new();
+    let mut to_fingerprint: Vec<DupCandidate> = Vec::new();
+    let mut to_hash: Vec<DupCandidate> = Vec::new();
+    let mut cached_count: u64 = 0;
 
     for (size, group) in by_size {
-        // Drop files that vanished, and distrust cached hashes of files that changed.
-        let group: Vec<DupCandidate> = group
-            .into_iter()
-            .filter_map(|mut c| {
-                let meta = fs::metadata(&c.abs).ok()?;
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_nanos() as i64)
-                    .unwrap_or(0);
-                if meta.len() != c.size || mtime != c.mtime {
-                    if meta.len() != c.size {
-                        return None;
-                    }
-                    c.hash = None;
-                    c.mtime = mtime;
-                }
-                Some(c)
-            })
-            .collect();
-        let (cached, mut uncached): (Vec<DupCandidate>, Vec<DupCandidate>) =
-            group.into_iter().partition(|c| c.hash.is_some());
-
-        // For big files, rule out obvious non-duplicates with a cheap fingerprint.
-        // (Only safe when nothing in this size bucket is already fully hashed.)
-        if size > PARTIAL_BLOCK * 2 && cached.is_empty() && uncached.len() > 1 {
-            let mut buckets: HashMap<String, Vec<DupCandidate>> = HashMap::new();
-            for c in uncached.drain(..) {
-                if let Ok(ph) = partial_hash(&c.abs, size) {
-                    buckets.entry(ph).or_default().push(c);
-                }
-            }
-            uncached = buckets.into_values().filter(|b| b.len() > 1).flatten().collect();
-        }
-        if cached.len() + uncached.len() < 2 {
+        if group.len() < 2 {
             continue;
         }
-
-        for c in cached {
-            by_hash.entry((size, c.hash.clone().unwrap_or_default())).or_default().push(c.id);
+        let uncached_count = group.iter().filter(|c| c.hash.is_none()).count();
+        if uncached_count == 0 {
+            // Every file in this size bucket already has a valid cached hash.
+            cached_count += group.len() as u64;
+            for c in group {
+                by_hash.entry((size, c.hash.unwrap_or_default())).or_default().push(c.id);
+            }
+        } else if size <= PARTIAL_BLOCK * 2 {
+            for c in group {
+                if let Some(h) = c.hash {
+                    cached_count += 1;
+                    by_hash.entry((size, h)).or_default().push(c.id);
+                } else {
+                    to_hash.push(c);
+                }
+            }
+        } else {
+            // Large bucket with at least one uncached file: fingerprint all files
+            // in the bucket so cached files can still match uncached ones without
+            // re-reading cached files in full.
+            to_fingerprint.extend(group);
         }
-        for c in uncached {
-            if let Ok(h) = crate::verify::compute_file_blake3(&c.abs) {
-                new_hashes.push((c.id, c.size, c.mtime, h.clone()));
-                by_hash.entry((size, h)).or_default().push(c.id);
+    }
+
+    // Phase 3: parallel partial fingerprinting for large same-size buckets.
+    if !to_fingerprint.is_empty() {
+        to_fingerprint.sort_by(|a, b| a.abs.cmp(&b.abs));
+        let fp_total = to_fingerprint.len() as u64;
+        let fp_done = AtomicU64::new(0);
+        let fp_idx = AtomicUsize::new(0);
+        let fp_workers = workers.min(to_fingerprint.len().max(1));
+
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "fingerprinting".into(),
+                done: 0,
+                total: fp_total,
+                bytes_done: 0,
+                bytes_total: 0,
+                cached_count,
+            },
+        );
+
+        let fp_results: Vec<(DupCandidate, Option<String>)> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(fp_workers);
+            for _ in 0..fp_workers {
+                let to_fingerprint = &to_fingerprint;
+                let fp_idx = &fp_idx;
+                let fp_done = &fp_done;
+                let throttle = &throttle;
+                handles.push(scope.spawn(move || {
+                    let mut buf = vec![0u8; PARTIAL_BLOCK as usize];
+                    let mut local = Vec::new();
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let i = fp_idx.fetch_add(1, Ordering::Relaxed);
+                        if i >= to_fingerprint.len() {
+                            break;
+                        }
+                        let c = to_fingerprint[i].clone();
+                        let ph = partial_hash_with_buf(&c.abs, c.size, &mut buf).ok();
+                        local.push((c, ph));
+                        let d = fp_done.fetch_add(1, Ordering::Relaxed) + 1;
+                        emit_dup_progress(
+                            throttle,
+                            false,
+                            DupProgress {
+                                phase: "fingerprinting".into(),
+                                done: d,
+                                total: fp_total,
+                                bytes_done: 0,
+                                bytes_total: 0,
+                                cached_count,
+                            },
+                        );
+                    }
+                    local
+                }));
+            }
+            let mut out = Vec::with_capacity(to_fingerprint.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    out.extend(part);
+                }
+            }
+            out
+        });
+
+        if cancel.load(Ordering::Relaxed) {
+            emit_dup_progress(
+                &throttle,
+                true,
+                DupProgress {
+                    phase: "cancelled".into(),
+                    done: fp_done.load(Ordering::Relaxed),
+                    total: fp_total,
+                    bytes_done: 0,
+                    bytes_total: 0,
+                    cached_count,
+                },
+            );
+            return DupPage { groups: Vec::new(), cursor: None, cancelled: true, duration_ms: elapsed_ms() };
+        }
+
+        let mut fp_buckets: HashMap<(u64, String), Vec<DupCandidate>> = HashMap::new();
+        for (c, ph) in fp_results {
+            match ph {
+                Some(p) => fp_buckets.entry((c.size, p)).or_default().push(c),
+                None => {
+                    // Preserve known cached duplicates even if partial read failed.
+                    if let Some(h) = c.hash {
+                        cached_count += 1;
+                        by_hash.entry((c.size, h)).or_default().push(c.id);
+                    }
+                }
+            }
+        }
+
+        for ((size, _), bucket) in fp_buckets {
+            if bucket.len() > 1 {
+                for c in bucket {
+                    if let Some(h) = c.hash {
+                        cached_count += 1;
+                        by_hash.entry((size, h)).or_default().push(c.id);
+                    } else {
+                        to_hash.push(c);
+                    }
+                }
+            } else if let Some(c) = bucket.into_iter().next() {
+                // Singleton partial hash: uncached files cannot match anything.
+                // Cached entries can safely be kept (singletons are filtered out later).
+                if let Some(h) = c.hash {
+                    cached_count += 1;
+                    by_hash.entry((size, h)).or_default().push(c.id);
+                }
             }
         }
     }
+
+    // Phase 4: parallel full BLAKE3 hashing, largest files first (LPT scheduling)
+    // to eliminate tail latency on giant media/archive files.
+    to_hash.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.abs.cmp(&b.abs)));
+    let hash_total = to_hash.len() as u64;
+    let bytes_total: u64 = to_hash.iter().map(|c| c.size).sum();
+    let hash_done = AtomicU64::new(0);
+    let bytes_done = AtomicU64::new(0);
+    let hash_idx = AtomicUsize::new(0);
+    let mut new_hashes: Vec<(i64, u64, i64, String)> = Vec::new();
+
+    if !to_hash.is_empty() {
+        let hash_workers = workers.min(to_hash.len().max(1));
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "hashing".into(),
+                done: 0,
+                total: hash_total,
+                bytes_done: 0,
+                bytes_total,
+                cached_count,
+            },
+        );
+
+        let hashed_parts: Vec<(DupCandidate, String)> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(hash_workers);
+            for _ in 0..hash_workers {
+                let to_hash = &to_hash;
+                let hash_idx = &hash_idx;
+                let hash_done = &hash_done;
+                let bytes_done = &bytes_done;
+                let throttle = &throttle;
+                handles.push(scope.spawn(move || {
+                    let mut buf = vec![0u8; 1 << 20];
+                    let mut local = Vec::new();
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let i = hash_idx.fetch_add(1, Ordering::Relaxed);
+                        if i >= to_hash.len() {
+                            break;
+                        }
+                        let c = to_hash[i].clone();
+                        match crate::verify::compute_file_blake3_with_buf(
+                            &c.abs,
+                            &mut buf,
+                            cancel,
+                            bytes_done,
+                        ) {
+                            Ok(Some(h)) => local.push((c, h)),
+                            Ok(None) => break, // cancelled mid-file
+                            Err(_) => {}
+                        }
+                        let d = hash_done.fetch_add(1, Ordering::Relaxed) + 1;
+                        emit_dup_progress(
+                            throttle,
+                            false,
+                            DupProgress {
+                                phase: "hashing".into(),
+                                done: d,
+                                total: hash_total,
+                                bytes_done: bytes_done.load(Ordering::Relaxed),
+                                bytes_total,
+                                cached_count,
+                            },
+                        );
+                    }
+                    local
+                }));
+            }
+            let mut out = Vec::with_capacity(to_hash.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    out.extend(part);
+                }
+            }
+            out
+        });
+
+        for (c, h) in hashed_parts {
+            new_hashes.push((c.id, c.size, c.mtime, h.clone()));
+            by_hash.entry((c.size, h)).or_default().push(c.id);
+        }
+    }
+
+    // Phase 5: batch-cache all computed hashes in a single SQL transaction,
+    // even if cancelled, so resuming or re-running is near-instant.
+    emit_dup_progress(
+        &throttle,
+        true,
+        DupProgress {
+            phase: "finalizing".into(),
+            done: hash_done.load(Ordering::Relaxed),
+            total: hash_total,
+            bytes_done: bytes_done.load(Ordering::Relaxed),
+            bytes_total,
+            cached_count,
+        },
+    );
 
     if !new_hashes.is_empty() {
         with_store_mut(|s| {
             for (id, size, mtime, h) in &new_hashes {
-                // Only cache if the file did not change meanwhile.
-                let unchanged = s.files.get(*id).map(|f| f.size == *size && f.mtime_ns == *mtime);
-                if unchanged == Some(true) {
-                    if let Some(mut f) = s.files.get_mut(*id) {
-                        f.content_hash = Some(h.clone());
-                    }
-                }
+                let sz = *size as i64;
+                s.files.execute(
+                    "UPDATE files SET content_hash = ?1 WHERE id = ?2 AND size = ?3 AND mtime_ns = ?4",
+                    &[h, id, &sz, mtime],
+                );
             }
         });
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        emit_dup_progress(
+            &throttle,
+            true,
+            DupProgress {
+                phase: "cancelled".into(),
+                done: hash_done.load(Ordering::Relaxed),
+                total: hash_total,
+                bytes_done: bytes_done.load(Ordering::Relaxed),
+                bytes_total,
+                cached_count,
+            },
+        );
+        return DupPage { groups: Vec::new(), cursor: None, cancelled: true, duration_ms: elapsed_ms() };
     }
 
     let mut groups: Vec<DupGroup> = with_store(|s| {
@@ -714,7 +1121,19 @@ pub fn find_duplicates(_cursor: Option<&str>) -> DupPage {
     });
 
     groups.sort_by(|a, b| b.wasted.cmp(&a.wasted).then_with(|| a.hash.cmp(&b.hash)));
-    DupPage { groups, cursor: None }
+    emit_dup_progress(
+        &throttle,
+        true,
+        DupProgress {
+            phase: "done".into(),
+            done: hash_total,
+            total: hash_total,
+            bytes_done: bytes_total,
+            bytes_total,
+            cached_count,
+        },
+    );
+    DupPage { groups, cursor: None, cancelled: false, duration_ms: elapsed_ms() }
 }
 
 pub fn calculate_stats() -> Stats {
@@ -927,6 +1346,116 @@ mod tests {
         let page = find_duplicates(None);
         assert_eq!(page.groups.len(), 1);
         assert_eq!(page.groups[0].count, 2);
+    }
+
+    #[test]
+    fn large_duplicates_mixed_cached_and_uncached_still_match() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let d = t.path().join("mixed");
+        fs::create_dir_all(&d).unwrap();
+        let data = vec![7u8; 300_000];
+        let mut diff = data.clone();
+        diff[150_000] = 42;
+        diff[0] = 1; // different partial hash too
+        let pa = d.join("a.bin");
+        let pb = d.join("b.bin");
+        let pc = d.join("c.bin");
+        fs::write(&pa, &data).unwrap();
+        fs::write(&pb, &data).unwrap();
+        fs::write(&pc, &diff).unwrap();
+        let mtime_of = |p: &Path| {
+            fs::metadata(p)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i64
+        };
+        let hash_a = crate::verify::compute_file_blake3(&pa).unwrap();
+        with_store_mut(|s| {
+            s.drives.push(crate::volume::DriveInfo {
+                id: 1,
+                mount_path: Some(d.to_string_lossy().to_string()),
+                ..Default::default()
+            });
+            let mut ra = row(1, &pa, 300_000);
+            ra.mtime_ns = mtime_of(&pa);
+            ra.content_hash = Some(hash_a);
+            let mut rb = row(2, &pb, 300_000);
+            rb.mtime_ns = mtime_of(&pb);
+            let mut rc = row(3, &pc, 300_000);
+            rc.mtime_ns = mtime_of(&pc);
+            s.files.extend([ra, rb, rc]);
+        });
+
+        let mut events = Vec::new();
+        let page = find_duplicates_with_progress(&AtomicBool::new(false), |p| events.push(p));
+        assert!(!page.cancelled);
+        assert_eq!(page.groups.len(), 1);
+        let ids: Vec<i64> = page.groups[0].files.iter().map(|f| f.id).collect();
+        assert_eq!(ids, vec![1, 2]);
+        assert!(events.last().is_some_and(|e| e.phase == "done" && e.cached_count >= 1));
+    }
+
+    #[test]
+    fn find_duplicates_caches_hashes_and_reuses_them() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let d = t.path().join("cache");
+        fs::create_dir_all(&d).unwrap();
+        let pa = d.join("a.txt");
+        let pb = d.join("b.txt");
+        fs::write(&pa, b"duplicate-cache-test").unwrap();
+        fs::write(&pb, b"duplicate-cache-test").unwrap();
+        let mtime_of = |p: &Path| {
+            fs::metadata(p)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i64
+        };
+        with_store_mut(|s| {
+            s.drives.push(crate::volume::DriveInfo {
+                id: 1,
+                mount_path: Some(d.to_string_lossy().to_string()),
+                ..Default::default()
+            });
+            let mut ra = row(1, &pa, 20);
+            ra.mtime_ns = mtime_of(&pa);
+            let mut rb = row(2, &pb, 20);
+            rb.mtime_ns = mtime_of(&pb);
+            s.files.extend([ra, rb]);
+        });
+
+        let p1 = find_duplicates_with_progress(&AtomicBool::new(false), |_| {});
+        assert_eq!(p1.groups.len(), 1);
+        let stored_hash = with_store(|s| s.files.get(1).and_then(|f| f.content_hash));
+        assert!(stored_hash.is_some());
+
+        let mut last_done: Option<DupProgress> = None;
+        let p2 = find_duplicates_with_progress(&AtomicBool::new(false), |p| {
+            if p.phase == "done" {
+                last_done = Some(p);
+            }
+        });
+        assert_eq!(p2.groups.len(), 1);
+        assert_eq!(last_done.unwrap().cached_count, 2);
+    }
+
+    #[test]
+    fn find_duplicates_respects_cancel_flag() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let cancel = AtomicBool::new(true);
+        let mut phases = Vec::new();
+        let page = find_duplicates_with_progress(&cancel, |p| phases.push(p.phase));
+        assert!(page.cancelled);
+        assert!(page.groups.is_empty());
+        assert_eq!(phases.last().map(String::as_str), Some("cancelled"));
     }
 
     #[test]

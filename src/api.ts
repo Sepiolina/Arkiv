@@ -18,6 +18,7 @@ import {
   Config,
   DriveInfo,
   DupPage,
+  DupProgress,
   FilePage,
   FileRow,
   Filters,
@@ -425,7 +426,7 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       const allFiles = getStoredFiles();
       const sizeMap = new Map<number, FileRow[]>();
       for (const f of allFiles) {
-        if (f.size > 0) {
+        if (f.size > 0 && !f.missing) {
           const list = sizeMap.get(f.size) || [];
           list.push(f);
           sizeMap.set(f.size, list);
@@ -433,16 +434,22 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
       }
       const groups = Array.from(sizeMap.entries())
         .filter(([, list]) => list.length > 1)
-        .map(([size, files]) => ({
-          hash: `size-${size}`,
-          size,
-          count: files.length,
-          wasted: size * (files.length - 1),
-          files,
-        }));
+        .map(([size, files]) => {
+          const sorted = [...files].sort((a, b) => a.relPath.localeCompare(b.relPath));
+          return {
+            hash: `size-${size}`,
+            size,
+            count: sorted.length,
+            wasted: size * (sorted.length - 1),
+            files: sorted,
+          };
+        })
+        .sort((a, b) => b.wasted - a.wasted);
       return {
         groups,
         cursor: null,
+        cancelled: false,
+        durationMs: 0,
       } as unknown as T;
     }
 
@@ -1860,8 +1867,26 @@ export const search = (
 export const searchFiles = (filters?: Partial<Filters>, text?: string) =>
   search(text || "", (filters || {}) as Filters, "name", null);
 
-export const getDuplicates = (cursor: string | null) => invoke<DupPage>("get_duplicates", { cursor });
+export const getDuplicates = async (
+  cursor: string | null,
+  onProgress?: (p: DupProgress) => void
+): Promise<DupPage> => {
+  if (isTauri() && onProgress) {
+    const { listen } = await import("@tauri-apps/api/event");
+    const unlisten = await listen<DupProgress>("duplicates-progress", (e) => onProgress(e.payload));
+    try {
+      return await invoke<DupPage>("get_duplicates", { cursor });
+    } finally {
+      unlisten();
+    }
+  }
+  return invoke<DupPage>("get_duplicates", { cursor });
+};
 export const get_duplicates = getDuplicates;
+
+export const cancelDuplicates = async (): Promise<void> => {
+  if (isTauri()) await invoke<void>("cancel_duplicates");
+};
 
 export const getStats = () => invoke<Stats>("get_stats");
 export const get_stats = getStats;

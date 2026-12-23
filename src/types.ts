@@ -106,7 +106,21 @@ export interface DupGroup {
   files: FileRow[];
 }
 
-export interface DupPage { groups: DupGroup[]; cursor: string | null; }
+export interface DupProgress {
+  phase: "scanning" | "metadata" | "fingerprinting" | "hashing" | "finalizing" | "cancelled" | "done";
+  done: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+  cachedCount: number;
+}
+
+export interface DupPage {
+  groups: DupGroup[];
+  cursor: string | null;
+  cancelled?: boolean;
+  durationMs?: number;
+}
 
 export interface KindStat { kind: Kind; count: number; bytes: number; }
 export interface Stats {

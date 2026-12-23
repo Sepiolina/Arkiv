@@ -45,6 +45,7 @@ fn main() {
             browse,
             search,
             get_duplicates,
+            cancel_duplicates,
             get_stats,
             get_thumb,
             open_file,
