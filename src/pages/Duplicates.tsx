@@ -1191,29 +1191,30 @@ export const Duplicates: React.FC = () => {
 
   const handleToggleIgnore = useCallback(
     (hash: string) => {
-      setIgnoredHashes((prev) => {
-        const next = new Set(prev);
-        if (next.has(hash)) {
-          next.delete(hash);
-          toast.info("Restored duplicate set to cleanup list");
-        } else {
-          next.add(hash);
-          // Clear any selections in the newly ignored set so it's never trashed accidentally.
-          const grp = groups.find((g) => g.hash === hash);
-          if (grp) {
-            setSelectedFileIds((sel) => {
-              const s = new Set(sel);
-              for (const f of grp.files) s.delete(f.id);
-              return s;
-            });
-          }
-          toast.info("Kept all copies — hidden from cleanup list");
+      const wasIgnored = ignoredHashes.has(hash);
+      const next = new Set(ignoredHashes);
+      if (wasIgnored) {
+        next.delete(hash);
+      } else {
+        next.add(hash);
+        const grp = groups.find((g) => g.hash === hash);
+        if (grp) {
+          setSelectedFileIds((sel) => {
+            const s = new Set(sel);
+            for (const f of grp.files) s.delete(f.id);
+            return s;
+          });
         }
-        saveIgnoredHashes(next);
-        return next;
-      });
+      }
+      setIgnoredHashes(next);
+      saveIgnoredHashes(next);
+      toast.info(
+        wasIgnored
+          ? "Restored duplicate set to cleanup list"
+          : "Kept all copies — hidden from cleanup list"
+      );
     },
-    [groups, toast]
+    [ignoredHashes, groups, toast]
   );
 
   const handleFocusGroup = useCallback((hash: string, openInspector = false) => {

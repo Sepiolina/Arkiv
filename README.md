@@ -95,11 +95,11 @@ After compilation completes, your binaries will be generated in:
   ```
 - **Windows Installer (`.exe` setup wizard)**:
   ```
-  target/release/bundle/nsis/Arkiv_0.2.0_x64-setup.exe
+  target/release/bundle/nsis/Arkiv_1.0.0_x64-setup.exe
   ```
 - **Windows MSI Package**:
   ```
-  target/release/bundle/msi/Arkiv_0.2.0_x64_en-US.msi
+  target/release/bundle/msi/Arkiv_1.0.0_x64_en-US.msi
   ```
 
 ---

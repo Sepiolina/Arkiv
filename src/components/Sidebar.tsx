@@ -333,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
               </div>
-              <span className="font-mono text-[10px] text-neutral-500">v0.2.0</span>
+              <span className="font-mono text-[10px] text-neutral-500">v1.0.0</span>
             </div>
           </div>
         ) : (

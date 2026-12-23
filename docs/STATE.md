@@ -1,7 +1,7 @@
 # Arkiv — Project State & Roadmap
 
-**Current Version:** `v0.2.0`  
-**Last Updated:** November 2026  
+**Current Version:** `v1.0.0`  
+**Last Updated:** December 2026  
 **Status:** Production Ready / Active Development
 
 ---
