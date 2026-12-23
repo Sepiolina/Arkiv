@@ -28,6 +28,7 @@ import {
   scanSystemDrives,
   unmountDrive,
 } from "../api";
+import { ListSkeleton } from "../components/Skeleton";
 import { Confirm } from "../components/Confirm";
 import { DriveWipeWizard, isInside, loadWizardState } from "../components/DriveWipeWizard";
 import { IntegrityHistoryPanel } from "../components/IntegrityHistoryPanel";
@@ -318,9 +319,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
 
         {/* Cataloged drives */}
         {loading ? (
-          <div className="flex items-center gap-2 text-xs text-neutral-500">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Reading drives…
-          </div>
+          <ListSkeleton rows={3} label="Reading drives" />
         ) : cataloged.length === 0 ? (
           <div className="p-6 rounded-lg border border-dashed border-neutral-800 text-center">
             <p className="text-sm text-neutral-200">Nothing cataloged yet</p>

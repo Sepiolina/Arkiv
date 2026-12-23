@@ -39,6 +39,18 @@
 
 ---
 
+## 2c. Quality pass (2026-12-23)
+
+- **Skeleton loading & stale-while-revalidate lists**: shared shimmer primitives (`Skeleton.tsx`), `TableSkeleton`/`GridSkeleton`/`ListSkeleton`/`PageSkeleton`, and `TopProgress` bar across `Browse`, `Search`, `Tags`, `Drives`, `History`, `Stats`, `Vault`, and `IntegrityHistoryPanel`. Lists keep previous rows visible while refreshing and prefetch earlier when scrolling.
+- **Inline error & retry states**: `ErrorState` (full and compact variants) with Retry and Copy details for initial load failures and pagination load-more failures (no duplicate toasts).
+- **Status bar & health monitor**: replaced `LiveJobBar`/`JobBar` with `StatusBar` showing live catalog health (`src/health.ts`, polling every 20s + window focus + catalog changes), throttled scan progress with rate and ETA (`formatEta`), active transfer/tidy status, and a messages history popover (last 50 notifications with Copy all / Clear). `HealthBanner` surfaces catalog open or commit (`saveError`) failures above page content.
+- **Error boundaries & lazy chunk retry**: `ErrorBoundary` wraps the entire app and each active page independently; `lazyWithRetry` code-splits secondary pages (`CleanUp`, `Compare`, `Settings`, `Vault`, `Transfer`, `Organize`, `History`) with idle prefetching. Extracted `VaultAutoLock` to `src/vaultAutoLock.tsx`.
+- **Toasts**: added `info` tone, deduplication with `×N` badge, per-toast hover timeout restoration, uncaught window `error` listener, and a separate `ToastHistoryContext` (`useToastHistory`).
+- **Thumbnail loader**: per-frame notification batching and 30s retry window for transient failures.
+- **Rust fault tolerance**: added `panic_message` and `catch_panic` in `arkiv-core::error`, wrapped scan/browse/search/duplicates/stats/thumb Tauri commands, tracked transaction commit failures via `CatalogStatus.save_error`, and installed a rotating `arkiv-errors.log` panic hook emitting `backend-error` events.
+
+---
+
 ## 2b. Tag Organizing (latest)
 
 - **Tags page** (`/pages/Tags.tsx`): tag rail grouped by category with live counts, cross-catalog tag views (combine with Ctrl-click, any/all), Untagged list, tag cards overview, inline `Category/Tag` creation.

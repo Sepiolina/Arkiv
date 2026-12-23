@@ -274,6 +274,7 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 /// True after [`close_for_unplug`] until [`reopen_catalog`]: nothing is open.
 static CLOSED: AtomicBool = AtomicBool::new(false);
 static OPEN_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static SAVE_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static STORE_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -293,6 +294,7 @@ pub fn set_store_path_override(path: Option<PathBuf>) {
     let mut g = lock(&CATALOG);
     *g = None;
     *lock(&OPEN_ERROR) = None;
+    *lock(&SAVE_ERROR) = None;
     LOCKED.store(false, Ordering::SeqCst);
     CLOSED.store(false, Ordering::SeqCst);
     *lock(&STORE_PATH_OVERRIDE) = path;
@@ -453,8 +455,12 @@ pub fn with_store_mut<R>(f: impl FnOnce(&mut Store) -> R) -> R {
         Some(s) => {
             s.begin();
             let res = f(s);
-            if let Err(e) = s.commit() {
-                eprintln!("[arkiv] failed to save catalog changes (rolled back): {}", e);
+            match s.commit() {
+                Ok(_) => *lock(&SAVE_ERROR) = None,
+                Err(e) => {
+                    eprintln!("[arkiv] failed to save catalog changes (rolled back): {}", e);
+                    *lock(&SAVE_ERROR) = Some(e.to_string());
+                }
             }
             res
         }
@@ -479,6 +485,9 @@ pub struct CatalogStatus {
     pub plaintext_leftovers: Vec<String>,
     /// Set when the catalog could not be opened and the app runs in memory only.
     pub error: Option<String>,
+    /// Set when the latest transaction commit failed.
+    #[serde(default)]
+    pub save_error: Option<String>,
     /// Closed for unplugging ([`close_for_unplug`]); reopen to continue.
     #[serde(default)]
     pub closed: bool,
@@ -556,6 +565,7 @@ pub fn catalog_status() -> CatalogStatus {
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
         error: lock(&OPEN_ERROR).clone(),
+        save_error: lock(&SAVE_ERROR).clone(),
         closed: CLOSED.load(Ordering::SeqCst),
         totp_enabled,
         recovery_codes_remaining,

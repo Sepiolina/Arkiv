@@ -6,6 +6,10 @@ import { startFileDrag } from "../dnd";
 import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
 import { formatBytes, getKindIcon } from "../format";
 import { FileRow, Tag } from "../types";
+import { ErrorState } from "./ErrorState";
+import { Skeleton, SkeletonCard, TopProgress } from "./Skeleton";
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
 
 interface FileGridProps {
   files: FileRow[];
@@ -18,13 +22,16 @@ interface FileGridProps {
   hasMore?: boolean;
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
+  loadMoreError?: string | null;
+  onRetryLoadMore?: () => void;
+  refreshing?: boolean;
   tags?: Tag[];
   onOpenFolder?: (path: string) => void;
 }
 
 export const FileGrid: React.FC<FileGridProps> = ({
   files,
-  selectedIds = new Set(),
+  selectedIds = EMPTY_SET as Set<number>,
   onToggleSelect,
   onRowClick,
   onRowDoubleClick,
@@ -32,6 +39,9 @@ export const FileGrid: React.FC<FileGridProps> = ({
   hasMore = false,
   onLoadMore,
   isLoadingMore = false,
+  loadMoreError = null,
+  onRetryLoadMore,
+  refreshing = false,
   tags = [],
   onOpenFolder,
 }) => {
@@ -68,7 +78,8 @@ export const FileGrid: React.FC<FileGridProps> = ({
   }, []);
 
   const rowCount = Math.ceil(files.length / columns);
-  const totalCount = hasMore ? rowCount + 1 : rowCount;
+  const showTail = hasMore || !!loadMoreError;
+  const totalCount = showTail ? rowCount + 1 : rowCount;
 
   const rowVirtualizer = useVirtualizer({
     count: totalCount,
@@ -94,71 +105,109 @@ export const FileGrid: React.FC<FileGridProps> = ({
   }, [firstVisible, lastVisible, columns, files]);
 
   useEffect(() => {
-    const lastRow = virtualRows[virtualRows.length - 1];
-    if (!lastRow) return;
+    if (lastVisible < 0) return;
 
-    if (lastRow.index >= rowCount - 1 && hasMore && !isLoadingMore && onLoadMore) {
+    if (
+      lastVisible >= rowCount - 3 &&
+      hasMore &&
+      !isLoadingMore &&
+      !loadMoreError &&
+      onLoadMore
+    ) {
       onLoadMore();
     }
-  }, [virtualRows, rowCount, hasMore, isLoadingMore, onLoadMore]);
+  }, [lastVisible, rowCount, hasMore, isLoadingMore, loadMoreError, onLoadMore]);
 
   return (
-    <div
-      ref={parentRef}
-      className="flex-1 min-h-0 overflow-auto p-3 bg-neutral-950 border border-neutral-800/80 rounded-lg select-none"
-    >
+    <div className="flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none">
+      {refreshing && <TopProgress />}
       <div
-        style={{
-          height: `${rowVirtualizer.getTotalSize()}px`,
-          width: "100%",
-          position: "relative",
-        }}
+        ref={parentRef}
+        className={`flex-1 min-h-0 overflow-auto p-3 transition-opacity ${
+          refreshing ? "opacity-60 pointer-events-none" : ""
+        }`}
       >
-        {virtualRows.map((virtualRow) => {
-          const isLoaderRow = virtualRow.index >= rowCount;
+        <div
+          style={{
+            height: `${rowVirtualizer.getTotalSize()}px`,
+            width: "100%",
+            position: "relative",
+          }}
+        >
+          {virtualRows.map((virtualRow) => {
+            const isLoaderRow = virtualRow.index >= rowCount;
 
-          if (isLoaderRow) {
+            if (isLoaderRow) {
+              if (loadMoreError) {
+                return (
+                  <div
+                    key="grid-loader-error-row"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className="flex items-start pt-2"
+                  >
+                    <ErrorState
+                      compact
+                      title="Load failed"
+                      message={`Couldn't load more files: ${loadMoreError}`}
+                      onRetry={onRetryLoadMore}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key="grid-loader-row"
+                  className="grid gap-3"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    paddingBottom: "12px",
+                    transform: `translateY(${virtualRow.start}px)`,
+                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {Array.from({ length: columns }, (_, i) => (
+                    <SkeletonCard key={i} />
+                  ))}
+                </div>
+              );
+            }
+
+            const startIndex = virtualRow.index * columns;
+            const rowFiles = files.slice(startIndex, startIndex + columns);
+
             return (
               <div
-                key="grid-loader-row"
+                key={virtualRow.index}
+                data-index={virtualRow.index}
+                ref={rowVirtualizer.measureElement}
+                className="grid gap-3"
                 style={{
                   position: "absolute",
                   top: 0,
                   left: 0,
                   width: "100%",
-                  height: `${virtualRow.size}px`,
+                  paddingBottom: "12px",
                   transform: `translateY(${virtualRow.start}px)`,
+                  gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                 }}
-                className="flex items-center justify-center text-xs text-neutral-500"
               >
-                Loading more items...
-              </div>
-            );
-          }
-
-          const startIndex = virtualRow.index * columns;
-          const rowFiles = files.slice(startIndex, startIndex + columns);
-
-          return (
-            <div
-              key={virtualRow.index}
-              data-index={virtualRow.index}
-              ref={rowVirtualizer.measureElement}
-              className="grid gap-3"
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                width: "100%",
-                paddingBottom: "12px",
-                transform: `translateY(${virtualRow.start}px)`,
-                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-              }}
-            >
-              {rowFiles.map((file) => {
-                const isSelected = selectedIds.has(file.id);
-                const Icon = getKindIcon(file.kind);
-                const thumb = getCachedThumb(file.id) || undefined;
+                {rowFiles.map((file) => {
+                  const isSelected = selectedIds.has(file.id);
+                  const Icon = getKindIcon(file.kind);
+                  const cachedThumb = getCachedThumb(file.id);
+                  const thumb = cachedThumb || undefined;
+                  const thumbLoading =
+                    cachedThumb === undefined && file.hasThumb && !file.offline && !file.missing;
 
                 return (
                   <div
@@ -238,9 +287,13 @@ export const FileGrid: React.FC<FileGridProps> = ({
                         <img
                           src={thumb}
                           alt={file.name}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className="thumb-in w-full h-full object-cover"
                         />
+                      ) : thumbLoading ? (
+                        <Skeleton className="w-full h-full" />
                       ) : (
                         <Icon className="w-8 h-8 text-neutral-500 group-hover:text-emerald-400 transition-colors" />
                       )}
@@ -288,6 +341,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
             </div>
           );
         })}
+      </div>
       </div>
     </div>
   );

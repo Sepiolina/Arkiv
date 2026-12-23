@@ -28,6 +28,8 @@ import {
   updateTag,
 } from "../api";
 import { Confirm } from "../components/Confirm";
+import { ErrorState } from "../components/ErrorState";
+import { GridSkeleton, TableSkeleton } from "../components/Skeleton";
 import { InspectorPanel } from "../components/InspectorPanel";
 import { describeReport, useCatalogChanged, useToast } from "../toast";
 import { FileGrid } from "../components/FileGrid";
@@ -80,6 +82,8 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
   const [total, setTotal] = useState<{ count: number; bytes: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const requestSeq = useRef(0);
 
   const [text, setText] = useState("");
@@ -163,8 +167,14 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
     if (!filters) return;
     if (!reset && (loadingMore || cursor === null)) return;
     const seq = reset ? ++requestSeq.current : requestSeq.current;
-    if (reset) setLoading(true);
-    else setLoadingMore(true);
+    if (reset) {
+      setLoading(true);
+      setLoadError(null);
+      setLoadMoreError(null);
+    } else {
+      setLoadingMore(true);
+      setLoadMoreError(null);
+    }
     try {
       const res = await search(text.trim(), filters, sortKey, reset ? null : cursor, sortOrder);
       if (seq !== requestSeq.current) return;
@@ -178,7 +188,11 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
         });
       }
     } catch (err) {
-      if (seq === requestSeq.current) flash(`Couldn't load files: ${errorMessage(err)}`, 8000);
+      if (seq === requestSeq.current) {
+        const msg = errorMessage(err);
+        if (reset) setLoadError(msg);
+        else setLoadMoreError(msg);
+      }
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -776,8 +790,14 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
               onCreate={() => document.querySelector<HTMLInputElement>('input[aria-label="New tag name"]')?.focus()}
               hasTags={tags.length > 0}
             />
-          ) : loading ? (
-            <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">Loading files…</div>
+          ) : loading && files.length === 0 ? (
+            viewMode === "grid" ? <GridSkeleton /> : <TableSkeleton />
+          ) : loadError && files.length === 0 ? (
+            <ErrorState
+              title="Couldn't load files"
+              message={loadError}
+              onRetry={() => loadFiles(true)}
+            />
           ) : files.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center text-neutral-400">
               {view.kind === "untagged" ? (
@@ -813,40 +833,66 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
                 </>
               )}
             </div>
-          ) : viewMode === "table" ? (
-            <FileTable
-              files={files}
-              tags={tags}
-              selectedIds={selectedIds}
-              onToggleSelect={handleToggleSelect}
-              onSelectAll={handleSelectAll}
-              onRowClick={selectOnly}
-              sortKey={sortKey}
-              sortOrder={sortOrder}
-              onSort={handleSort}
-              hasMore={cursor !== null}
-              onLoadMore={() => loadFiles(false)}
-              isLoadingMore={loadingMore}
-              onTrashSingle={(id) => {
-                setSelectedIds(new Set([id]));
-                setConfirmTrashOpen(true);
-              }}
-              onOpenFolder={(path) => {
-                const f = files.find((x) => x.parentPath === path);
-                if (f && onOpenFolder) onOpenFolder(f.volumeId, path);
-              }}
-            />
           ) : (
-            <FileGrid
-              files={files}
-              tags={tags}
-              selectedIds={selectedIds}
-              onToggleSelect={handleToggleSelect}
-              onRowClick={selectOnly}
-              hasMore={cursor !== null}
-              onLoadMore={() => loadFiles(false)}
-              isLoadingMore={loadingMore}
-            />
+            <>
+              {loadError && files.length > 0 && (
+                <div className="mb-2 shrink-0">
+                  <ErrorState
+                    compact
+                    title="Couldn't load files"
+                    message={loadError}
+                    onRetry={() => loadFiles(true)}
+                  />
+                </div>
+              )}
+              {viewMode === "table" ? (
+                <FileTable
+                  files={files}
+                  tags={tags}
+                  selectedIds={selectedIds}
+                  onToggleSelect={handleToggleSelect}
+                  onSelectAll={handleSelectAll}
+                  onRowClick={selectOnly}
+                  sortKey={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                  hasMore={cursor !== null}
+                  onLoadMore={() => loadFiles(false)}
+                  isLoadingMore={loadingMore}
+                  loadMoreError={loadMoreError}
+                  onRetryLoadMore={() => {
+                    setLoadMoreError(null);
+                    loadFiles(false);
+                  }}
+                  refreshing={loading}
+                  onTrashSingle={(id) => {
+                    setSelectedIds(new Set([id]));
+                    setConfirmTrashOpen(true);
+                  }}
+                  onOpenFolder={(path) => {
+                    const f = files.find((x) => x.parentPath === path);
+                    if (f && onOpenFolder) onOpenFolder(f.volumeId, path);
+                  }}
+                />
+              ) : (
+                <FileGrid
+                  files={files}
+                  tags={tags}
+                  selectedIds={selectedIds}
+                  onToggleSelect={handleToggleSelect}
+                  onRowClick={selectOnly}
+                  hasMore={cursor !== null}
+                  onLoadMore={() => loadFiles(false)}
+                  isLoadingMore={loadingMore}
+                  loadMoreError={loadMoreError}
+                  onRetryLoadMore={() => {
+                    setLoadMoreError(null);
+                    loadFiles(false);
+                  }}
+                  refreshing={loading}
+                />
+              )}
+            </>
           )}
         </div>
         {panelOpen && view.kind !== "overview" && (

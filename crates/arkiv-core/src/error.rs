@@ -42,3 +42,40 @@ impl From<rusqlite::Error> for ArkivError {
         ArkivError::Database(err.to_string())
     }
 }
+
+/// Extract a readable message from a panic payload.
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown error".to_string()
+    }
+}
+
+/// Run `f` and turn any panic into a user-friendly error message instead of
+/// crashing the process.
+pub fn catch_panic<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|payload| {
+        let msg = panic_message(payload.as_ref());
+        format!("Arkiv hit an internal error while {what}: {msg}. Details are in arkiv-errors.log.")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catch_panic_passes_ok_value() {
+        assert_eq!(catch_panic("testing", || 42), Ok(42));
+    }
+
+    #[test]
+    fn catch_panic_converts_panic_to_err() {
+        let err = catch_panic("scanning", || -> () { panic!("boom") }).unwrap_err();
+        assert!(err.contains("scanning"), "got: {err}");
+        assert!(err.contains("boom"), "got: {err}");
+    }
+}

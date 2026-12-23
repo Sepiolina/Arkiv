@@ -8,19 +8,37 @@ import { getThumb } from "./api";
  * - O(1) queue deduplication and LIFO priority so fast scrolling decodes what
  *   the user is looking at right now.
  * - At most MAX_CONCURRENT requests run at the same time.
+ * - Coalesces listener notifications to at most one per frame.
+ * - Retries failed thumbnails after RETRY_MS so transient errors recover.
  */
 const MAX_CONCURRENT = 4;
 const MAX_QUEUE = 200;
 const MAX_CACHE = 500;
+const RETRY_MS = 30_000;
 
 const cache = new Map<number, string | null>();
+const failedAt = new Map<number, number>();
 const inFlight = new Set<number>();
 const queued = new Set<number>();
 const queue: number[] = [];
 let active = 0;
+let notifyPending = false;
 const listeners = new Set<() => void>();
 
-const notify = () => listeners.forEach((l) => l());
+const notify = () => {
+  notifyPending = false;
+  listeners.forEach((l) => l());
+};
+
+const scheduleNotify = () => {
+  if (notifyPending) return;
+  notifyPending = true;
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(notify);
+  } else {
+    setTimeout(notify, 16);
+  }
+};
 
 const putCache = (id: number, value: string | null) => {
   if (cache.has(id)) cache.delete(id);
@@ -29,6 +47,7 @@ const putCache = (id: number, value: string | null) => {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
+    failedAt.delete(oldest);
   }
 };
 
@@ -40,12 +59,18 @@ const pump = () => {
     inFlight.add(id);
     active++;
     getThumb(id)
-      .then((url) => putCache(id, url ?? null))
-      .catch(() => putCache(id, null))
+      .then((url) => {
+        failedAt.delete(id);
+        putCache(id, url ?? null);
+      })
+      .catch(() => {
+        putCache(id, null);
+        failedAt.set(id, Date.now());
+      })
       .finally(() => {
         inFlight.delete(id);
         active--;
-        notify();
+        scheduleNotify();
         pump();
       });
   }
@@ -54,8 +79,18 @@ const pump = () => {
 /** Ask for thumbnails of these file ids (typically the visible ones). */
 export const requestThumbs = (ids: number[]) => {
   let added = false;
+  const now = Date.now();
   for (const id of ids) {
-    if (cache.has(id) || inFlight.has(id)) continue;
+    if (inFlight.has(id)) continue;
+    if (cache.has(id)) {
+      const failed = failedAt.get(id);
+      if (failed !== undefined && now - failed >= RETRY_MS) {
+        cache.delete(id);
+        failedAt.delete(id);
+      } else {
+        continue;
+      }
+    }
     if (queued.has(id)) {
       const idx = queue.lastIndexOf(id);
       if (idx !== -1) queue.splice(idx, 1);
@@ -92,4 +127,18 @@ export const subscribeThumbs = (fn: () => void) => {
 /** Forget a cached thumbnail (e.g. after the file changed). */
 export const invalidateThumb = (id: number) => {
   cache.delete(id);
+  failedAt.delete(id);
+  scheduleNotify();
+};
+
+/** Reset loader state (tests only). */
+export const __resetThumbsForTests = () => {
+  cache.clear();
+  failedAt.clear();
+  inFlight.clear();
+  queued.clear();
+  queue.length = 0;
+  listeners.clear();
+  active = 0;
+  notifyPending = false;
 };

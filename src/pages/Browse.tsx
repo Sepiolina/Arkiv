@@ -56,6 +56,8 @@ import { ShredDialog, describeShred } from "../components/ShredDialog";
 import { Confirm } from "../components/Confirm";
 import { ContextMenu } from "../components/ContextMenu";
 import { Empty } from "../components/Empty";
+import { ErrorState } from "../components/ErrorState";
+import { GridSkeleton, TableSkeleton } from "../components/Skeleton";
 import { InspectorPanel } from "../components/InspectorPanel";
 import { FileGrid } from "../components/FileGrid";
 import { FileTable } from "../components/FileTable";
@@ -87,6 +89,8 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const toast = useToast();
   // Details panel: open by default on wide windows, remembered after that.
   const [panelOpen, setPanelOpen] = useState<boolean>(() => {
@@ -202,8 +206,11 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     const seq = reset ? ++requestSeq.current : requestSeq.current;
     if (reset) {
       setLoading(true);
+      setLoadError(null);
+      setLoadMoreError(null);
     } else {
       setIsLoadingMore(true);
+      setLoadMoreError(null);
     }
 
     try {
@@ -223,7 +230,12 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     } catch (err) {
       if (seq !== requestSeq.current) return;
       console.error("Failed to browse files:", err);
-      flash(`Failed to load files: ${errorMessage(err)}`, 8000);
+      const msg = errorMessage(err);
+      if (reset) {
+        setLoadError(msg);
+      } else {
+        setLoadMoreError(msg);
+      }
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -243,6 +255,11 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     loadFiles(true);
     listTags().then(setTags).catch(() => {});
   });
+
+  const selectedFiles = useMemo(
+    () => files.filter((f) => selectedIds.has(f.id)),
+    [files, selectedIds]
+  );
 
   // Current filtered file list (respects deferred quick filter and multi-tag filtering)
   const displayedFiles = useMemo(() => {
@@ -1257,7 +1274,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       {/* Main Content Area + details panel */}
       <div className="flex-1 flex min-h-0">
       <div className="flex-1 flex flex-col min-w-0 min-h-0 p-3 overflow-hidden">
-        {!loading && folders && (
+        {folders && (
           <FolderStrip
             folders={folders}
             currentPath={currentPath}
@@ -1265,10 +1282,24 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
             onDropFiles={handleDropOnFolder}
           />
         )}
-        {loading ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
-            Reading file catalog...
+        {loadError && files.length > 0 && (
+          <div className="mb-2 shrink-0">
+            <ErrorState
+              compact
+              title="Couldn't load files"
+              message={loadError}
+              onRetry={() => loadFiles(true)}
+            />
           </div>
+        )}
+        {loading && files.length === 0 ? (
+          viewMode === "grid" ? <GridSkeleton /> : <TableSkeleton />
+        ) : loadError && files.length === 0 ? (
+          <ErrorState
+            title="Couldn't load files"
+            message={loadError}
+            onRetry={() => loadFiles(true)}
+          />
         ) : files.length === 0 && folders && folders.length > 0 ? (
           <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
             No files directly in this folder. Open a sub-folder above.
@@ -1336,6 +1367,12 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               hasMore={cursor !== null && !quickFilter.trim() && filterTagIds.length === 0}
               onLoadMore={() => loadFiles(false)}
               isLoadingMore={isLoadingMore}
+              loadMoreError={loadMoreError}
+              onRetryLoadMore={() => {
+                setLoadMoreError(null);
+                loadFiles(false);
+              }}
+              refreshing={loading}
               showFolder={false}
               onTrashSingle={(id) => {
                 setSelectedIds(new Set([id]));
@@ -1354,6 +1391,12 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               hasMore={cursor !== null && !quickFilter.trim() && filterTagIds.length === 0}
               onLoadMore={() => loadFiles(false)}
               isLoadingMore={isLoadingMore}
+              loadMoreError={loadMoreError}
+              onRetryLoadMore={() => {
+                setLoadMoreError(null);
+                loadFiles(false);
+              }}
+              refreshing={loading}
               onOpenFolder={(path) => setCurrentPath(path)}
             />
           );
@@ -1361,7 +1404,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       </div>
       {panelOpen && (
         <InspectorPanel
-          files={files.filter((f) => selectedIds.has(f.id))}
+          files={selectedFiles}
           tags={tags}
           onAddTag={handleAddTagTo}
           onRemoveTag={handleRemoveTagFromSelection}

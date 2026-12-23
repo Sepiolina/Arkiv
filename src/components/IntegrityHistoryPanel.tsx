@@ -23,6 +23,7 @@ import {
   verifyDirectory,
   verifyRoot,
 } from "../api";
+import { ListSkeleton } from "./Skeleton";
 import { formatDate } from "../format";
 import { IntegrityHistoryRecord, IntegrityStatus, Root } from "../types";
 
@@ -363,8 +364,8 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
       {/* History List or Empty State */}
       <div className="flex-1 min-h-[160px] max-h-[380px] overflow-y-auto divide-y divide-neutral-900">
         {loading ? (
-          <div className="p-8 text-center text-xs text-neutral-500">
-            Loading integrity verification records...
+          <div className="p-4">
+            <ListSkeleton rows={4} label="Loading integrity verification records" />
           </div>
         ) : filteredHistory.length === 0 ? (
           <div className="p-8 text-center flex flex-col items-center justify-center">

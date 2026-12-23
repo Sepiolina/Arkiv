@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Usb } from "lucide-react";
+import { HardDrive, Loader2, Usb } from "lucide-react";
 import { CATALOG_LOCK_EVENT, getCatalogStatus, lockAllSecurity, reopenCatalog } from "../api";
 import { getCatalogAutoLockMinutes, getCatalogLockOnHide } from "../security";
 import type { CatalogStatus } from "../types";
@@ -36,9 +36,16 @@ const UnpluggedScreen: React.FC<{ path: string; onReopen: () => void }> = ({ pat
  */
 export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<CatalogStatus | null>(null);
+  const [showSplash, setShowSplash] = useState(false);
   // Bumped on every unlock so the app remounts and loads fresh data.
   const [session, setSession] = useState(0);
   const lastActivity = useRef(Date.now());
+
+  useEffect(() => {
+    if (status) return;
+    const t = setTimeout(() => setShowSplash(true), 300);
+    return () => clearTimeout(t);
+  }, [status]);
 
   const refresh = useCallback(async () => {
     try {
@@ -89,7 +96,23 @@ export const CatalogGate: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [canAutoLock]);
 
-  if (!status) return <div className="flex-1 min-h-full w-full bg-neutral-950" />;
+  if (!status) {
+    return (
+      <div className="flex-1 min-h-full w-full flex flex-col items-center justify-center gap-3 bg-neutral-950 text-neutral-400">
+        {showSplash && (
+          <>
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <HardDrive className="w-5 h-5" />
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+              <span>Opening catalog…</span>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
   if (status.closed) {
     return (
       <UnpluggedScreen

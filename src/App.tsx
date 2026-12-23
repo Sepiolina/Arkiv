@@ -1,29 +1,40 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { CommandPalette } from "./components/CommandPalette";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { HealthBanner } from "./components/HealthBanner";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { NAV_GROUPS, Sidebar } from "./components/Sidebar";
+import { PageSkeleton } from "./components/Skeleton";
+import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { Browse } from "./pages/Browse";
 import { Drives } from "./pages/Drives";
-import { History } from "./pages/History";
-import { Vault, VaultAutoLock } from "./pages/Vault";
 import { Search } from "./pages/Search";
 import { Tags } from "./pages/Tags";
-import { Organize } from "./pages/Organize";
-import { Transfer } from "./pages/Transfer";
-import { LiveJobBar } from "./components/LiveJobBar";
+import { VaultAutoLock } from "./vaultAutoLock";
 import { CatalogGate } from "./components/CatalogGate";
 import { isTauri, lockAllSecurity, prepareUnplug } from "./api";
+import { lazyWithRetry } from "./lazyWithRetry";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider, useToast } from "./toast";
 
-// Code-split heavy secondary pages (recharts in CleanUp, zip/archive tooling in Settings, Compare)
-// to reduce initial bundle parse time on cold start.
-const CleanUp = lazy(() => import("./pages/CleanUp").then((m) => ({ default: m.CleanUp })));
-const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+// Code-split heavy secondary pages to reduce initial bundle parse time on cold start.
+const loadCleanUp = () => import("./pages/CleanUp");
+const loadCompare = () => import("./pages/Compare");
+const loadSettings = () => import("./pages/Settings");
+const loadVault = () => import("./pages/Vault");
+const loadTransfer = () => import("./pages/Transfer");
+const loadOrganize = () => import("./pages/Organize");
+const loadHistory = () => import("./pages/History");
+
+const CleanUp = lazyWithRetry(() => loadCleanUp().then((m) => ({ default: m.CleanUp })));
+const Compare = lazyWithRetry(() => loadCompare().then((m) => ({ default: m.Compare })));
+const Settings = lazyWithRetry(() => loadSettings().then((m) => ({ default: m.Settings })));
+const Vault = lazyWithRetry(() => loadVault().then((m) => ({ default: m.Vault })));
+const Transfer = lazyWithRetry(() => loadTransfer().then((m) => ({ default: m.Transfer })));
+const Organize = lazyWithRetry(() => loadOrganize().then((m) => ({ default: m.Organize })));
+const History = lazyWithRetry(() => loadHistory().then((m) => ({ default: m.History })));
 
 /** Number keys follow the sidebar order ("o" for Organize, added later). */
 export const PAGE_KEYS: Record<string, Page> = {
@@ -86,6 +97,29 @@ function MainLayout({
   }, []);
 
   const openPalette = useCallback(() => setPaletteOpen(true), []);
+
+  // Prefetch lazily-loaded page chunks while idle after mount.
+  useEffect(() => {
+    const prefetch = () => {
+      void loadCleanUp().catch(() => {});
+      void loadCompare().catch(() => {});
+      void loadSettings().catch(() => {});
+      void loadVault().catch(() => {});
+      void loadTransfer().catch(() => {});
+      void loadOrganize().catch(() => {});
+      void loadHistory().catch(() => {});
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(prefetch);
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(prefetch, 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Publish active page label and command palette trigger to the outer TitleBar.
   useEffect(() => {
@@ -240,25 +274,21 @@ function MainLayout({
           onToggleCollapse={toggleSidebarCollapse}
         />
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-neutral-950">
-          <Suspense
-            fallback={
-              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500">
-                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-                <span>Loading…</span>
+          <HealthBanner onOpenSettings={() => setPage("settings")} />
+          <ErrorBoundary key={page} label={PAGE_LABELS[page]}>
+            <Suspense fallback={<PageSkeleton />}>
+              <div key={page} className="page-enter flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
+                {renderPageContent()}
               </div>
-            }
-          >
-            <div key={page} className="page-enter flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-              {renderPageContent()}
-            </div>
-          </Suspense>
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
       <VaultAutoLock />
 
-      {/* Persistent JobBar at bottom: hidden when progress is null */}
-      <LiveJobBar />
+      {/* Persistent StatusBar at bottom: health, active jobs, messages */}
+      <StatusBar onSelectPage={setPage} />
 
       {/* Command Palette (Ctrl+K) */}
       <CommandPalette

@@ -33,6 +33,8 @@ import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } fro
 import { Confirm } from "../components/Confirm";
 import { ContextMenu } from "../components/ContextMenu";
 import { Empty } from "../components/Empty";
+import { ErrorState } from "../components/ErrorState";
+import { GridSkeleton, TableSkeleton } from "../components/Skeleton";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { FileGrid } from "../components/FileGrid";
 import { FileTable } from "../components/FileTable";
@@ -63,6 +65,8 @@ export const Search: React.FC = () => {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [sortKey, setSortKey] = useState<SortKey>("name");
@@ -108,8 +112,11 @@ export const Search: React.FC = () => {
     const activeQuery = queryOverride !== undefined ? queryOverride : query;
     if (reset) {
       setLoading(true);
+      setLoadError(null);
+      setLoadMoreError(null);
     } else {
       setIsLoadingMore(true);
+      setLoadMoreError(null);
     }
 
     try {
@@ -127,7 +134,12 @@ export const Search: React.FC = () => {
     } catch (err) {
       if (seq !== requestSeq.current) return;
       console.error("Search failed:", err);
-      toast.error(`Search failed: ${errorMessage(err)}`);
+      const msg = errorMessage(err);
+      if (reset) {
+        setLoadError(msg);
+      } else {
+        setLoadMoreError(msg);
+      }
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -876,12 +888,25 @@ export const Search: React.FC = () => {
       )}
 
       {/* Results Container */}
-      <div className="flex-1 flex min-h-0 p-3 overflow-hidden">
-        {loading ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500">
-            <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-            <span>Searching catalog…</span>
+      <div className="flex-1 flex flex-col min-h-0 p-3 overflow-hidden">
+        {loadError && files.length > 0 && (
+          <div className="mb-2 shrink-0">
+            <ErrorState
+              compact
+              title="Couldn't load files"
+              message={loadError}
+              onRetry={() => executeSearch(true)}
+            />
           </div>
+        )}
+        {loading && files.length === 0 ? (
+          viewMode === "grid" ? <GridSkeleton /> : <TableSkeleton />
+        ) : loadError && files.length === 0 ? (
+          <ErrorState
+            title="Couldn't load files"
+            message={loadError}
+            onRetry={() => executeSearch(true)}
+          />
         ) : files.length === 0 ? (
           <Empty
             title="No matching files"
@@ -902,6 +927,12 @@ export const Search: React.FC = () => {
             hasMore={cursor !== null}
             onLoadMore={() => executeSearch(false)}
             isLoadingMore={isLoadingMore}
+            loadMoreError={loadMoreError}
+            onRetryLoadMore={() => {
+              setLoadMoreError(null);
+              executeSearch(false);
+            }}
+            refreshing={loading}
             onTrashSingle={(id) => {
               setSelectedIds(new Set([id]));
               setConfirmTrashOpen(true);
@@ -918,6 +949,12 @@ export const Search: React.FC = () => {
             hasMore={cursor !== null}
             onLoadMore={() => executeSearch(false)}
             isLoadingMore={isLoadingMore}
+            loadMoreError={loadMoreError}
+            onRetryLoadMore={() => {
+              setLoadMoreError(null);
+              executeSearch(false);
+            }}
+            refreshing={loading}
           />
         )}
       </div>

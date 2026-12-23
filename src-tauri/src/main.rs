@@ -3,9 +3,65 @@
 
 mod commands;
 
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::Emitter;
+
 use commands::*;
 
+static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+const MAX_ERROR_LOG_BYTES: u64 = 512 * 1024;
+
+fn append_error_log(line: &str) {
+    let Some(path) = LOG_PATH.get() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::metadata(path).map(|m| m.len() > MAX_ERROR_LOG_BYTES).unwrap_or(false) {
+        let rotated = path.with_file_name("arkiv-errors.old.log");
+        let _ = std::fs::rename(path, rotated);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn install_panic_hook() {
+    let log_path = arkiv_core::config::determine_data_dir().join("arkiv-errors.log");
+    let _ = LOG_PATH.set(log_path);
+
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let msg = arkiv_core::error::panic_message(info.payload());
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown".to_string());
+        append_error_log(&format!("[{secs}] {msg} at {loc}"));
+
+        if let Some(app) = APP.get().cloned() {
+            let payload = format!("{msg} ({loc})");
+            std::thread::spawn(move || {
+                let _ = app.emit("backend-error", payload);
+            });
+        }
+
+        prev(info);
+    }));
+}
+
 fn main() {
+    install_panic_hook();
+
     // Started by another copy of Arkiv that asked to be removed once it quit
     // (moving Arkiv back onto a drive).
     let args: Vec<String> = std::env::args().collect();
@@ -21,6 +77,10 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .setup(|app| {
+            let _ = APP.set(app.handle().clone());
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             catalog_status,

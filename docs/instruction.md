@@ -44,8 +44,16 @@
 │   ├── format.ts             # Byte and date formatting utilities
 │   ├── context/
 │   │   └── ThemeContext.tsx  # Dark/Light mode state and DOM class sync
+│   ├── health.ts             # Catalog health monitor & useHealth() hook
+│   ├── lazyWithRetry.ts      # Retry helper for lazily loaded page chunks
+│   ├── vaultAutoLock.tsx     # Idle auto-lock helper for encrypted vaults
 │   ├── components/
 │   │   ├── Sidebar.tsx       # Navigation sidebar with theme toggle and version badge
+│   │   ├── StatusBar.tsx     # Bottom bar: catalog health, job progress/ETA, messages
+│   │   ├── HealthBanner.tsx  # Top alert banner for catalog open/save errors
+│   │   ├── ErrorBoundary.tsx # App & per-page crash recovery boundary
+│   │   ├── ErrorState.tsx    # Inline/full error view with retry and copy details
+│   │   ├── Skeleton.tsx      # Shimmer skeleton placeholders & TopProgress bar
 │   │   └── TagManagerModal.tsx # Tag categorization & bulk management modal
 │   │   # (plus FileTable, InspectorPanel, OrganizeModal, RulesEditor, ... see src/components)
 │   └── pages/
@@ -94,7 +102,7 @@
 
 ## 5. Where data lives
 
-- **Desktop (Tauri):** the Rust catalog (`arkiv_catalog.db`, SQLite, optionally encrypted with a passphrase) in the data folder is the source of truth (see README › Where Arkiv Stores Its Data). The `localStorage` keys below are **browser-preview mode only**; only `arkiv_theme` and `arkiv_sidebar_collapsed` are also used on desktop.
+- **Desktop (Tauri):** the Rust catalog (`arkiv_catalog.db`, SQLite, optionally encrypted with a passphrase) in the data folder is the source of truth (see README › Where Arkiv Stores Its Data). Backend panic logs are written to `arkiv-errors.log` (rotated to `arkiv-errors.old.log` above 512 KB) in the same data folder. The `localStorage` keys below are **browser-preview mode only**; only `arkiv_theme` and `arkiv_sidebar_collapsed` are also used on desktop.
 - **Locked catalog:** if the catalog is encrypted, the UI mounts only after `CatalogGate` sees it unlocked. Never call catalog commands before that; the core ignores them while locked.
 - **Content hash:** always BLAKE3 (`compute_file_blake3` in `arkiv-core`).
 - **Organize rule chains:** two engines that must agree: `crates/arkiv-core/src/rules.rs` (desktop) and `src/rules.ts` (browser preview). Change both together and keep their mirrored tests in sync. Saved chains live in `Config.ruleChains`.

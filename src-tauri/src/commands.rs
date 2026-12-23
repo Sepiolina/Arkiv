@@ -168,11 +168,14 @@ fn spawn_scan(app: AppHandle, root_id: i64, subpath: Option<String>) -> CmdResul
     let (job_id, cancel) = core::start_scan_job(root_id);
     let job = job_id.clone();
     std::thread::spawn(move || {
-        let emit = |mut p: Progress| {
-            p.job_id = Some(job.clone());
-            let _ = app.emit("progress", p);
-        };
-        let result = core::scan_root_into_catalog(root_id, subpath.as_deref(), &cancel, emit);
+        let result = core::error::catch_panic("scanning", || {
+            let emit = |mut p: Progress| {
+                p.job_id = Some(job.clone());
+                let _ = app.emit("progress", p);
+            };
+            core::scan_root_into_catalog(root_id, subpath.as_deref(), &cancel, emit)
+        })
+        .and_then(|r| r);
         if let Err(e) = result {
             let _ = app.emit(
                 "progress",
@@ -211,13 +214,17 @@ pub fn cancel_scan(job_id: String) {
 // ==================== Data ====================
 
 #[tauri::command(async)]
-pub fn browse(volume_id: i64, path: String, sort: String, cursor: Option<String>) -> FilePage {
-    core::browse_files(volume_id, &path, &sort, cursor.as_deref())
+pub fn browse(volume_id: i64, path: String, sort: String, cursor: Option<String>) -> CmdResult<FilePage> {
+    core::error::catch_panic("browsing", || {
+        core::browse_files(volume_id, &path, &sort, cursor.as_deref())
+    })
 }
 
 #[tauri::command(async)]
-pub fn search(text: String, filters: Option<Filters>, sort: String, cursor: Option<String>) -> FilePage {
-    core::search_files(&text, &filters.unwrap_or_default(), &sort, cursor.as_deref())
+pub fn search(text: String, filters: Option<Filters>, sort: String, cursor: Option<String>) -> CmdResult<FilePage> {
+    core::error::catch_panic("searching", || {
+        core::search_files(&text, &filters.unwrap_or_default(), &sort, cursor.as_deref())
+    })
 }
 
 static DUP_CANCEL: std::sync::OnceLock<
@@ -230,7 +237,7 @@ fn dup_cancel_slot(
 }
 
 #[tauri::command(async)]
-pub fn get_duplicates(app: AppHandle, cursor: Option<String>) -> DupPage {
+pub fn get_duplicates(app: AppHandle, cursor: Option<String>) -> CmdResult<DupPage> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
@@ -243,8 +250,10 @@ pub fn get_duplicates(app: AppHandle, cursor: Option<String>) -> DupPage {
         }
     }
 
-    let page = core::find_duplicates_with_progress(&flag, |p| {
-        let _ = app.emit("duplicates-progress", p);
+    let page = core::error::catch_panic("finding duplicates", || {
+        core::find_duplicates_with_progress(&flag, |p| {
+            let _ = app.emit("duplicates-progress", p);
+        })
     });
 
     {
@@ -267,13 +276,13 @@ pub fn cancel_duplicates() {
 }
 
 #[tauri::command(async)]
-pub fn get_stats() -> core::Stats {
-    core::calculate_stats()
+pub fn get_stats() -> CmdResult<core::Stats> {
+    core::error::catch_panic("counting", core::calculate_stats)
 }
 
 #[tauri::command(async)]
-pub fn get_thumb(file_id: i64) -> Option<String> {
-    core::resolve_thumb_url(file_id)
+pub fn get_thumb(file_id: i64) -> CmdResult<Option<String>> {
+    core::error::catch_panic("making a thumbnail", || core::resolve_thumb_url(file_id))
 }
 
 #[tauri::command(async)]

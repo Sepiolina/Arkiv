@@ -110,3 +110,14 @@ export const formatDuration = (secs: number | null | undefined): string => {
   const h = Math.floor(m / 60);
   return `${h} h ${String(m % 60).padStart(2, "0")} min`;
 };
+
+/** Compact live ETA: "12s", "3m 05s", "1h 02m". */
+export const formatEta = (secs: number | null | undefined): string => {
+  if (secs === null || secs === undefined || !isFinite(secs) || secs < 0) return "…";
+  const total = Math.max(0, Math.round(secs));
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  if (m < 60) return `${m}m ${String(total % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+};

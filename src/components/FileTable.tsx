@@ -3,7 +3,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ExternalLink,
   Folder,
-  Loader2,
   Tag as TagIcon,
   Trash2,
 } from "lucide-react";
@@ -11,6 +10,10 @@ import { openFile, revealFile } from "../api";
 import { startFileDrag } from "../dnd";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import { FileRow, SortKey, Tag } from "../types";
+import { ErrorState } from "./ErrorState";
+import { SkeletonTableRow, TopProgress } from "./Skeleton";
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
 
 interface FileTableProps {
   files: FileRow[];
@@ -27,6 +30,9 @@ interface FileTableProps {
   hasMore?: boolean;
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
+  loadMoreError?: string | null;
+  onRetryLoadMore?: () => void;
+  refreshing?: boolean;
   onTrashSingle?: (fileId: number) => void;
   tags?: Tag[];
   onOpenFolder?: (path: string) => void;
@@ -36,7 +42,7 @@ interface FileTableProps {
 
 export const FileTable: React.FC<FileTableProps> = ({
   files,
-  selectedIds = new Set(),
+  selectedIds = EMPTY_SET as Set<number>,
   onToggleSelect,
   onSelectAll,
   onRowClick,
@@ -48,6 +54,9 @@ export const FileTable: React.FC<FileTableProps> = ({
   hasMore = false,
   onLoadMore,
   isLoadingMore = false,
+  loadMoreError = null,
+  onRetryLoadMore,
+  refreshing = false,
   onTrashSingle,
   tags = [],
   onOpenFolder,
@@ -55,8 +64,11 @@ export const FileTable: React.FC<FileTableProps> = ({
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
 
+  const showTail = hasMore || !!loadMoreError;
+  const tailCount = showTail ? (loadMoreError ? 1 : 3) : 0;
+
   const rowVirtualizer = useVirtualizer({
-    count: hasMore ? files.length + 1 : files.length,
+    count: files.length + tailCount,
     getScrollElement: () => parentRef.current,
     initialRect: { width: 800, height: 600 },
     estimateSize: () => 36,
@@ -64,20 +76,21 @@ export const FileTable: React.FC<FileTableProps> = ({
   });
 
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const lastIndex = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
 
   useEffect(() => {
-    const lastItem = virtualItems[virtualItems.length - 1];
-    if (!lastItem) return;
+    if (lastIndex < 0) return;
 
     if (
-      lastItem.index >= files.length - 1 &&
+      lastIndex >= files.length - 25 &&
       hasMore &&
       !isLoadingMore &&
+      !loadMoreError &&
       onLoadMore
     ) {
       onLoadMore();
     }
-  }, [virtualItems, files.length, hasMore, isLoadingMore, onLoadMore]);
+  }, [lastIndex, files.length, hasMore, isLoadingMore, loadMoreError, onLoadMore]);
 
   const tagById = useMemo(() => {
     const m = new Map<number, Tag>();
@@ -97,6 +110,7 @@ export const FileTable: React.FC<FileTableProps> = ({
 
   return (
     <div className="@container flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none">
+      {refreshing && <TopProgress />}
       {/* Table Header */}
       <div className="h-9 px-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center text-xs font-semibold text-neutral-400 shrink-0">
         {onToggleSelect && (
@@ -161,7 +175,9 @@ export const FileTable: React.FC<FileTableProps> = ({
       {/* Virtual Table Body */}
       <div
         ref={parentRef}
-        className="flex-1 overflow-auto divide-y divide-neutral-900/60 font-mono text-xs"
+        className={`flex-1 overflow-auto divide-y divide-neutral-900/60 font-mono text-xs transition-opacity ${
+          refreshing ? "opacity-60 pointer-events-none" : ""
+        }`}
       >
         <div
           style={{
@@ -175,9 +191,32 @@ export const FileTable: React.FC<FileTableProps> = ({
             const file = files[virtualRow.index];
 
             if (isLoaderRow) {
+              if (loadMoreError) {
+                return (
+                  <div
+                    key="loader-error-row"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className="flex items-center px-3 py-1 font-sans"
+                  >
+                    <ErrorState
+                      compact
+                      title="Load failed"
+                      message={`Couldn't load more files: ${loadMoreError}`}
+                      onRetry={onRetryLoadMore}
+                    />
+                  </div>
+                );
+              }
               return (
                 <div
-                  key="loader-row"
+                  key={`loader-row-${virtualRow.index - files.length}`}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -186,10 +225,11 @@ export const FileTable: React.FC<FileTableProps> = ({
                     height: `${virtualRow.size}px`,
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
-                  className="flex items-center justify-center text-xs text-neutral-500 py-2"
                 >
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400 mr-2" />
-                  Loading more items...
+                  <SkeletonTableRow
+                    index={virtualRow.index}
+                    showCheckbox={!!onToggleSelect}
+                  />
                 </div>
               );
             }
@@ -283,7 +323,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                           className="shrink-0 text-[10px] text-neutral-500 font-mono"
                           title={file.tagIds
                             .slice(2)
-                            .map((tid) => tags.find((t) => t.id === tid)?.name)
+                            .map((tid) => tagById.get(tid)?.name)
                             .filter(Boolean)
                             .join(", ")}
                         >

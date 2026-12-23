@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { File, FileCode, FileText, Film, Image, Music, Archive } from "lucide-react";
-import { formatBytes, formatDate, getKindIcon, sortFileRows } from "./format";
+import { formatBytes, formatDate, formatEta, getKindIcon, sortFileRows } from "./format";
 import type { FileRow } from "./types";
 
 const row = (over: Partial<FileRow>): FileRow => ({
@@ -100,5 +100,15 @@ describe("sortFileRows", () => {
     const snapshot = tie.map((r) => r.id);
     expect(sortFileRows(tie, "ext", "asc").map((r) => r.id)).toEqual([2, 1]);
     expect(tie.map((r) => r.id)).toEqual(snapshot);
+  });
+});
+
+describe("formatEta", () => {
+  it("formats seconds, minutes, and hours compactly", () => {
+    expect(formatEta(12)).toBe("12s");
+    expect(formatEta(185)).toBe("3m 05s");
+    expect(formatEta(3720)).toBe("1h 02m");
+    expect(formatEta(null)).toBe("…");
+    expect(formatEta(-5)).toBe("…");
   });
 });

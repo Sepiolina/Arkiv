@@ -306,6 +306,8 @@ export interface CatalogStatus {
   plaintextLeftovers: string[];
   /** Set when the catalog could not be opened and the app runs in memory only. */
   error: string | null;
+  /** Set when the latest transaction commit failed. */
+  saveError?: string | null;
   /** True in the browser preview, which has no encrypted database. */
   browserPreview?: boolean;
   /** Closed so its drive can be unplugged; reopen to continue. */

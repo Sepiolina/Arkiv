@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { errorMessage, getStats, openFile, revealFile, trashFiles } from "../api";
 import { Empty } from "../components/Empty";
+import { Skeleton } from "../components/Skeleton";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
@@ -107,9 +108,19 @@ export const Stats: React.FC = () => {
 
   if (loading && !stats) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500 bg-neutral-950">
-        <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-        <span>Adding up your catalog…</span>
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Adding up your catalog"
+        className="flex-1 flex flex-col gap-4 p-6 bg-neutral-950 overflow-hidden"
+      >
+        <span className="sr-only">Adding up your catalog…</span>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-20 rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-48 rounded-xl" />
       </div>
     );
   }

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { errorMessage, listBatches, undoBatch } from "../api";
+import { ListSkeleton } from "../components/Skeleton";
 import { notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import type { BatchInfo } from "../types";
 import { timeAgo } from "./Drives";
@@ -252,9 +253,7 @@ export const History: React.FC = () => {
         )}
 
         {loading ? (
-          <div className="flex items-center gap-2 text-xs text-neutral-500 py-4">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" /> Reading history…
-          </div>
+          <ListSkeleton rows={6} label="Reading history" />
         ) : batches.length === 0 ? (
           <div className="p-8 rounded-lg border border-dashed border-neutral-800 text-center">
             <HistoryIcon className="w-6 h-6 text-neutral-600 mx-auto mb-2" />

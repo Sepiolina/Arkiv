@@ -56,6 +56,16 @@ import {
   vaultInfo,
 } from "../api";
 import { Confirm } from "../components/Confirm";
+import { ListSkeleton } from "../components/Skeleton";
+import {
+  DEFAULT_AUTOLOCK_MIN,
+  VAULTS_LOCKED,
+  VaultAutoLock,
+  getAutoLockMinutes,
+  setAutoLockMinutes,
+} from "../vaultAutoLock";
+
+export { DEFAULT_AUTOLOCK_MIN, VAULTS_LOCKED, VaultAutoLock, getAutoLockMinutes };
 import { TotpSetupModal } from "../components/TotpSetupModal";
 import { VaultAuthenticator } from "../components/VaultAuthenticator";
 import { copySensitive, generatePassphrase } from "../security";
@@ -64,29 +74,6 @@ import { useToast } from "../toast";
 import type { Kind, VaultEntry, VaultInfo, VaultStrength, VaultSuite } from "../types";
 
 // ==================== Helpers ====================
-
-/** Fired after the vaults were locked from elsewhere (auto-lock, unplug). */
-export const VAULTS_LOCKED = "arkiv-vaults-locked";
-const AUTOLOCK_KEY = "arkiv_vault_autolock_min";
-export const DEFAULT_AUTOLOCK_MIN = 10;
-
-export const getAutoLockMinutes = (): number => {
-  try {
-    const v = localStorage.getItem(AUTOLOCK_KEY);
-    if (v === null) return DEFAULT_AUTOLOCK_MIN;
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? n : DEFAULT_AUTOLOCK_MIN;
-  } catch {
-    return DEFAULT_AUTOLOCK_MIN;
-  }
-};
-const setAutoLockMinutes = (n: number) => {
-  try {
-    localStorage.setItem(AUTOLOCK_KEY, String(n));
-  } catch {
-    /* ignore */
-  }
-};
 
 const EXT_KIND: Record<string, Kind> = {};
 (
@@ -140,33 +127,6 @@ export const strengthLabel = (bits: number): { label: string; tone: string; pct:
 const fmtDate = (secs: number) => (secs ? new Date(secs * 1000).toLocaleDateString() : "–");
 
 const joinFolder = (a: string, b: string) => [a, b].filter(Boolean).join("/");
-
-// ==================== Auto-lock ====================
-
-/**
- * Locks every secure folder after a stretch without keyboard or mouse
- * activity. Mounted once for the whole app.
- */
-export const VaultAutoLock: React.FC = () => {
-  const last = useRef(Date.now());
-  useEffect(() => {
-    const bump = () => (last.current = Date.now());
-    const events = ["mousemove", "mousedown", "keydown", "wheel", "touchstart"];
-    events.forEach((e) => window.addEventListener(e, bump, { passive: true }));
-    const t = window.setInterval(() => {
-      const min = getAutoLockMinutes();
-      if (min > 0 && Date.now() - last.current > min * 60_000) {
-        last.current = Date.now();
-        void lockAllVaults().then(() => window.dispatchEvent(new Event(VAULTS_LOCKED)));
-      }
-    }, 20_000);
-    return () => {
-      events.forEach((e) => window.removeEventListener(e, bump));
-      window.clearInterval(t);
-    };
-  }, []);
-  return null;
-};
 
 // ==================== Small building blocks ====================
 
@@ -1330,8 +1290,8 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
       {/* Listing */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="p-5 flex items-center gap-2 text-xs text-neutral-500">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Decrypting the file list…
+          <div className="p-5">
+            <ListSkeleton rows={5} label="Decrypting the file list" />
           </div>
         ) : entries.length === 0 ? (
           <div className="m-5 p-8 rounded-lg border border-dashed border-neutral-800 text-center space-y-2">
@@ -1710,8 +1670,8 @@ export const Vault: React.FC = () => {
 
       {/* Content */}
       {loading ? (
-        <div className="p-5 flex items-center gap-2 text-xs text-neutral-500">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…
+        <div className="flex-1 p-5">
+          <ListSkeleton rows={4} label="Loading" />
         </div>
       ) : !vault ? (
         <div className="flex-1 overflow-y-auto">
