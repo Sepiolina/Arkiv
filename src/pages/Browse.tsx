@@ -1210,7 +1210,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                   id="btn-shred-selected"
                   icon={<Flame className="w-3.5 h-3.5 text-red-400" />}
                   label="Delete safely (shred)…"
-                  shortcut="⇧Del"
+                  shortcut="Shift+Del"
                   onClick={() => {
                     setMoreMenuOpen(false);
                     setShredOpen(true);

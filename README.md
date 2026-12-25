@@ -326,5 +326,13 @@ This automatically starts the Vite dev server and launches the native Tauri desk
 
 ---
 
+### The window looks plain, empty or has wrong colors
+
+Arkiv draws its window with the web viewer that belongs to your system, so keep that up to date:
+
+- **Windows:** Microsoft Edge WebView2 Runtime (updates itself when the PC is online).
+- **macOS:** macOS and Safari updates in System Settings.
+- **Linux:** the WebKitGTK 4.1 package. If the window stays empty, start Arkiv with `WEBKIT_DISABLE_DMABUF_RENDERER=1` (done automatically with NVIDIA's own driver).
+
 ## License
 MIT

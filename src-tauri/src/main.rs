@@ -59,7 +59,20 @@ fn install_panic_hook() {
     }));
 }
 
+/// WebKitGTK often draws an empty window on NVIDIA's own Linux driver. Turning
+/// off its DMABUF renderer fixes that; anyone who set the variable keeps theirs.
+#[cfg(target_os = "linux")]
+fn avoid_blank_window_on_nvidia() {
+    const KEY: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(KEY).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var(KEY, "1");
+    }
+}
+
 fn main() {
+    // Before anything starts a thread or a window.
+    #[cfg(target_os = "linux")]
+    avoid_blank_window_on_nvidia();
     install_panic_hook();
 
     // Started by another copy of Arkiv that asked to be removed once it quit

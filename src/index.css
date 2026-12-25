@@ -1,11 +1,18 @@
 @import "tailwindcss" source("../src");
 
-:root {
+/* `@theme` (not `:root`) so in-between shades like `bg-neutral-850` exist as classes. */
+@theme static {
+  /* Text looks native on every system. "Segoe UI" goes before system-ui, which on
+     some Windows languages picks a font made for another script. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Ubuntu, Cantarell,
+    "Noto Sans", "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+
   /* Refined low-glare cool obsidian dark palette */
   --color-neutral-950: oklch(13% 0.004 260);
   --color-neutral-900: oklch(17.5% 0.005 260);
   --color-neutral-850: oklch(20.5% 0.005 260);
   --color-neutral-800: oklch(24.5% 0.006 260);
+  --color-neutral-750: oklch(29% 0.006 260);
   --color-neutral-700: oklch(34% 0.006 260);
   --color-neutral-600: oklch(44% 0.005 260);
   --color-neutral-500: oklch(56% 0.004 260);
@@ -24,6 +31,7 @@ html.light,
   --color-neutral-900: #ffffff; /* panels, sidebar, cards: pure white */
   --color-neutral-850: #f1f5f9; /* card sub-panels, secondary containers */
   --color-neutral-800: #e2e8f0; /* input fields, buttons, subtle borders */
+  --color-neutral-750: #d5dde7; /* hover on buttons */
   --color-neutral-700: #cbd5e1; /* primary component borders */
   --color-neutral-600: #94a3b8; /* icon borders & medium muted */
   --color-neutral-500: #64748b; /* placeholders, secondary text */
@@ -72,6 +80,29 @@ html.light,
   --color-purple-400: #9333ea;
 }
 
+/* Tells the system which look its own parts (lists, checkboxes) should have. */
+:root { color-scheme: dark; }
+:root[data-theme="light"], html.light { color-scheme: light; }
+
+/* Drop-downs: our own arrow and background. Linux otherwise draws them as a
+   light system button, with our light text unreadable on it. */
+@layer base {
+  select:not([multiple]):not([size]) {
+    -webkit-appearance: none;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858b96' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.4rem center;
+    background-size: 0.8rem;
+  }
+  select option {
+    background-color: var(--color-neutral-900);
+    color: var(--color-neutral-200);
+  }
+}
+/* Outside the layer so it wins over `px-2`: room for the arrow. */
+select:not([multiple]):not([size]) { padding-right: 1.5rem; }
+
 html, body, #root {
   height: 100%;
   width: 100%;
@@ -80,7 +111,7 @@ html, body, #root {
   overflow: hidden;
   background-color: var(--color-neutral-950, #0d0e12);
   color: var(--color-neutral-100, #f5f5f5);
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -100,7 +131,7 @@ html, body, #root {
 /* Polished Scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: oklch(32% 0.006 260) transparent;
+  scrollbar-color: var(--color-neutral-700) transparent;
 }
 
 :root[data-theme="light"] *,
@@ -119,7 +150,7 @@ html.light *,
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: oklch(32% 0.006 260);
+  background-color: var(--color-neutral-700);
   border-radius: 9999px;
 }
 
@@ -130,7 +161,7 @@ html.light *::-webkit-scrollbar-thumb,
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: oklch(42% 0.006 260);
+  background-color: var(--color-neutral-600);
 }
 
 :root[data-theme="light"] *::-webkit-scrollbar-thumb:hover,
@@ -213,4 +244,35 @@ html.light *::-webkit-scrollbar-thumb:hover,
 
 @media (prefers-reduced-motion: reduce) {
   .page-enter, .toast-in, .panel-in, .skeleton, .thumb-in, .progress-indeterminate { animation: none; }
+}
+
+/* Windows high contrast drops our background colors. Bring back the ones that
+   say something: what is chosen, how far along, switches and color dots. */
+@media (forced-colors: active) {
+  [aria-checked="true"]:not([role="switch"]),
+  [aria-pressed="true"],
+  [aria-selected="true"],
+  [aria-current] {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    color: HighlightText !important;
+  }
+  :is([aria-checked="true"]:not([role="switch"]), [aria-pressed="true"], [aria-selected="true"], [aria-current]) :not([style*="background-color"]) {
+    background-color: transparent !important;
+    color: HighlightText !important;
+  }
+  [role="switch"] {
+    forced-color-adjust: none;
+    background-color: GrayText !important;
+  }
+  [role="switch"][aria-checked="true"] {
+    background-color: Highlight !important;
+  }
+  [role="progressbar"] * {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  [style*="background-color"] {
+    forced-color-adjust: none;
+  }
 }

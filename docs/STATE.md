@@ -333,6 +333,16 @@ A simple way to sort a whole drive into group folders, for people who never want
   - `perf.rs` `tidy_a_big_drive` (ignored): 50,000 real files: plan 0.22 s, move 2.4 s, undo 2.7 s.
   - `Organize.test.tsx` (6).
 
+## 2r. Looks right on any PC (December 2026)
+
+- **No emoji on screen.** Group pictures are still saved as an emoji but drawn by `components/GroupPicture.tsx` from the bundled icons, so they don't depend on an emoji font. `display.test.tsx` fails if an emoji gets into the UI again.
+- **Older web viewers.** Tailwind's fallback for `bg-x/60` is a fixed dark color; `scripts/postcss-theme-fallback.mjs` makes it follow the theme (viewers without `color-mix()`: Chromium < 111, WebKit < 16.2). Every build targets both `chrome105` and `safari13`. Without cascade layers (Chromium < 99, WebKit < 15.4) `main.tsx` shows plain update advice instead of an unstyled page.
+- **Colors.** The dark palette is in `@theme`, so `neutral-750`/`850` classes exist (they silently did nothing before). A test checks every neutral shade used is defined for both themes.
+- **System parts.** `color-scheme` follows the theme and drop-downs draw their own background and arrow (WebKitGTK showed light text on a light button). High contrast mode marks what is chosen, switches and progress.
+- **Small or zoomed screens.** Minimum window 640×420, opened centered and never larger than the screen (`preventOverflow`). Below 760 px wide the sidebar shows icons only; the menu scrolls when the window is short.
+- **App icon.** All sizes come from `public/arkiv.svg` with `npm run icons`; the `.icns` now goes up to 1024 px.
+- **Linux + NVIDIA.** `main.rs` sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when NVIDIA's own driver is loaded, unless it is already set.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).
