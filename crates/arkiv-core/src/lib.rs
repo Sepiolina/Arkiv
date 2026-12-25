@@ -11,6 +11,7 @@ pub mod scan;
 pub mod shred;
 pub mod persist;
 pub mod store;
+pub mod system_files;
 pub mod table;
 pub mod tags;
 pub mod thumbs;

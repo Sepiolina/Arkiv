@@ -161,12 +161,26 @@ How it is protected:
 
 **Limits, honestly:** if you forget the password or lose the key file, nobody can recover the files. "Remove originals" overwrites and then deletes them, but SSDs and USB sticks can keep old copies in spare blocks, so for highly sensitive files also use full-drive encryption (BitLocker, FileVault, LUKS). Decrypted copies you save elsewhere are not protected. The catalog never indexes the contents of a secure folder.
 
+## Clean up
+
+**Clean up › Duplicates** finds files that are stored more than once and says how much space you can get back.
+
+1. Press **Clean up for me**. Arkiv picks the extra copies and shows you the list. It keeps the copy that has tags, has a clean name (no "(1)" or "Copy") and is put away properly rather than left in Downloads. Every drive keeps a copy, because the one on your other drive may be your backup.
+2. Press **Move to trash**. You can undo it.
+3. Press **Go to the trash** and empty it to get the space back. After that it can't be undone.
+
+**Leave out system and app files** is on unless you switch it off. It hides DLLs and other system file types, Windows and its folders, installed programs, app data, hidden files, and everything inside a program's folder or a code project, because deleting those can break things. Installers such as `setup.exe` in ordinary folders are still listed. With the switch off these files are shown and marked, but **Clean up for me** still never picks them.
+
+**More options** has the tools for picking yourself: other rules for which copy to keep, rules per folder and drive, a side-by-side preview, and filters.
+
+**What takes space** shows your files by type and the 50 biggest, with the same switch.
+
 ## Safe delete (shred)
 
 The trash keeps files recoverable. **Safe delete** destroys them, so undelete and recovery tools can't bring them back.
 
 - **In the Library:** select files, then press **Shift+Del** (or choose *More › Delete safely (shred)…*). They are removed from disk and from the catalog.
-- **Clean up › Safe delete:** shred any files or folders on disk, cataloged or not. You can also **empty Arkiv's trash safely**, which frees the space; those deletions can no longer be undone from History.
+- **Clean up › Trash & safe delete:** shred any files or folders on disk, cataloged or not. You can also **empty Arkiv's trash safely**, which frees the space; those deletions can no longer be undone from History.
 - **Methods:** *Quick* is 1 pass of random data. *Thorough* is 3 passes: zeros, ones, random. After overwriting, each file is flushed to disk, truncated, renamed to a random name (so its old name isn't left in the folder), then deleted. Read-only files are handled; symbolic links are removed, never followed.
 - **Guard rails:** Arkiv refuses to shred whole drives, system folders, top-level personal folders (home, Documents, Desktop…), anything containing Arkiv itself, and its catalog. A dialog lists what will be destroyed and asks for an explicit acknowledgement.
 

@@ -29,6 +29,7 @@ import {
   PanelRight,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -57,6 +58,7 @@ import { FileDetailModal } from "../components/FileDetailModal";
 import { MoveModal } from "../components/MoveModal";
 import { ShredDialog, describeShred } from "../components/ShredDialog";
 import { Skeleton } from "../components/Skeleton";
+import { SystemFilesToggle } from "../components/SystemFilesToggle";
 import {
   GroupSort,
   KeepStrategy,
@@ -73,6 +75,8 @@ import {
   folderOf,
   isCopyLikeName,
   isFolderMatch,
+  leaveOutSystemFiles,
+  pickExtras,
   pickKeeper,
   pruneTrashedFromGroups,
   selectByStrategy,
@@ -83,6 +87,8 @@ import {
   selectPreferVolume,
 } from "../duplicatesUtils";
 import { formatBytes, formatDate, formatEta, getKindIcon } from "../format";
+import { useLeaveOutSystemFiles } from "../systemFilter";
+import { MOD_KEY } from "../platform";
 import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import type { DriveInfo, DupGroup, DupProgress, FileRow, Kind, Tag } from "../types";
@@ -90,6 +96,7 @@ import type { DriveInfo, DupGroup, DupProgress, FileRow, Kind, Tag } from "../ty
 const MAX_COLLAPSED_COPIES = 5;
 const EXPAND_THRESHOLD = 6;
 const IGNORED_STORAGE_KEY = "arkiv_dup_ignored_hashes";
+const OPTIONS_STORAGE_KEY = "arkiv_dup_more_options";
 const MAX_SELECTION_UNDO = 15;
 
 const KIND_LABELS: Record<Kind, string> = {
@@ -126,6 +133,7 @@ const KIND_BAR_COLOR: Record<Kind, string> = {
 };
 
 const STRATEGY_ITEMS: { id: KeepStrategy; label: string; hint: string }[] = [
+  { id: "best", label: "Keep best copy", hint: "Tagged, no “(1)” or “Copy” in its name, not left in Downloads" },
   { id: "oldest", label: "Keep oldest", hint: "Select newer copies for removal" },
   { id: "newest", label: "Keep newest", hint: "Select older copies for removal" },
   { id: "cleanName", label: "Keep cleanest name", hint: "Avoid keeping (1), Copy, or duplicate suffixes" },
@@ -141,31 +149,6 @@ const MIN_SIZE_OPTIONS: { value: number; label: string }[] = [
   { value: 100 * 1024 * 1024, label: "≥ 100 MB" },
 ];
 
-const SCAN_STEPS: { id: DupProgress["phase"]; label: string }[] = [
-  { id: "scanning", label: "Sizes" },
-  { id: "fingerprinting", label: "Fingerprints" },
-  { id: "hashing", label: "Full hash" },
-  { id: "finalizing", label: "Group" },
-];
-
-const stepRank = (phase: DupProgress["phase"]): number => {
-  switch (phase) {
-    case "scanning":
-    case "metadata":
-      return 0;
-    case "fingerprinting":
-      return 1;
-    case "hashing":
-      return 2;
-    case "finalizing":
-      return 3;
-    case "done":
-      return 4;
-    default:
-      return 0;
-  }
-};
-
 /** Browser preview can't read file contents, so its groups only share a size. */
 const isSizeOnly = (g: DupGroup) => g.hash.startsWith("size-");
 
@@ -177,15 +160,15 @@ const thumbCandidateOf = (g: DupGroup): FileRow | undefined =>
 const phaseLabel = (phase: DupProgress["phase"]): string => {
   switch (phase) {
     case "scanning":
-      return "Finding files with matching sizes…";
+      return "Looking for files of the same size…";
     case "metadata":
-      return "Checking file timestamps and availability…";
+      return "Checking which files are still there…";
     case "fingerprinting":
-      return "Comparing quick fingerprints of large files…";
+      return "Taking a first look inside big files…";
     case "hashing":
-      return "Comparing full file contents…";
+      return "Comparing what is inside…";
     case "finalizing":
-      return "Caching results and grouping duplicates…";
+      return "Almost done…";
     case "cancelled":
       return "Scan cancelled";
     case "done":
@@ -261,7 +244,8 @@ const GroupCard = memo(
     const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
     const kind = groupKind(group);
     const GroupIcon = getKindIcon(kind);
-    const primaryFile = group.files[0];
+    // Named after the copy worth keeping, not after "photo (1).jpg".
+    const primaryFile = useMemo(() => pickKeeper(group.files, "best"), [group.files]);
     const title = primaryFile?.name || "Duplicate file";
     const distinctNames = useMemo(() => new Set(group.files.map((f) => f.name)).size, [group.files]);
     const pathHighlights = useMemo(() => computePathHighlights(group.files), [group.files]);
@@ -540,6 +524,11 @@ const GroupCard = memo(
                           Newest
                         </span>
                       )}
+                      {group.systemIds?.includes(file.id) && (
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                          System or app
+                        </span>
+                      )}
                       {copyName && (
                         <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/50 border border-amber-800/60 text-[10px] text-amber-300">
                           Copy name
@@ -612,7 +601,7 @@ const GroupCard = memo(
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span className="hidden lg:inline">Keep only</span>
+                      <span className="hidden lg:inline">Keep only this</span>
                     </button>
                     <button
                       type="button"
@@ -686,10 +675,24 @@ const GroupCard = memo(
     prev.group.files.every((f) => prev.selected.has(f.id) === next.selected.has(f.id))
 );
 
-export const Duplicates: React.FC = () => {
+interface DuplicatesProps {
+  /** Show where Arkiv's trash can be emptied. */
+  onOpenTrash?: () => void;
+}
+
+export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
   const toast = useToast();
 
-  const [groups, setGroups] = useState<DupGroup[]>([]);
+  const [allGroups, setGroups] = useState<DupGroup[]>([]);
+  const [leaveOutSystem, setLeaveOutSystem] = useLeaveOutSystemFiles();
+  const ownGroups = useMemo(() => leaveOutSystemFiles(allGroups), [allGroups]);
+  /** Everything below works on these: what is left out can't be shown, counted or picked. */
+  const groups = leaveOutSystem ? ownGroups : allGroups;
+  const leftOutCopies = useMemo(() => {
+    const extras = (list: DupGroup[]) => list.reduce((n, g) => n + Math.max(0, g.count - 1), 0);
+    return extras(allGroups) - extras(ownGroups);
+  }, [allGroups, ownGroups]);
+  const systemIds = useMemo(() => new Set(allGroups.flatMap((g) => g.systemIds ?? [])), [allGroups]);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(false);
@@ -707,6 +710,15 @@ export const Duplicates: React.FC = () => {
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [shredOpen, setShredOpen] = useState(false);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(() => {
+    try {
+      return localStorage.getItem(OPTIONS_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  /** What the last clean up moved to the trash. */
+  const [cleaned, setCleaned] = useState<{ files: number; bytes: number } | null>(null);
   const [detailFile, setDetailFile] = useState<FileRow | null>(null);
 
   const [filter, setFilter] = useState("");
@@ -856,8 +868,35 @@ export const Duplicates: React.FC = () => {
       suppressNextReloadRef.current = false;
       return;
     }
+    setCleaned(null);
     void fetchDuplicates();
   });
+
+  // Files that are left out must not stay picked where nobody can see them.
+  useEffect(() => {
+    if (!leaveOutSystem || systemIds.size === 0) return;
+    const withoutSystem = (ids: Set<number>) => {
+      const own = new Set([...ids].filter((id) => !systemIds.has(id)));
+      return own.size === ids.size ? ids : own;
+    };
+    setSelectedFileIds(withoutSystem);
+    setSelectionUndoStack((stack) => stack.map(withoutSystem));
+  }, [leaveOutSystem, systemIds]);
+
+  const toggleOptions = () => {
+    const next = !optionsOpen;
+    setOptionsOpen(next);
+    if (!next) {
+      setFoldersPanelOpen(false);
+      setInspectorOpen(false);
+      setSmartMenuOpen(false);
+    }
+    try {
+      localStorage.setItem(OPTIONS_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      /* per-viewer convenience only */
+    }
+  };
 
   // Close Smart Select & More Actions dropdowns on click outside or Escape.
   useEffect(() => {
@@ -1044,6 +1083,26 @@ export const Duplicates: React.FC = () => {
     () => visibleGroups.reduce((acc, g) => acc + g.wasted, 0),
     [visibleGroups]
   );
+
+  // What "Clean up for me" would pick in the sets on screen: never system or app
+  // files, also when those are listed.
+  const forMe = useMemo(() => {
+    const target = leaveOutSystemFiles(triageFilter === "ignored" ? [] : visibleGroups);
+    const picked = pickExtras(target, new Set());
+    let bytes = 0;
+    let sets = 0;
+    for (const g of target) {
+      const n = g.files.reduce((c, f) => c + (picked.has(f.id) ? 1 : 0), 0);
+      bytes += n * g.size;
+      if (n > 0) sets++;
+    }
+    return { target, files: picked.size, bytes, sets };
+  }, [visibleGroups, triageFilter]);
+
+  const handleCleanUpForMe = () => {
+    commitSelection((prev) => pickExtras(forMe.target, prev), true);
+    setReviewTrashOpen(true);
+  };
 
   // Strategy preview stats (only computed while Smart Select menu is open).
   const strategyPreview = useMemo(() => {
@@ -1395,6 +1454,7 @@ export const Duplicates: React.FC = () => {
         }
       }
 
+      const bytes = selectedBytes;
       const report = await trashFiles(ids);
       const baseSummary = describeReport("Moved to safe trash:", report);
       const summary =
@@ -1409,7 +1469,8 @@ export const Duplicates: React.FC = () => {
       setSelectedFileIds(new Set());
       setSelectionUndoStack([]);
 
-      if (report.failed === 0 && report.skipped === 0 && report.ok > 0) {
+      const allMoved = report.failed === 0 && report.skipped === 0 && report.ok > 0;
+      if (allMoved) {
         // Optimistically remove trashed copies without re-scanning disk.
         setGroups((prev) => pruneTrashedFromGroups(prev, new Set(ids)));
         suppressNextReloadRef.current = true;
@@ -1418,6 +1479,7 @@ export const Duplicates: React.FC = () => {
         notifyCatalogChanged();
         await fetchDuplicates();
       }
+      setCleaned(allMoved ? { files: report.ok, bytes } : null);
     } catch (err) {
       const msg = `Trash failed: ${errorMessage(err)}`;
       setErrorMsg(msg);
@@ -1511,60 +1573,252 @@ export const Duplicates: React.FC = () => {
       id="page-duplicates"
       className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 relative"
     >
-      {/* Top Metrics & Actions Bar */}
-      <div className="px-4 py-2.5 border-b border-neutral-800 bg-neutral-900/50 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <Copy className="w-4 h-4 text-emerald-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-neutral-100">Exact duplicates</h2>
+      {/* The one thing to do here */}
+      {(allGroups.length > 0 || (!loading && !errorMsg && !cancelled)) && (
+        <div className="px-4 py-3 border-b border-neutral-800 bg-neutral-900/50 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 shrink-0">
+          <div className="min-w-0" aria-live="polite">
+            <h2 className="text-lg font-semibold text-neutral-100 leading-tight tabular-nums">
+              {forMe.files > 0
+                ? `You can free ${formatBytes(forMe.bytes)}`
+                : visibleGroups.length > 0
+                  ? "Nothing Arkiv would remove by itself"
+                  : groups.length === 0
+                    ? "All clean"
+                    : "Nothing to clean up here"}
+            </h2>
+            <p className="text-xs text-neutral-400 mt-0.5 tabular-nums">
+              {forMe.files > 0 ? (
+                <>
+                  {forMe.files.toLocaleString()} extra {forMe.files === 1 ? "copy" : "copies"} of{" "}
+                  {forMe.sets.toLocaleString()} {forMe.sets === 1 ? "file" : "files"}
+                  {hasActiveFilters ? " in this list" : ""}.{" "}
+                  {multiDrive ? "Every drive keeps its best copy." : "The best copy always stays."}
+                </>
+              ) : visibleGroups.length > 0 ? (
+                triageFilter === "ignored" ? (
+                  "You chose to keep all copies of these."
+                ) : forMe.target.length > 0 ? (
+                  "The other copies are on another drive and may be your backup. You can still pick some yourself."
+                ) : (
+                  "These belong to the system or to apps. You can still pick some yourself."
+                )
+              ) : hasActiveFilters ? (
+                "Nothing matches what you searched for."
+              ) : (
+                "No extra copies of your own files."
+              )}
+            </p>
+            {hasSizeOnly && (
+              <span
+                className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-800/70 text-[11px] text-amber-300"
+                title="The desktop app compares what is inside the files."
+              >
+                Preview: matched by size only
+              </span>
+            )}
           </div>
 
-          {activeGroups.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-800/70 text-emerald-300 font-semibold">
-                {formatBytes(totalWasted)} recoverable
-              </span>
-              <span className="text-neutral-400">
-                {activeGroups.length.toLocaleString()} {activeGroups.length === 1 ? "set" : "sets"}
-              </span>
-              <span className="text-neutral-600" aria-hidden="true">·</span>
-              <span className="text-neutral-400">
-                {totalExtraCopies.toLocaleString()} extra {totalExtraCopies === 1 ? "copy" : "copies"}
-              </span>
-              {durationMs !== null && durationMs > 0 && (
-                <>
-                  <span className="text-neutral-600 hidden sm:inline" aria-hidden="true">·</span>
-                  <span className="text-[11px] text-neutral-500 hidden sm:inline">
-                    {durationMs < 1000 ? `${durationMs} ms` : `${(durationMs / 1000).toFixed(1)}s`}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
-          {hasSizeOnly && (
-            <span
-              className="px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-800/70 text-[11px] text-amber-300"
-              title="The desktop app compares actual file contents (BLAKE3)."
-            >
-              Preview: matched by size only
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {selectionUndoStack.length > 0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectionUndoStack.length > 0 && (
+              <button
+                type="button"
+                onClick={handleUndoSelection}
+                title={`Undo last selection change (${MOD_KEY}+Z)`}
+                className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-xs text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo select</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleUndoSelection}
-              title="Undo last selection change (Ctrl+Z)"
-              className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-xs text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+              onClick={() => void fetchDuplicates()}
+              disabled={loading}
+              title="Look again"
+              aria-label="Look again for duplicates"
+              className="p-2 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100 disabled:opacity-40 transition-colors cursor-pointer"
             >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Undo select</span>
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             </button>
-          )}
+            {groups.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCleanUpForMe}
+                disabled={forMe.files === 0 || isTrashing || loading}
+                title="Picks the extra copies and shows them to you first"
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-sm disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                Clean up for me
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
+      {/* Just cleaned up */}
+      {cleaned && (
+        <div
+          role="status"
+          className="px-4 py-2.5 border-b border-emerald-800/70 bg-emerald-950/50 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs shrink-0"
+        >
+          <span className="flex items-start gap-2 min-w-0 text-neutral-200">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              <strong className="font-semibold">
+                Done. {cleaned.files.toLocaleString()} {cleaned.files === 1 ? "copy is" : "copies are"} in Arkiv's trash.
+              </strong>{" "}
+              Empty the trash to get the {formatBytes(cleaned.bytes)} back. Until then you can undo it.
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            {onOpenTrash && (
+              <button
+                type="button"
+                onClick={onOpenTrash}
+                className="px-2.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 font-medium text-neutral-200 transition-colors cursor-pointer"
+              >
+                Go to the trash
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCleaned(null)}
+              aria-label="Close this message"
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        </div>
+      )}
+
+      {/* What is in the list */}
+      {allGroups.length > 0 && (
+        <div className="px-4 py-2 border-b border-neutral-800/80 bg-neutral-950 flex flex-wrap items-center gap-x-4 gap-y-2 shrink-0">
+          <SystemFilesToggle
+            hint={
+              leftOutCopies === 0
+                ? "None found"
+                : `${leftOutCopies.toLocaleString()} ${leftOutCopies === 1 ? "copy" : "copies"} ${
+                    leaveOutSystem ? "left out" : "shown, never picked for you"
+                  }`
+            }
+          />
+          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            {groups.length > 0 && (
+              <div className="relative w-52 min-w-0 shrink">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500 pointer-events-none" />
+                <input
+                  data-page-filter
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && filter) {
+                      e.stopPropagation();
+                      setFilter("");
+                    }
+                  }}
+                  placeholder="Find by name or folder…"
+                  className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-200 placeholder:text-neutral-500 focus:outline-none focus:border-emerald-500/70 transition-colors"
+                />
+                {filter ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilter("")}
+                    aria-label="Clear filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                    /
+                  </kbd>
+                )}
+              </div>
+            )}
+
+            {kindCounts.length > 1 && (
+              <div className="hidden lg:flex flex-wrap items-center gap-1" role="group" aria-label="Filter by file type">
+                <button
+                  type="button"
+                  onClick={() => setKindFilter("all")}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                    kindFilter === "all"
+                      ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
+                      : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
+                  }`}
+                >
+                  All ({activeGroups.length.toLocaleString()})
+                </button>
+                {kindCounts.map(([k, info]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setKindFilter(kindFilter === k ? "all" : k)}
+                    title={`${KIND_LABELS[k]}: ${formatBytes(info.wasted)} recoverable`}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                      kindFilter === k
+                        ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
+                        : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
+                    }`}
+                  >
+                    {KIND_LABELS[k]} ({info.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {folderFilter && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-[11px] font-mono text-emerald-300 max-w-[200px]">
+                <span className="truncate" title={folderFilter}>
+                  {folderFilter}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter(null)}
+                  aria-label="Remove folder filter"
+                  className="hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium tabular-nums cursor-pointer"
+              >
+                {visibleGroups.length.toLocaleString()} of {activeGroups.length.toLocaleString()} shown · Show all
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={groups.length === 0}
+            onClick={toggleOptions}
+            aria-expanded={optionsOpen}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium disabled:opacity-40 transition-colors cursor-pointer ${
+              optionsOpen
+                ? "bg-neutral-800 border-neutral-700 text-neutral-100"
+                : "border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100"
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {optionsOpen ? "Fewer options" : "More options"}
+          </button>
+        </div>
+      )}
+
+      {/* More options: tools and filters for people who want control */}
+      {groups.length > 0 && optionsOpen && (
+        <div
+          role="group"
+          aria-label="More options"
+          className="px-4 py-2 border-b border-neutral-800/80 bg-neutral-900/40 flex flex-wrap items-center gap-1.5 shrink-0"
+        >
           {/* Smart Select Dropdown */}
           <div className="relative" ref={smartMenuRef}>
             <button
@@ -1587,7 +1841,7 @@ export const Duplicates: React.FC = () => {
             {smartMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-72 rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
+                className="absolute left-0 mt-1.5 w-72 max-h-[60vh] overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
               >
                 <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
                   <span>Auto-select copies</span>
@@ -1717,21 +1971,78 @@ export const Duplicates: React.FC = () => {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => void fetchDuplicates()}
-            disabled={loading}
-            title="Re-check for duplicates"
-            aria-label="Re-check for duplicates"
-            className="p-1.5 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100 disabled:opacity-40 transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
+            {/* Triage status pills */}
+            <div
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px]"
+              role="group"
+              aria-label="Filter by review status"
+            >
+              {(
+                [
+                  { id: "all", label: "All sets" },
+                  { id: "undecided", label: `Undecided (${undecidedSetsCount})` },
+                  { id: "selected", label: `Selected (${selectedSetsCount})` },
+                  ...(ignoredGroupsCount > 0
+                    ? [{ id: "ignored" as const, label: `Ignored (${ignoredGroupsCount})` }]
+                    : []),
+                ] as { id: TriageFilter; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTriageFilter(item.id)}
+                  className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                    triageFilter === item.id
+                      ? "bg-neutral-800 text-neutral-100"
+                      : "text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value as LocationFilter)}
+              aria-label="Filter by location"
+              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
+            >
+              <option value="all">Any location</option>
+              <option value="sameFolder">Same folder</option>
+              <option value="crossFolder">Different folders</option>
+              {multiDrive && <option value="crossDrive">Across drives</option>}
+            </select>
+
+            <select
+              value={minSize}
+              onChange={(e) => setMinSize(Number(e.target.value))}
+              aria-label="Minimum duplicate file size"
+              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
+            >
+              {MIN_SIZE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as GroupSort)}
+              aria-label="Sort duplicate sets"
+              className="py-1.5 px-2.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
+            >
+              <option value="wasted">Most space wasted</option>
+              <option value="size">Largest files</option>
+              <option value="count">Most copies</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
         </div>
-      </div>
+      )}
 
       {/* Visual Recoverable Space Breakdown Bar */}
-      {activeGroups.length > 0 && kindCounts.length > 1 && totalWasted > 0 && (
+      {optionsOpen && activeGroups.length > 0 && kindCounts.length > 1 && totalWasted > 0 && (
         <div className="px-4 py-1.5 border-b border-neutral-800/70 bg-neutral-950 flex items-center gap-3 shrink-0">
           <div
             className="flex-1 h-2 rounded-full bg-neutral-900 overflow-hidden flex gap-px"
@@ -1772,167 +2083,6 @@ export const Duplicates: React.FC = () => {
                 <span className="text-neutral-500">{formatBytes(info.wasted)}</span>
               </button>
             ))}
-          </div>
-        </div>
-      )}
-
-      {/* Filter, Kind Pills, Triage & Sort Bar */}
-      {groups.length > 0 && (
-        <div className="px-4 py-2 border-b border-neutral-800/80 bg-neutral-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500 pointer-events-none" />
-              <input
-                data-page-filter
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && filter) {
-                    e.stopPropagation();
-                    setFilter("");
-                  }
-                }}
-                placeholder="Filter by name, path, ext…"
-                className="w-52 pl-8 pr-7 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-200 placeholder:text-neutral-500 focus:outline-none focus:border-emerald-500/70 transition-colors"
-              />
-              {filter ? (
-                <button
-                  type="button"
-                  onClick={() => setFilter("")}
-                  aria-label="Clear filter"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-                  /
-                </kbd>
-              )}
-            </div>
-
-            {kindCounts.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by file type">
-                <button
-                  type="button"
-                  onClick={() => setKindFilter("all")}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-                    kindFilter === "all"
-                      ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
-                      : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
-                  }`}
-                >
-                  All ({activeGroups.length})
-                </button>
-                {kindCounts.map(([k, info]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setKindFilter(kindFilter === k ? "all" : k)}
-                    title={`${KIND_LABELS[k]}: ${formatBytes(info.wasted)} recoverable`}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-                      kindFilter === k
-                        ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
-                        : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
-                    }`}
-                  >
-                    {KIND_LABELS[k]} ({info.count})
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Triage status pills */}
-            <div
-              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px]"
-              role="group"
-              aria-label="Filter by review status"
-            >
-              {(
-                [
-                  { id: "all", label: "All sets" },
-                  { id: "undecided", label: `Undecided (${undecidedSetsCount})` },
-                  { id: "selected", label: `Selected (${selectedSetsCount})` },
-                  ...(ignoredGroupsCount > 0
-                    ? [{ id: "ignored" as const, label: `Ignored (${ignoredGroupsCount})` }]
-                    : []),
-                ] as { id: TriageFilter; label: string }[]
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTriageFilter(item.id)}
-                  className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
-                    triageFilter === item.id
-                      ? "bg-neutral-800 text-neutral-100"
-                      : "text-neutral-400 hover:text-neutral-200"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
-            {folderFilter && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-[11px] font-mono text-emerald-300 max-w-[200px]">
-                <span className="truncate" title={folderFilter}>
-                  {folderFilter}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFolderFilter(null)}
-                  aria-label="Remove folder filter"
-                  className="hover:text-white cursor-pointer shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {hasActiveFilters && (
-              <span className="text-[11px] text-neutral-400 tabular-nums hidden sm:inline">
-                {visibleGroups.length.toLocaleString()} shown · {formatBytes(filteredWasted)}
-              </span>
-            )}
-
-            <select
-              value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value as LocationFilter)}
-              aria-label="Filter by location"
-              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
-            >
-              <option value="all">Any location</option>
-              <option value="sameFolder">Same folder</option>
-              <option value="crossFolder">Different folders</option>
-              {multiDrive && <option value="crossDrive">Across drives</option>}
-            </select>
-
-            <select
-              value={minSize}
-              onChange={(e) => setMinSize(Number(e.target.value))}
-              aria-label="Minimum duplicate file size"
-              className="py-1.5 px-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
-            >
-              {MIN_SIZE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as GroupSort)}
-              aria-label="Sort duplicate sets"
-              className="py-1.5 px-2.5 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-300 focus:outline-none focus:border-emerald-500/70 cursor-pointer"
-            >
-              <option value="wasted">Most space wasted</option>
-              <option value="size">Largest files</option>
-              <option value="count">Most copies</option>
-              <option value="name">Name (A–Z)</option>
-            </select>
           </div>
         </div>
       )}
@@ -2013,39 +2163,12 @@ export const Duplicates: React.FC = () => {
                   <Loader2 className="w-5 h-5 animate-spin" />
                 </div>
 
-                {/* Phase pipeline */}
-                <div className="flex items-center gap-1.5 text-[10px] font-medium">
-                  {SCAN_STEPS.map((step, idx) => {
-                    const cur = progress ? stepRank(progress.phase) : 0;
-                    const done = idx < cur;
-                    const active = idx === cur;
-                    return (
-                      <React.Fragment key={step.id}>
-                        <span
-                          className={`px-2 py-0.5 rounded-full border transition-colors ${
-                            done
-                              ? "bg-emerald-950/70 border-emerald-800 text-emerald-300"
-                              : active
-                              ? "bg-neutral-800 border-emerald-600/80 text-neutral-100"
-                              : "bg-neutral-950 border-neutral-800 text-neutral-500"
-                          }`}
-                        >
-                          {step.label}
-                        </span>
-                        {idx < SCAN_STEPS.length - 1 && (
-                          <span className="text-neutral-700" aria-hidden="true">›</span>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-
                 <div className="space-y-1">
                   <h3 className="text-sm font-semibold text-neutral-100">
-                    {progress ? phaseLabel(progress.phase) : "Scanning for duplicates…"}
+                    {progress ? phaseLabel(progress.phase) : "Looking for duplicates…"}
                   </h3>
                   <p className="text-xs text-neutral-400">
-                    Only files that share a size are inspected, and hashes are cached for instant re-checks.
+                    The first time can take a while. Next time is much quicker.
                   </p>
                 </div>
 
@@ -2092,7 +2215,7 @@ export const Duplicates: React.FC = () => {
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
                 >
                   <Square className="w-3 h-3" />
-                  Stop scan
+                  Stop
                 </button>
               </div>
             </div>
@@ -2108,9 +2231,9 @@ export const Duplicates: React.FC = () => {
                 <div className="w-11 h-11 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-neutral-400">
                   <Copy className="w-5 h-5" />
                 </div>
-                <h3 className="text-sm font-semibold text-neutral-200">Duplicate scan stopped</h3>
+                <h3 className="text-sm font-semibold text-neutral-200">Stopped looking</h3>
                 <p className="text-xs text-neutral-500">
-                  Progress made so far was saved, so running the scan again picks up faster.
+                  What was found so far is remembered, so looking again is quicker.
                 </p>
                 <button
                   type="button"
@@ -2118,15 +2241,24 @@ export const Duplicates: React.FC = () => {
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Scan again
+                  Look again
                 </button>
               </div>
             </div>
           ) : groups.length === 0 ? (
             <Empty
-              title="No duplicate files found"
-              description="No files in your catalog share identical content."
-              icon={Copy}
+              title="No extra copies"
+              description={
+                leftOutCopies > 0
+                  ? "Only system and app files have copies, and those are best left alone."
+                  : "Every file is there just once."
+              }
+              action={
+                leftOutCopies > 0
+                  ? { label: "Show system and app files", onClick: () => setLeaveOutSystem(false) }
+                  : undefined
+              }
+              icon={CheckCircle2}
             />
           ) : visibleGroups.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-neutral-500 p-6 text-center">
@@ -2358,8 +2490,12 @@ export const Duplicates: React.FC = () => {
         selectedBytes={selectedBytes}
         selectedGroupCount={selectedGroupCount}
         tagById={tagById}
+        systemIds={systemIds}
         isTrashing={isTrashing}
         onDeselectOffline={handleDeselectOffline}
+        onDeselectSystem={() =>
+          commitSelection((prev) => new Set([...prev].filter((id) => !systemIds.has(id))), true)
+        }
         onConfirm={(preserveTags) => void handleTrashSelected(preserveTags)}
         onCancel={() => setReviewTrashOpen(false)}
       />

@@ -3,7 +3,7 @@ import { FilePlus, Flame, FolderOpen, Loader2, Trash2 } from "lucide-react";
 import { emptyTrash, errorMessage, isTauri, pickFiles, pickFolder, previewShred, shredPaths, trashSummary } from "../api";
 import { ShredDialog, describeShred } from "../components/ShredDialog";
 import { formatBytes } from "../format";
-import { notifyCatalogChanged, useToast } from "../toast";
+import { notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import type { ShredPreview, TrashSummary } from "../types";
 
 type Pending =
@@ -30,6 +30,8 @@ export const SafeDelete: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+  // The tab stays open in the background while files are trashed or restored.
+  useCatalogChanged(() => void load());
 
   const choose = async (kind: "files" | "folder") => {
     if (!isTauri()) {
@@ -58,29 +60,6 @@ export const SafeDelete: React.FC = () => {
   return (
     <div id="page-safe-delete" className="flex-1 overflow-y-auto">
       <div className="max-w-3xl mx-auto p-5 space-y-4">
-        <section aria-labelledby="sd-disk" className={card}>
-          <div className="flex items-start gap-3">
-            <Flame className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <h2 id="sd-disk" className="text-sm font-semibold text-neutral-100">
-                Delete files or folders safely
-              </h2>
-              <p className="text-xs text-neutral-400 mt-0.5">
-                Overwrites the contents before deleting, so undelete and recovery tools can't bring them back. Works on any file,
-                cataloged or not. To shred files you're looking at in the Library, select them and press Shift+Del.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2 pl-8">
-            <button type="button" className={btn} onClick={() => void choose("files")} disabled={picking}>
-              {picking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FilePlus className="w-3.5 h-3.5" />} Choose files…
-            </button>
-            <button type="button" className={btn} onClick={() => void choose("folder")} disabled={picking}>
-              <FolderOpen className="w-3.5 h-3.5" /> Choose a folder…
-            </button>
-          </div>
-        </section>
-
         <section aria-labelledby="sd-trash" className={card}>
           <div className="flex items-start gap-3">
             <Trash2 className="w-5 h-5 text-neutral-400 shrink-0 mt-0.5" />
@@ -89,7 +68,7 @@ export const SafeDelete: React.FC = () => {
                 Arkiv's trash
               </h2>
               <p className="text-xs text-neutral-400 mt-0.5">
-                Files you trash in Arkiv stay recoverable from History. Empty the trash to destroy them for good and get the space
+                What you clean up waits here and can be undone in History. Empty the trash to delete it for good and get the space
                 back.
               </p>
               <p className="text-xs text-neutral-200 mt-2">
@@ -109,6 +88,29 @@ export const SafeDelete: React.FC = () => {
               onClick={() => trash && setPending({ kind: "trash", summary: trash })}
             >
               <Flame className="w-3.5 h-3.5 text-red-400" /> Empty trash safely…
+            </button>
+          </div>
+        </section>
+
+        <section aria-labelledby="sd-disk" className={card}>
+          <div className="flex items-start gap-3">
+            <Flame className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <h2 id="sd-disk" className="text-sm font-semibold text-neutral-100">
+                Delete files or folders safely
+              </h2>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                Overwrites the contents before deleting, so undelete and recovery tools can't bring them back. Works on any file,
+                cataloged or not. To shred files you're looking at in the Library, select them and press Shift+Del.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pl-8">
+            <button type="button" className={btn} onClick={() => void choose("files")} disabled={picking}>
+              {picking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FilePlus className="w-3.5 h-3.5" />} Choose files…
+            </button>
+            <button type="button" className={btn} onClick={() => void choose("folder")} disabled={picking}>
+              <FolderOpen className="w-3.5 h-3.5" /> Choose a folder…
             </button>
           </div>
         </section>

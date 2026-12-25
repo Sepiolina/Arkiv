@@ -24,8 +24,11 @@ interface DuplicatesReviewModalProps {
   selectedBytes: number;
   selectedGroupCount: number;
   tagById: Map<number, Tag>;
+  /** Files that belong to the system or to a program. */
+  systemIds: ReadonlySet<number>;
   isTrashing: boolean;
   onDeselectOffline: () => void;
+  onDeselectSystem: () => void;
   onConfirm: (preserveTags: boolean) => void;
   onCancel: () => void;
 }
@@ -37,8 +40,10 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
   selectedBytes,
   selectedGroupCount,
   tagById,
+  systemIds,
   isTrashing,
   onDeselectOffline,
+  onDeselectSystem,
   onConfirm,
   onCancel,
 }) => {
@@ -85,6 +90,11 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
       };
     }, [groups, selectedIds]);
 
+  const systemSelectedCount = useMemo(
+    () => (open ? [...selectedIds].filter((id) => systemIds.has(id)).length : 0),
+    [open, selectedIds, systemIds]
+  );
+
   if (!open) return null;
 
   const totalCount = selectedIds.size;
@@ -111,15 +121,10 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 id="dup-review-title" className="text-sm font-semibold text-neutral-100">
-                Move duplicates to safe trash
+                Move {totalCount.toLocaleString()} extra {totalCount === 1 ? "copy" : "copies"} to the trash?
               </h3>
               <p className="text-xs text-neutral-400 mt-0.5 leading-relaxed">
-                Move{" "}
-                <span className="text-neutral-200 font-medium tabular-nums">
-                  {totalCount.toLocaleString()} {totalCount === 1 ? "copy" : "copies"}
-                </span>{" "}
-                ({formatBytes(selectedBytes)}) across {selectedGroupCount.toLocaleString()}{" "}
-                {selectedGroupCount === 1 ? "set" : "sets"}. Everything can be restored from the notification or History.
+                At least one copy of {selectedGroupCount === 1 ? "the file" : `each of the ${selectedGroupCount.toLocaleString()} files`} stays. You can undo this, here or in History.
               </p>
             </div>
           </div>
@@ -140,7 +145,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
           <div className="grid grid-cols-3 gap-2">
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
               <div className="text-[10px] uppercase tracking-wider text-neutral-500">
-                Space freed
+                Space to get back
               </div>
               <div className="text-sm font-semibold text-emerald-400 tabular-nums mt-0.5">
                 {formatBytes(selectedBytes)}
@@ -148,7 +153,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             </div>
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
               <div className="text-[10px] uppercase tracking-wider text-neutral-500">
-                Moving to trash
+                Goes to the trash
               </div>
               <div className="text-sm font-semibold text-red-300 tabular-nums mt-0.5">
                 {totalCount.toLocaleString()} {totalCount === 1 ? "file" : "files"}
@@ -156,7 +161,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             </div>
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
               <div className="text-[10px] uppercase tracking-wider text-neutral-500">
-                Copies kept safe
+                Copies that stay
               </div>
               <div className="text-sm font-semibold text-neutral-100 tabular-nums mt-0.5 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -226,11 +231,32 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             </div>
           )}
 
+          {/* System and app files */}
+          {systemSelectedCount > 0 && (
+            <div className="flex items-center justify-between gap-2.5 p-3 rounded-lg bg-amber-950/40 border border-amber-800/70 text-amber-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-[11px]">
+                  {systemSelectedCount.toLocaleString()}{" "}
+                  {systemSelectedCount === 1 ? "file belongs" : "files belong"} to the system or to an app. An app may stop
+                  working without {systemSelectedCount === 1 ? "it" : "them"}.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onDeselectSystem}
+                className="shrink-0 px-2 py-1 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-700 text-[11px] font-medium text-amber-100 cursor-pointer"
+              >
+                Leave them out
+              </button>
+            </div>
+          )}
+
           {/* View toggle + list */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-neutral-300">
-                Selected Files ({totalCount.toLocaleString()})
+                What goes
               </span>
               <div className="flex items-center gap-1 p-0.5 rounded-md bg-neutral-950 border border-neutral-800">
                 <button
@@ -289,13 +315,16 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                         </div>
                         <div className="text-[10px] font-mono text-neutral-500 truncate">
                           {folderOf(file)}
-                          {keptSample && (
-                            <span className="text-emerald-400/80 ml-2 inline-flex items-center gap-0.5">
-                              <CheckCircle2 className="w-2.5 h-2.5 inline" /> keeping{" "}
-                              {folderOf(keptSample)}
-                            </span>
-                          )}
                         </div>
+                        {keptSample && (
+                          <div
+                            className="text-[10px] font-mono text-emerald-400/80 truncate"
+                            title={`${folderOf(keptSample)}/${keptSample.name}`}
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5 inline" /> stays: {keptSample.name} in{" "}
+                            {folderOf(keptSample)}
+                          </div>
+                        )}
                       </div>
                       <span className="shrink-0 font-mono text-[11px] text-neutral-400 tabular-nums">
                         {formatBytes(file.size)}

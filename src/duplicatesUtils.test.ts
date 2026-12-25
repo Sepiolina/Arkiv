@@ -10,6 +10,8 @@ import {
   findTagTransferCandidates,
   folderOf,
   isCopyLikeName,
+  leaveOutSystemFiles,
+  pickExtras,
   pickKeeper,
   pruneTrashedFromGroups,
   selectByStrategy,
@@ -250,5 +252,48 @@ describe("duplicatesUtils", () => {
     expect(buildFolderBreakdown([g], new Set([2]))).toEqual([
       { folder: "/Media/Backups/Old/RAW", count: 1, bytes: 400 },
     ]);
+  });
+});
+
+describe("Clean up for me", () => {
+  const set = (hash: string, files: FileRow[], systemIds?: number[]): DupGroup => ({
+    hash,
+    size: 1000,
+    count: files.length,
+    wasted: 1000 * (files.length - 1),
+    files,
+    systemIds,
+  });
+
+  it("keeps tagged, cleanly named and properly filed copies", () => {
+    const inbox = makeFile(1, "a.jpg", "Downloads", 1);
+    const copy = makeFile(2, "a (1).jpg", "Photos", 2);
+    const filed = makeFile(3, "a.jpg", "Photos/2024", 3);
+    expect(pickKeeper([inbox, copy, filed], "best").id).toBe(3);
+    expect(pickKeeper([inbox, copy, { ...copy, id: 4, tagIds: [1] }, filed], "best").id).toBe(4);
+  });
+
+  it("leaves a copy on every drive, because the other one may be the backup", () => {
+    const here = makeFile(1, "a.jpg", "Photos", 1);
+    const hereToo = makeFile(2, "a.jpg", "Downloads", 2);
+    const backup = { ...makeFile(3, "a.jpg", "Photos", 3), volumeId: 2 };
+    expect([...pickExtras([set("x", [here, hereToo, backup])], new Set())]).toEqual([2]);
+    expect(pickExtras([set("x", [here, backup])], new Set()).size).toBe(0);
+  });
+
+  it("respects what was already picked by hand", () => {
+    const g = set("x", [makeFile(1, "a.jpg", "Photos", 1), makeFile(2, "a.jpg", "Downloads", 2)]);
+    expect([...pickExtras([g], new Set([1]))]).toEqual([1]);
+  });
+
+  it("drops system copies, and sets with nothing else to compare", () => {
+    const a = makeFile(1, "a.jpg", "Photos", 1);
+    const b = makeFile(2, "a.jpg", "Downloads", 2);
+    const app = makeFile(3, "a.jpg", "Program Files/App", 3);
+    const plain = set("p", [a, b]);
+    const out = leaveOutSystemFiles([plain, set("x", [a, b, app], [3]), set("y", [a, app], [3])]);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toBe(plain);
+    expect(out[1]).toMatchObject({ hash: "x", count: 2, wasted: 1000 });
   });
 });

@@ -324,7 +324,7 @@ const MONTHS: [&str; 12] = [
 
 /// Names of files that are hidden, belong to the system, or are still being
 /// written by another program.
-fn is_hidden_or_unfinished(name: &str) -> bool {
+pub(crate) fn is_hidden_or_unfinished(name: &str) -> bool {
     let lower = name.to_lowercase();
     name.starts_with('.')
         || name.starts_with("~$")
@@ -338,33 +338,35 @@ fn is_hidden_or_unfinished(name: &str) -> bool {
 }
 
 /// File names that mark a folder as a code project or an installed program.
-fn is_project_marker(name: &str) -> bool {
+pub(crate) const PROJECT_NAMES: &[&str] = &[
+    "package.json",
+    "cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "cmakelists.txt",
+    "makefile",
+    "setup.py",
+    "pyproject.toml",
+    "composer.json",
+    "gemfile",
+    "mix.exs",
+    "pubspec.yaml",
+    "info.plist",
+];
+
+pub(crate) fn is_project_marker(name: &str) -> bool {
     let lower = name.to_lowercase();
-    matches!(
-        lower.as_str(),
-        "package.json"
-            | "cargo.toml"
-            | "go.mod"
-            | "pom.xml"
-            | "build.gradle"
-            | "build.gradle.kts"
-            | "cmakelists.txt"
-            | "makefile"
-            | "setup.py"
-            | "pyproject.toml"
-            | "composer.json"
-            | "gemfile"
-            | "mix.exs"
-            | "pubspec.yaml"
-            | "info.plist"
-    ) || lower.ends_with(".sln")
+    PROJECT_NAMES.contains(&lower.as_str())
+        || lower.ends_with(".sln")
         || lower.ends_with(".csproj")
         || lower.ends_with(".vcxproj")
 }
 
 /// Folder names that are really one thing to the user (macOS packages and
 /// app libraries): never split.
-fn is_package_dir(name: &str) -> bool {
+pub(crate) fn is_package_dir(name: &str) -> bool {
     let lower = name.to_lowercase();
     [
         ".app", ".photoslibrary", ".fcpbundle", ".lrdata", ".lrlibrary", ".bundle", ".framework",

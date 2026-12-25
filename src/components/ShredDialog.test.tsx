@@ -66,7 +66,7 @@ describe("Clean up › Safe delete", () => {
         <CleanUp />
       </ToastProvider>,
     );
-    await user.click(screen.getByRole("tab", { name: /Safe delete/ }));
+    await user.click(screen.getByRole("tab", { name: /safe delete/i }));
     expect(screen.getByRole("heading", { name: "Delete files or folders safely" })).toBeInTheDocument();
     expect(await screen.findByText("The trash is empty.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Empty trash safely/ })).toBeDisabled();

@@ -1,6 +1,7 @@
 import type { DupGroup, FileRow } from "./types";
 
 export type KeepStrategy =
+  | "best"
   | "oldest"
   | "newest"
   | "shortestPath"
@@ -33,6 +34,13 @@ export const isCopyLikeName = (name: string): boolean => {
   );
 };
 
+/** Folders where files land by themselves, rather than being put away. */
+const LANDING_FOLDER = /(^|\/)(downloads?|desktop|inbox|temp|tmp|new folder( \(\d+\))?|backups?|old)(\/|$)/i;
+
+/** How little a copy looks like the one to keep: 0 is best. */
+const extraCopyScore = (f: FileRow): number =>
+  (f.tagIds?.length ? 0 : 4) + (isCopyLikeName(f.name) ? 2 : 0) + (LANDING_FOLDER.test(folderOf(f)) ? 1 : 0);
+
 /** Test whether `fileFolder` matches `targetFolder` directly or as a descendant. */
 export const isFolderMatch = (
   fileFolder: string,
@@ -55,6 +63,13 @@ export const pickKeeper = (files: FileRow[], strategy: KeepStrategy = "oldest"):
   }
   const sorted = [...files].sort((a, b) => {
     switch (strategy) {
+      case "best":
+        return (
+          extraCopyScore(a) - extraCopyScore(b) ||
+          a.mtimeNs - b.mtimeNs ||
+          a.relPath.length - b.relPath.length ||
+          a.id - b.id
+        );
       case "newest":
         return b.mtimeNs - a.mtimeNs || a.relPath.length - b.relPath.length || a.id - b.id;
       case "shortestPath":
@@ -101,6 +116,58 @@ export const selectByStrategy = (groups: DupGroup[], strategy: KeepStrategy): Se
     }
   }
   return next;
+};
+
+/**
+ * "Clean up for me": in every set nothing is picked in yet, pick the extra
+ * copies and leave the best one. Each drive keeps a copy, because the one on
+ * the other drive may be the backup. Sets the person already decided on stay
+ * as they are.
+ */
+export const pickExtras = (groups: DupGroup[], prev: ReadonlySet<number>): Set<number> => {
+  const next = new Set(prev);
+  for (const g of groups) {
+    if (g.files.some((f) => prev.has(f.id))) continue;
+    const perDrive = new Map<number, FileRow[]>();
+    for (const f of g.files) {
+      const list = perDrive.get(f.volumeId);
+      if (list) list.push(f);
+      else perDrive.set(f.volumeId, [f]);
+    }
+    for (const files of perDrive.values()) {
+      if (files.length < 2) continue;
+      const keep = pickKeeper(files, "best").id;
+      for (const f of files) if (f.id !== keep) next.add(f.id);
+    }
+  }
+  return next;
+};
+
+/** `group` with only `files` left in it. */
+const withFiles = (group: DupGroup, files: FileRow[]): DupGroup => ({
+  ...group,
+  files,
+  count: files.length,
+  wasted: group.size * Math.max(0, files.length - 1),
+});
+
+/**
+ * Leave system and app files out of the sets. A set that has fewer than two
+ * other copies is dropped, so a file of the person's own is never called an
+ * extra of a program's copy.
+ */
+export const leaveOutSystemFiles = (groups: DupGroup[]): DupGroup[] => {
+  const result: DupGroup[] = [];
+  for (const g of groups) {
+    if (!g.systemIds?.length) {
+      result.push(g);
+      continue;
+    }
+    const system = new Set(g.systemIds);
+    const own = g.files.filter((f) => !system.has(f.id));
+    if (own.length >= 2) result.push(own.length === g.files.length ? g : withFiles(g, own));
+  }
+  return result;
 };
 
 /** Preview how many files and bytes a strategy will select across `groups`. */
@@ -295,17 +362,7 @@ export const pruneTrashedFromGroups = (
   for (const g of groups) {
     const remaining = g.files.filter((f) => !trashedIds.has(f.id));
     if (remaining.length < 2) continue;
-    if (remaining.length === g.files.length) {
-      result.push(g);
-    } else {
-      const count = remaining.length;
-      result.push({
-        ...g,
-        files: remaining,
-        count,
-        wasted: g.size * (count - 1),
-      });
-    }
+    result.push(remaining.length === g.files.length ? g : withFiles(g, remaining));
   }
   return result;
 };

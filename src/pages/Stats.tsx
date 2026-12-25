@@ -3,18 +3,19 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   BarChart3,
   ExternalLink,
-  FileText,
   Folder,
-  HardDrive,
-  Loader2,
   RefreshCw,
+  Trash2,
   X,
 } from "lucide-react";
 import { errorMessage, getStats, openFile, revealFile, trashFiles } from "../api";
+import { Confirm } from "../components/Confirm";
 import { Empty } from "../components/Empty";
 import { Skeleton } from "../components/Skeleton";
+import { SystemFilesToggle } from "../components/SystemFilesToggle";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { formatBytes, formatDate, getKindIcon } from "../format";
+import { useLeaveOutSystemFiles } from "../systemFilter";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import { FileRow, Kind, Stats as StatsType } from "../types";
 
@@ -47,6 +48,8 @@ export const Stats: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [detailFile, setDetailFile] = useState<FileRow | null>(null);
   const [selectedKind, setSelectedKind] = useState<Kind | null>(null);
+  const [toTrash, setToTrash] = useState<FileRow | null>(null);
+  const [leaveOutSystem] = useLeaveOutSystemFiles();
 
   const parentRef = useRef<HTMLDivElement>(null);
 
@@ -90,11 +93,30 @@ export const Stats: React.FC = () => {
     }
   }, [selectedKind, usedKinds]);
 
-  const largestFiles = useMemo(() => {
+  const { largestFiles, systemIds } = useMemo(() => {
     const all = stats?.largest ?? [];
-    if (!selectedKind) return all;
-    return all.filter((f) => (f.kind || "other") === selectedKind);
-  }, [stats, selectedKind]);
+    const own = stats?.largestOwn ?? all;
+    const ownIds = new Set(own.map((f) => f.id));
+    const list = leaveOutSystem ? own : all;
+    return {
+      largestFiles: selectedKind ? list.filter((f) => (f.kind || "other") === selectedKind) : list,
+      systemIds: new Set(all.filter((f) => !ownIds.has(f.id)).map((f) => f.id)),
+    };
+  }, [stats, selectedKind, leaveOutSystem]);
+
+  const trash = async (fileId: number) => {
+    try {
+      const report = await trashFiles([fileId]);
+      setDetailFile(null);
+      const msg = describeReport("Moved to the trash:", report);
+      const undo = { undoBatch: report.ok > 0 ? report.batch : undefined };
+      if (report.failed > 0) toast.error(msg, undo);
+      else toast.success(msg, undo);
+      notifyCatalogChanged();
+    } catch (err) {
+      toast.error(`Trash failed: ${errorMessage(err)}`);
+    }
+  };
 
   const rowVirtualizer = useVirtualizer({
     count: largestFiles.length,
@@ -141,79 +163,27 @@ export const Stats: React.FC = () => {
 
   return (
     <div id="page-stats" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 overflow-y-auto">
-      {/* Top summary stats */}
-      <div className="p-4 border-b border-neutral-800 bg-neutral-900/40 shrink-0 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-neutral-300 uppercase tracking-wider">
-            Storage Overview
-          </span>
+      {/* What it adds up to */}
+      <div className="px-4 py-3 border-b border-neutral-800 bg-neutral-900/50 shrink-0 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-neutral-100 leading-tight tabular-nums">
+              Everything takes {formatBytes(stats.totalBytes)}
+            </h2>
+            <p className="text-xs text-neutral-400 mt-0.5 tabular-nums">
+              {stats.totalFiles.toLocaleString()} {stats.totalFiles === 1 ? "file" : "files"}. Click a type to see its biggest files.
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => void loadStats(true)}
             disabled={refreshing}
-            title="Refresh storage stats"
-            aria-label="Refresh storage stats"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-xs text-neutral-300 hover:text-neutral-100 disabled:opacity-40 transition-colors cursor-pointer"
+            title="Add up again"
+            aria-label="Add up again"
+            className="p-2 rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-neutral-100 disabled:opacity-40 transition-colors cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
           </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-emerald-950/80 border border-emerald-800/80 flex items-center justify-center text-emerald-400">
-              <HardDrive className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-[11px] font-mono text-neutral-400 uppercase tracking-wider">
-                Total Storage
-              </div>
-              <div className="text-xl font-bold font-mono tabular-nums text-neutral-100">
-                {formatBytes(stats.totalBytes)}
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-950/80 border border-blue-800/80 flex items-center justify-center text-blue-400">
-              <FileText className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-[11px] font-mono text-neutral-400 uppercase tracking-wider">
-                Total Files
-              </div>
-              <div className="text-xl font-bold font-mono tabular-nums text-neutral-100">
-                {stats.totalFiles.toLocaleString()}
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-purple-950/80 border border-purple-800/80 flex items-center justify-center text-purple-400">
-              <BarChart3 className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-[11px] font-mono text-neutral-400 uppercase tracking-wider">
-                File types
-              </div>
-              <div className="text-xl font-bold font-mono tabular-nums text-neutral-100">
-                {usedKinds.length}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Distribution by Kind */}
-      <div className="p-4 border-b border-neutral-800 shrink-0 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-neutral-300 uppercase tracking-wider">
-            Storage Breakdown by Kind
-          </h3>
-          <span className="text-[11px] text-neutral-500">
-            Click a type to filter largest files
-          </span>
         </div>
 
         {/* Stacked multi-segment distribution bar */}
@@ -240,43 +210,27 @@ export const Stats: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="File types">
           {usedKinds.map((k) => {
             const Icon = getKindIcon(k.kind);
-            const percent = stats.totalBytes > 0 ? (k.bytes / stats.totalBytes) * 100 : 0;
             const active = selectedKind === k.kind;
             return (
               <button
                 key={k.kind}
                 type="button"
                 aria-pressed={active}
+                title={`${k.count.toLocaleString()} ${k.count === 1 ? "file" : "files"}`}
                 onClick={() => setSelectedKind((prev) => (prev === k.kind ? null : k.kind))}
-                className={`p-3 rounded-lg border text-left space-y-2 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
                   active
-                    ? "border-emerald-600/80 bg-emerald-950/25"
-                    : "bg-neutral-900/60 border-neutral-800/80 hover:border-neutral-700 hover:bg-neutral-900/90"
+                    ? "border-emerald-600/80 bg-emerald-950/40 text-emerald-300"
+                    : "bg-neutral-900 border-neutral-800 text-neutral-200 hover:border-neutral-700"
                 }`}
               >
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1.5 capitalize font-medium text-neutral-200">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${KIND_BAR_COLORS[k.kind]}`} />
-                    <Icon className="w-3.5 h-3.5 text-neutral-400" />
-                    <span>{KIND_LABELS[k.kind] || k.kind}</span>
-                  </div>
-                  <span className="text-[10px] font-mono tabular-nums text-neutral-500">
-                    {percent > 0 && percent < 0.1 ? "<0.1" : percent.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full bg-neutral-800 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${KIND_BAR_COLORS[k.kind]}`}
-                    style={{ width: `${percent}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-neutral-400">
-                  <span>{k.count.toLocaleString()} files</span>
-                  <span>{formatBytes(k.bytes)}</span>
-                </div>
+                <span className={`w-2 h-2 rounded-full shrink-0 ${KIND_BAR_COLORS[k.kind]}`} />
+                <Icon className="w-3.5 h-3.5 text-neutral-400" />
+                <span className="font-medium">{KIND_LABELS[k.kind] || k.kind}</span>
+                <span className="text-neutral-400 tabular-nums">{formatBytes(k.bytes)}</span>
               </button>
             );
           })}
@@ -285,11 +239,9 @@ export const Stats: React.FC = () => {
 
       {/* Largest Files Table (Virtualized) */}
       <div className="flex-1 flex flex-col min-h-[260px] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-3 shrink-0">
           <div className="flex items-center gap-2">
-            <h3 className="text-xs font-semibold text-neutral-300 uppercase tracking-wider">
-              Top 50 Largest Files
-            </h3>
+            <h3 className="text-sm font-semibold text-neutral-100">Biggest files</h3>
             {selectedKind && (
               <button
                 type="button"
@@ -301,26 +253,26 @@ export const Stats: React.FC = () => {
               </button>
             )}
           </div>
-          <span className="text-xs text-neutral-500 font-mono tabular-nums">
-            {largestFiles.length} {largestFiles.length === 1 ? "file" : "files"}
-          </span>
+          <SystemFilesToggle
+            hint={leaveOutSystem ? undefined : "System and app files are marked. Better leave those alone."}
+          />
         </div>
 
         <div className="flex-1 flex flex-col min-h-0 bg-neutral-900/30 border border-neutral-800 rounded-lg overflow-hidden select-none">
           {/* Table Header */}
           <div className="h-8 px-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center text-xs font-semibold text-neutral-400 shrink-0">
-            <div className="w-10 font-mono text-neutral-500">#</div>
+            <div className="w-10 font-mono text-neutral-500 hidden sm:block">#</div>
             <div className="flex-1 px-2 truncate">Name</div>
-            <div className="w-20 px-2 uppercase text-[10px]">Kind</div>
+            <div className="w-24 px-2 hidden sm:block">Type</div>
             <div className="w-28 text-right px-2">Size</div>
-            <div className="w-48 hidden sm:block text-right px-2 whitespace-nowrap">Modified</div>
-            <div className="w-16 text-right px-2">Actions</div>
+            <div className="w-48 hidden lg:block text-right px-2 whitespace-nowrap">Changed</div>
+            <div className="w-24" />
           </div>
 
           {/* Virtual Rows */}
           {largestFiles.length === 0 ? (
             <div className="flex-1 flex items-center justify-center p-6 text-xs text-neutral-500">
-              No {selectedKind ? KIND_LABELS[selectedKind].toLowerCase() : "files"} in the top 50 largest files.
+              {selectedKind ? `No ${KIND_LABELS[selectedKind].toLowerCase()} among your 50 biggest files.` : "No files of your own here."}
             </div>
           ) : (
             <div
@@ -352,7 +304,7 @@ export const Stats: React.FC = () => {
                       }}
                       className="flex items-center px-3 hover:bg-neutral-900/90 cursor-pointer group transition-colors"
                     >
-                      <div className="w-10 text-neutral-500 font-mono text-[11px] tabular-nums">
+                      <div className="w-10 hidden sm:block text-neutral-500 font-mono text-[11px] tabular-nums">
                         {virtualRow.index + 1}
                       </div>
 
@@ -361,27 +313,34 @@ export const Stats: React.FC = () => {
                         <span className="truncate font-medium text-neutral-200">
                           {file.name}
                         </span>
+                        <span className="truncate text-[11px] text-neutral-500 hidden md:inline">{file.parentPath}</span>
+                        {systemIds.has(file.id) && (
+                          <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                            System or app
+                          </span>
+                        )}
                       </div>
 
-                      <div className="w-20 px-2 uppercase text-[10px] text-neutral-400 font-mono">
-                        {file.kind || "other"}
+                      <div className="w-24 px-2 hidden sm:block text-[11px] text-neutral-400 font-sans">
+                        {KIND_LABELS[file.kind || "other"]}
                       </div>
 
                       <div className="w-28 text-right px-2 font-mono tabular-nums text-emerald-400 font-medium">
                         {formatBytes(file.size)}
                       </div>
 
-                      <div className="w-48 hidden sm:block text-right px-2 text-neutral-400 text-[11px] font-mono tabular-nums whitespace-nowrap">
+                      <div className="w-48 hidden lg:block text-right px-2 text-neutral-400 text-[11px] font-mono tabular-nums whitespace-nowrap">
                         {formatDate(file.mtimeNs)}
                       </div>
 
                       <div
-                        className="w-16 flex items-center justify-end gap-1 px-2 shrink-0"
+                        className="w-24 flex items-center justify-end gap-1 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
                           type="button"
                           title="Open file"
+                          aria-label={`Open ${file.name}`}
                           onClick={() => openFile(file.id)}
                           className="p-1 rounded text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 cursor-pointer"
                         >
@@ -389,12 +348,25 @@ export const Stats: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          title="Reveal in folder"
+                          title="Show in folder"
+                          aria-label={`Show ${file.name} in folder`}
                           onClick={() => revealFile(file.id)}
                           className="p-1 rounded text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 cursor-pointer"
                         >
                           <Folder className="w-3.5 h-3.5" />
                         </button>
+                        {!systemIds.has(file.id) && (
+                          <button
+                            type="button"
+                            title="Move to the trash…"
+                            aria-label={`Move ${file.name} to the trash`}
+                            disabled={file.offline}
+                            onClick={() => setToTrash(file)}
+                            className="p-1 rounded text-neutral-400 hover:text-red-400 hover:bg-red-950/40 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -409,21 +381,20 @@ export const Stats: React.FC = () => {
       <FileDetailModal
         file={detailFile}
         onClose={() => setDetailFile(null)}
-        onTrash={async (fileId) => {
-          try {
-            const report = await trashFiles([fileId]);
-            setDetailFile(null);
-            const msg = describeReport("Moved to safe trash:", report);
-            if (report.failed > 0) {
-              toast.error(msg, { undoBatch: report.ok > 0 ? report.batch : undefined });
-            } else {
-              toast.success(msg, { undoBatch: report.ok > 0 ? report.batch : undefined });
-            }
-            notifyCatalogChanged();
-            await loadStats(true);
-          } catch (err) {
-            toast.error(`Trash failed: ${errorMessage(err)}`);
-          }
+        onTrash={(fileId) => void trash(fileId)}
+      />
+
+      <Confirm
+        open={toTrash !== null}
+        title={`Move “${toTrash?.name ?? ""}” to the trash?`}
+        description={`${formatBytes(toTrash?.size ?? 0)}. You can undo this. The space comes back when you empty Arkiv's trash.`}
+        confirmLabel="Move to the trash"
+        isDestructive
+        onCancel={() => setToTrash(null)}
+        onConfirm={() => {
+          const f = toTrash;
+          setToTrash(null);
+          if (f) void trash(f.id);
         }}
       />
     </div>

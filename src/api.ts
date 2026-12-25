@@ -229,6 +229,14 @@ export const safeFolderName = (label: string): string => {
 };
 
 /**
+ * Browser preview only: a rough stand-in for the engine's `system_files`
+ * (which also knows program folders and code projects).
+ */
+const looksLikeSystemFile = (f: FileRow): boolean =>
+  /\.(dll|sys|drv|ocx|so|dylib)$|^(thumbs\.db|desktop\.ini|\..*)$/i.test(f.name) ||
+  /(^|\/)(\.[^/]+|windows|program files( \(x86\))?|programdata|appdata|node_modules)(\/|$)/i.test(f.parentPath || "");
+
+/**
  * Next free id for a browser-preview list: one past the largest id in use.
  * (Timestamps collide when several rows are created in the same millisecond.)
  * Uses a loop rather than `Math.max(...ids)`, which overflows the call stack
@@ -448,6 +456,7 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
             count: sorted.length,
             wasted: size * (sorted.length - 1),
             files: sorted,
+            systemIds: sorted.filter(looksLikeSystemFile).map((f) => f.id),
           };
         })
         .sort((a, b) => b.wasted - a.wasted);
@@ -473,12 +482,15 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T
           bytes: matching.reduce((sum, f) => sum + f.size, 0),
         };
       });
-      const largest = [...allFiles].sort((a, b) => b.size - a.size).slice(0, 50);
+      const bySize = [...allFiles].sort((a, b) => b.size - a.size);
+      const largest = bySize.slice(0, 50);
+      const largestOwn = bySize.filter((f) => !looksLikeSystemFile(f)).slice(0, 50);
       return {
         totalFiles,
         totalBytes,
         byKind,
         largest,
+        largestOwn,
       } as unknown as T;
     }
 
