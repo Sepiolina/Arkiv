@@ -143,9 +143,12 @@ describe("Organize a drive", () => {
     await waitFor(() => {
       const cards = screen.getAllByTestId("tidy-group").map((c) => c.textContent || "");
       expect(cards).toHaveLength(2);
-      expect(cards[0]).toMatch(/^📸Photos & videos3/);
-      expect(cards[1]).toMatch(/^⭐School1/);
+      expect(cards[0]).toMatch(/^Photos & videos3/);
+      expect(cards[1]).toMatch(/^School1/);
     });
+    // Pictures are drawn, not typed as emoji.
+    const pictures = screen.getAllByTestId("tidy-group").map((c) => c.querySelector("[data-picture] svg"));
+    expect(pictures.every(Boolean)).toBe(true);
     await waitFor(() => expect(JSON.parse(localStorage.getItem("arkiv_config") || "{}").tidyGroups).toHaveLength(2), { timeout: 2000 });
   });
 

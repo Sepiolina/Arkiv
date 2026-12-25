@@ -12,6 +12,7 @@ import {
   FileText,
   Film,
   FolderOpen,
+  FolderTree,
   HardDrive,
   Image as ImageIcon,
   Loader2,
@@ -27,6 +28,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { GroupPicture, PICTURE, groupPicture, nextPicture } from "../components/GroupPicture";
 import { errorMessage, getConfig, isTauri, listTags, openDirectory, pickFolder, planTidy, setConfig, tidyPlaces, tidyRecover } from "../api";
 import { formatBytes } from "../format";
 import { useToast } from "../toast";
@@ -68,11 +70,11 @@ const GROUP_LOOK: Record<string, { icon: React.ComponentType<{ className?: strin
   others: { icon: Shapes, tint: "bg-neutral-500/15 text-neutral-300" },
 };
 
-const HOW: { id: TidyHow; emoji: string; title: string; text: string }[] = [
-  { id: "type", emoji: "🗂️", title: "By type", text: "Pictures, Videos, Music, Documents…" },
-  { id: "date", emoji: "📅", title: "By date", text: "A folder for each year and month" },
-  { id: "tag", emoji: "🏷️", title: "By tag", text: "A folder for each of your tags" },
-  { id: "groups", emoji: "⭐", title: "My groups", text: "Make your own folders" },
+const HOW: { id: TidyHow; icon: React.ComponentType<{ className?: string }>; tint: string; title: string; text: string }[] = [
+  { id: "type", icon: FolderTree, tint: "bg-sky-500/15 text-sky-400", title: "By type", text: "Pictures, Videos, Music, Documents…" },
+  { id: "date", icon: CalendarDays, tint: "bg-violet-500/15 text-violet-400", title: "By date", text: "A folder for each year and month" },
+  { id: "tag", icon: TagIcon, tint: "bg-pink-500/15 text-pink-400", title: "By tag", text: "A folder for each of your tags" },
+  { id: "groups", icon: Star, tint: "bg-amber-500/15 text-amber-400", title: "My groups", text: "Make your own folders" },
 ];
 
 const STAY_TEXT: Record<StayReason, { title: string; why: string }> = {
@@ -98,12 +100,11 @@ const KIND_CHOICES: { kind: Kind; label: string }[] = [
 ];
 
 const STARTERS: TidyGroup[] = [
-  { name: "Photos & videos", icon: "📸", kinds: ["image", "video"], extensions: [], tagIds: [], words: [] },
-  { name: "Music", icon: "🎵", kinds: ["audio"], extensions: [], tagIds: [], words: [] },
-  { name: "Papers", icon: "📄", kinds: ["doc", "pdf"], extensions: [], tagIds: [], words: [] },
-  { name: "School", icon: "🎒", kinds: [], extensions: [], tagIds: [], words: ["homework", "school", "class"] },
+  { name: "Photos & videos", icon: PICTURE.photos, kinds: ["image", "video"], extensions: [], tagIds: [], words: [] },
+  { name: "Music", icon: PICTURE.music, kinds: ["audio"], extensions: [], tagIds: [], words: [] },
+  { name: "Papers", icon: PICTURE.papers, kinds: ["doc", "pdf"], extensions: [], tagIds: [], words: [] },
+  { name: "School", icon: PICTURE.school, kinds: [], extensions: [], tagIds: [], words: ["homework", "school", "class"] },
 ];
-const EMOJIS = ["⭐", "📸", "🎵", "📄", "🎒", "💼", "🏠", "🎮", "✈️", "❤️", "💰", "🎨", "📦", "🐶"];
 
 const splitList = (s: string) =>
   s
@@ -154,10 +155,10 @@ const GroupCard: React.FC<{ g: TidyGroupPreview }> = ({ g }) => {
   return (
     <div className={`${card} p-3 flex gap-3 min-w-0`} data-testid="tidy-group">
       <div
-        className={`w-11 h-11 shrink-0 rounded-lg flex items-center justify-center text-xl ${look.tint}`}
+        className={`w-11 h-11 shrink-0 rounded-lg flex items-center justify-center ${g.icon ? groupPicture(g.icon).tint : look.tint}`}
         style={g.color ? { backgroundColor: `${g.color}26`, color: g.color } : undefined}
       >
-        {g.icon ? <span aria-hidden>{g.icon}</span> : <Icon className="w-5 h-5" />}
+        {g.icon ? <GroupPicture icon={g.icon} className="w-5 h-5" /> : <Icon className="w-5 h-5" />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
@@ -619,8 +620,8 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     on ? "border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500/50" : "border-neutral-800 bg-neutral-900/60 hover:border-neutral-600"
                   }`}
                 >
-                  <span className="block text-2xl leading-none" aria-hidden>
-                    {h.emoji}
+                  <span className={`w-9 h-9 rounded-lg flex items-center justify-center ${h.tint}`} aria-hidden>
+                    <h.icon className="w-5 h-5" />
                   </span>
                   <span className="block mt-2 text-sm font-semibold text-neutral-100">{h.title}</span>
                   <span className="block text-[11px] text-neutral-400">{noTags ? "Make some tags first" : h.text}</span>
@@ -849,10 +850,10 @@ const GroupsEditor: React.FC<{
               type="button"
               title="Change the picture"
               aria-label="Change the picture"
-              onClick={() => patch(i, { icon: EMOJIS[(EMOJIS.indexOf(g.icon || "⭐") + 1) % EMOJIS.length] })}
-              className="w-9 h-9 shrink-0 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-lg"
+              onClick={() => patch(i, { icon: nextPicture(g.icon) })}
+              className={`w-9 h-9 shrink-0 rounded-lg flex items-center justify-center hover:ring-1 hover:ring-neutral-500 ${groupPicture(g.icon).tint}`}
             >
-              {g.icon || "⭐"}
+              <GroupPicture icon={g.icon} className="w-5 h-5" />
             </button>
             <input
               value={g.name}
@@ -894,12 +895,13 @@ const GroupsEditor: React.FC<{
       <div className="flex flex-wrap items-center gap-1.5">
         {starters.map((s) => (
           <button key={s.name} type="button" onClick={() => onChange([...groups, { ...s }])} className={chip(false)}>
-            <span aria-hidden>{s.icon}</span> {s.name}
+            <GroupPicture icon={s.icon} className="inline w-3 h-3 mr-1 -mt-0.5" />
+            {s.name}
           </button>
         ))}
         <button
           type="button"
-          onClick={() => onChange([...groups, { name: "", icon: "⭐", kinds: [], extensions: [], tagIds: [], words: [] }])}
+          onClick={() => onChange([...groups, { name: "", icon: PICTURE.star, kinds: [], extensions: [], tagIds: [], words: [] }])}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-dashed border-neutral-600 text-[11px] text-neutral-300 hover:border-neutral-400"
         >
           <Plus className="w-3 h-3" /> Make a group

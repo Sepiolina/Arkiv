@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:all": "npm run lint && npm run test && npm run test:rust",
+    "icons": "tauri icon public/arkiv.svg -o src-tauri/icons && node scripts/trim-icons.mjs",
     "tauri": "tauri",
     "tauri:build": "tauri build",
     "tauri:dev": "tauri dev",

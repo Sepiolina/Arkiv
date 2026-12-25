@@ -1,5 +1,6 @@
 import React from "react";
 import { Command, Keyboard, X } from "lucide-react";
+import { MOD_KEY } from "../platform";
 
 interface ShortcutsModalProps {
   open: boolean;
@@ -26,19 +27,19 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ["0"], description: "Settings", category: "Navigation" },
   { keys: ["["], description: "Show or hide the sidebar", category: "Navigation" },
   { keys: ["Shift", "Click"], description: "Range select multiple files", category: "Actions" },
-  { keys: ["Ctrl/⌘", "A"], description: "Select all files in current view", category: "Actions" },
+  { keys: [MOD_KEY, "A"], description: "Select all files in current view", category: "Actions" },
   { keys: ["Right", "Click"], description: "Context menu (Delete, Rename, Move, Details)", category: "Actions" },
   { keys: ["Del"], description: "Move selected items to trash (with confirmation)", category: "Actions" },
   { keys: ["Shift", "Del"], description: "Delete selected items safely (shred, can't be undone)", category: "Actions" },
   { keys: ["F2"], description: "Rename / Batch Rename selected items", category: "Actions" },
   { keys: ["Drag"], description: "Drop files on a tag to tag them, or on a folder to move them", category: "Actions" },
-  { keys: ["Ctrl/⌘", "Click"], description: "Combine tags in the Tags rail", category: "Actions" },
+  { keys: [MOD_KEY, "Click"], description: "Combine tags in the Tags rail", category: "Actions" },
   { keys: ["/"], description: "Focus the filter box", category: "Actions" },
   { keys: ["i"], description: "Show or hide the details panel", category: "Actions" },
   { keys: ["Double", "Click"], description: "Open a file with its app", category: "Actions" },
   { keys: ["Alt", "↑"], description: "Go up one folder", category: "Navigation" },
-  { keys: ["Ctrl/⌘", "K"], description: "Open Command Palette (quick jump & actions)", category: "General" },
-  { keys: ["Ctrl/⌘", "Shift", "L"], description: "Lock catalog & all secure folders immediately", category: "General" },
+  { keys: [MOD_KEY, "K"], description: "Open Command Palette (quick jump & actions)", category: "General" },
+  { keys: [MOD_KEY, "Shift", "L"], description: "Lock catalog & all secure folders immediately", category: "General" },
   { keys: ["t"], description: "Toggle Dark / Light Theme", category: "General" },
   { keys: ["?"], description: "Show Keyboard Shortcuts", category: "General" },
   { keys: ["Esc"], description: "Close modal or clear selection", category: "General" },

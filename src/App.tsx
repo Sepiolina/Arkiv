@@ -7,6 +7,7 @@ import { NAV_GROUPS, Sidebar } from "./components/Sidebar";
 import { PageSkeleton } from "./components/Skeleton";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
+import { useNarrowWindow } from "./platform";
 import { Browse } from "./pages/Browse";
 import { Drives } from "./pages/Drives";
 import { Search } from "./pages/Search";
@@ -86,7 +87,16 @@ function MainLayout({
     }
   });
 
+  // Small or zoomed-in screens: icons only, so the page keeps its room.
+  const narrow = useNarrowWindow();
+  const [openWhileNarrow, setOpenWhileNarrow] = useState(false);
+
   const toggleSidebarCollapse = useCallback(() => {
+    if (narrow) {
+      // Just for now: the usual choice stays as it is for bigger windows.
+      setOpenWhileNarrow((open) => !open);
+      return;
+    }
     setSidebarCollapsed((prev) => {
       const next = !prev;
       try {
@@ -94,7 +104,7 @@ function MainLayout({
       } catch {}
       return next;
     });
-  }, []);
+  }, [narrow]);
 
   const openPalette = useCallback(() => setPaletteOpen(true), []);
 
@@ -270,7 +280,7 @@ function MainLayout({
           onSelectPage={setPage}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
-          isCollapsed={sidebarCollapsed}
+          isCollapsed={narrow ? !openWhileNarrow : sidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapse}
         />
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-neutral-950">

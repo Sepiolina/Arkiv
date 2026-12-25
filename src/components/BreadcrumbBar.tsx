@@ -252,7 +252,7 @@ export const BreadcrumbBar: React.FC<BreadcrumbBarProps> = ({
                   </option>
                   {subfolders.map((folder) => (
                     <option key={folder} value={folder} className="bg-neutral-900 text-neutral-200">
-                      📁 {folder}
+                      {folder}
                     </option>
                   ))}
                 </select>

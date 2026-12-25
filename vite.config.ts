@@ -33,8 +33,9 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    // Tauri uses Chromium (Windows) / WebKit (macOS, Linux)
-    target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
+    // Tauri uses Chromium (Windows) / WebKit (macOS, Linux). Always build for both:
+    // aiming at Safari alone leaves out the plain colors older Chromium needs.
+    target: ["chrome105", "safari13"],
     chunkSizeWarningLimit: 1500,
   },
 });

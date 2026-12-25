@@ -141,9 +141,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         isCollapsed ? "w-16" : "w-60"
       } bg-neutral-900 border-r border-neutral-800 flex flex-col justify-between shrink-0 select-none text-neutral-300 transition-all duration-200 ease-in-out relative group`}
     >
-      <div>
+      <div className="flex-1 min-h-0 flex flex-col">
         {/* Header / Collapse Button (brand lives in the top TitleBar) */}
-        <div className="h-11 px-3 flex items-center justify-between border-b border-neutral-800/80">
+        <div className="h-11 shrink-0 px-3 flex items-center justify-between border-b border-neutral-800/80">
           {!isCollapsed ? (
             <>
               <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 pl-1">
@@ -174,8 +174,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Navigation, grouped by task */}
-        <nav className="p-2 space-y-3" aria-label="Main">
+        {/* Navigation, grouped by task. Scrolls when the window is short. */}
+        <nav className="flex-1 min-h-0 overflow-y-auto p-2 space-y-3" aria-label="Main">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="space-y-0.5">
               {!isCollapsed ? (
@@ -203,6 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 id={`nav-item-${item.id}`}
                 onClick={() => onSelectPage(item.id)}
+                aria-current={isActive ? "page" : undefined}
                 title={isCollapsed ? `${item.label} (${item.shortcut})` : undefined}
                 className={`relative w-full flex items-center rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   isCollapsed ? "justify-center p-2.5" : "gap-3 px-3 py-2 text-left"
@@ -248,7 +249,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : "Your catalog is stored on this computer and works offline. Everything is saved as you go.";
     const StatusIcon = portable ? Usb : Laptop;
     return (
-      <div className="p-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
+      <div className="shrink-0 p-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
         {!isCollapsed ? (
           <div className="space-y-2 rounded-lg bg-neutral-950/60 border border-neutral-800/80 p-2">
             <div className="flex items-center justify-between gap-2" title={statusTitle}>
