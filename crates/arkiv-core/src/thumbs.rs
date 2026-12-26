@@ -71,7 +71,7 @@ pub fn is_supported_image<P: AsRef<Path>>(path: P) -> bool {
 
     matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "jfif" | "webp" | "bmp" | "gif" | "tif" | "tiff" | "ico"
+        "png" | "apng" | "jpg" | "jpeg" | "jfif" | "webp" | "bmp" | "gif" | "tif" | "tiff" | "ico"
     )
 }
 

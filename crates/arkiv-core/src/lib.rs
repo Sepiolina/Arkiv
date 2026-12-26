@@ -3,6 +3,7 @@ pub mod compare;
 pub mod config;
 pub mod error;
 pub mod find;
+pub mod gallery;
 pub mod games;
 pub mod organize;
 pub mod query;

@@ -120,6 +120,10 @@ fn main() {
                 show_main_window(webview.app_handle());
             }
         })
+        .register_asynchronous_uri_scheme_protocol("arkivmedia", |_ctx, request, responder| {
+            // Reading from a slow drive must not hold up the window.
+            std::thread::spawn(move || responder.respond(serve_media(&request)));
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             catalog_status,
@@ -145,6 +149,10 @@ fn main() {
             search,
             search_folders,
             quick_find,
+            gallery_index,
+            gallery_folders,
+            gallery_files,
+            read_gallery,
             list_games,
             add_games,
             update_game,

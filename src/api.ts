@@ -27,6 +27,11 @@ import {
   Filters,
   FolderHit,
   FoundGame,
+  GalleryFile,
+  GalleryFilter,
+  GalleryFolder,
+  GalleryIndex,
+  GalleryShow,
   Game,
   GameChange,
   GamePicture,
@@ -191,6 +196,46 @@ const saveStoredBatches = (batches: BatchInfo[]) => {
 };
 
 // Safe wrapper for invoke that works in both Tauri Desktop and browser dev preview
+/** The browser preview knows no more than names and file dates. */
+const asGalleryFile = (f: FileRow): GalleryFile => {
+  const d = new Date(f.mtimeNs / 1e6);
+  return {
+    ...f,
+    taken: Math.floor(d.getTime() / 1000) - d.getTimezoneOffset() * 60,
+    width: null,
+    height: null,
+    moving: /\.(gif|apng)$/i.test(f.name),
+  };
+};
+const galleryPreview = (filter: GalleryFilter): { index: GalleryIndex; files: GalleryFile[] } => {
+  const query = parseQuery(filter.text);
+  const index: GalleryIndex = { ids: [], months: [], photos: 0, animated: 0, videos: 0, leftOut: 0, unread: 0 };
+  const files = getStoredFiles()
+    .filter((f) => !f.missing && (f.kind === "image" || f.kind === "video"))
+    .filter((f) => !filter.folder || (f.volumeId === filter.folder.volumeId && f.parentPath === filter.folder.path))
+    .filter((f) => isEmptyQuery(query) || matchesQuery(query, f.name, f.relPath))
+    .filter((f) => {
+      const icon = !filter.withAppFiles && /\.ico$/i.test(f.name);
+      if (icon) index.leftOut++;
+      return !icon;
+    })
+    .map(asGalleryFile)
+    .filter((f) => {
+      const show: GalleryShow = f.kind === "video" ? "videos" : f.moving ? "animated" : "photos";
+      index[show as "photos" | "animated" | "videos"]++;
+      return filter.show === "all" || filter.show === show;
+    })
+    .sort((a, b) => b.taken - a.taken || b.id - a.id);
+  for (const f of files) {
+    index.ids.push(f.id);
+    const d = new Date(f.taken * 1000);
+    const last = index.months[index.months.length - 1];
+    if (last && last.year === d.getUTCFullYear() && last.month === d.getUTCMonth() + 1) last.count++;
+    else index.months.push({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, count: 1 });
+  }
+  return { index, files };
+};
+
 export const isTauri = (): boolean =>
   typeof window !== "undefined" &&
   !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -513,6 +558,34 @@ const runCommand = async <T>(cmd: string, args?: Record<string, unknown>): Promi
         close: !!page.close,
       } as unknown as T;
     }
+
+    case "gallery_index":
+      return galleryPreview(args?.filter as GalleryFilter).index as unknown as T;
+    case "gallery_folders": {
+      const folders = new Map<string, GalleryFolder>();
+      for (const f of galleryPreview(args?.filter as GalleryFilter).files) {
+        const key = `${f.volumeId}:${f.parentPath}`;
+        const at = folders.get(key) ?? {
+          volumeId: f.volumeId,
+          path: f.parentPath,
+          name: f.parentPath.split("/").pop() || "Drive",
+          drive: null,
+          count: 0,
+          cover: [],
+          newest: f.taken,
+        };
+        at.count++;
+        if (at.cover.length < 4) at.cover.push(f.id);
+        folders.set(key, at);
+      }
+      return [...folders.values()] as unknown as T;
+    }
+    case "gallery_files": {
+      const byId = new Map(getStoredFiles().map((f) => [f.id, f]));
+      return (args?.ids as number[]).flatMap((id) => byId.get(id) ?? []).map(asGalleryFile) as unknown as T;
+    }
+    case "read_gallery":
+      return { read: 0, done: true } as unknown as T;
 
     // Games: the preview keeps the list, but has nothing to start.
     case "list_games":
@@ -2022,6 +2095,12 @@ export const searchFolders = (text: string, volumeId: number | null = null) =>
   invoke<FolderHit[]>("search_folders", { text, volumeId });
 /** The few best files and folders, for Ctrl+K. */
 export const quickFind = (text: string) => invoke<QuickFind>("quick_find", { text });
+
+export const galleryIndex = (filter: GalleryFilter) => invoke<GalleryIndex>("gallery_index", { filter });
+export const galleryFolders = (filter: GalleryFilter) => invoke<GalleryFolder[]>("gallery_folders", { filter });
+export const galleryFiles = (ids: number[]) => invoke<GalleryFile[]>("gallery_files", { ids });
+/** Looks into photos that weren't read yet, for about a second. Call again until `done`. */
+export const readGallery = () => invoke<{ read: number; done: boolean }>("read_gallery");
 
 export const listGames = () => invoke<Game[]>("list_games");
 /** Without a name, one is made from the path. */

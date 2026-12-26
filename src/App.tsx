@@ -32,16 +32,18 @@ const Vault = lazyWithRetry(() => import("./pages/Vault"), (m) => m.Vault);
 const Transfer = lazyWithRetry(() => import("./pages/Transfer"), (m) => m.Transfer);
 const Organize = lazyWithRetry(() => import("./pages/Organize"), (m) => m.Organize);
 const Games = lazyWithRetry(() => import("./pages/Games"), (m) => m.Games);
+const Gallery = lazyWithRetry(() => import("./pages/Gallery"), (m) => m.Gallery);
 const History = lazyWithRetry(() => import("./pages/History"), (m) => m.History);
 
 /** These start fresh each time: Settings re-reads everything, and nothing decrypted stays around. */
 const NOT_KEPT: ReadonlySet<Page> = new Set<Page>(["vault", "settings"]);
 
-/** Number keys follow the sidebar order ("g" and "o" were added later). */
+/** Number keys follow the sidebar order ("v", "g" and "o" were added later). */
 export const PAGE_KEYS: Record<string, Page> = {
   "1": "browse",
   "2": "search",
   "3": "tags",
+  v: "gallery",
   g: "games",
   o: "organize",
   "4": "cleanup",
@@ -116,7 +118,7 @@ function MainLayout({
   // Prefetch lazily-loaded page chunks while idle after mount.
   useEffect(() => {
     const prefetch = () => {
-      for (const p of [CleanUp, Compare, Settings, Vault, Transfer, Organize, History, Games]) void p.preload().catch(() => {});
+      for (const p of [CleanUp, Compare, Settings, Vault, Transfer, Organize, History, Games, Gallery]) void p.preload().catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void) => number;
@@ -248,6 +250,7 @@ function MainLayout({
       [tagsInitial, openFolder],
     ),
     search: useMemo(() => <Search preset={searchPreset} onOpenFolder={openFolder} />, [searchPreset, openFolder]),
+    gallery: useMemo(() => <Gallery />, []),
     games: useMemo(() => <Games />, []),
     organize: useMemo(() => <Organize onGoDrives={goDrives} />, [goDrives]),
     cleanup: useMemo(() => <CleanUp />, []),

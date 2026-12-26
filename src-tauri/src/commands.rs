@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use arkiv_core as core;
+use arkiv_core::gallery::{self, GalleryFile, GalleryFilter, GalleryFolder, GalleryIndex, ReadReport};
 use arkiv_core::games::{self, Found, Game, GameChange, GamePicture, NewGame};
 use arkiv_core::{
     BatchInfo, BatchRenameResult, CompareResult, Config, DriveInfo, DupPage, FilePage, FileRow,
@@ -295,6 +296,55 @@ pub fn get_stats() -> CmdResult<core::Stats> {
 #[tauri::command(async)]
 pub fn get_thumb(file_id: i64) -> CmdResult<Option<String>> {
     core::error::catch_panic("making a thumbnail", || core::resolve_thumb_url(file_id))
+}
+
+#[tauri::command(async)]
+pub fn gallery_index(filter: GalleryFilter) -> CmdResult<GalleryIndex> {
+    require_unlocked()?;
+    core::error::catch_panic("opening the gallery", || gallery::gallery_index(&filter))
+}
+
+#[tauri::command(async)]
+pub fn gallery_folders(filter: GalleryFilter) -> CmdResult<Vec<GalleryFolder>> {
+    require_unlocked()?;
+    core::error::catch_panic("opening the gallery", || gallery::gallery_folders(&filter))
+}
+
+#[tauri::command(async)]
+pub fn gallery_files(ids: Vec<i64>) -> CmdResult<Vec<GalleryFile>> {
+    require_unlocked()?;
+    core::error::catch_panic("opening the gallery", || gallery::gallery_files(&ids))
+}
+
+/// Looks into photos that weren't read yet, for a second at most.
+#[tauri::command(async)]
+pub fn read_gallery() -> CmdResult<ReadReport> {
+    require_unlocked()?;
+    core::error::catch_panic("reading photo dates", || gallery::read_some(std::time::Duration::from_millis(900)))
+}
+
+/// Answers `arkivmedia://localhost/<file id>`: pictures and videos of the
+/// catalog as they are, for the gallery's viewer.
+pub fn serve_media(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let id = request.uri().path().trim_start_matches('/').parse::<i64>().ok();
+    let range = request.headers().get("range").and_then(|v| v.to_str().ok());
+    let served = match (id, require_unlocked()) {
+        (Some(id), Ok(())) => core::error::catch_panic("showing a file", || gallery::serve(id, range)).ok(),
+        _ => None,
+    }
+    .unwrap_or(gallery::Served { status: 404, mime: "text/plain", ..Default::default() });
+    let mut answer = tauri::http::Response::builder()
+        .status(served.status)
+        .header("Content-Type", served.mime)
+        .header("Accept-Ranges", "bytes")
+        .header("X-Content-Type-Options", "nosniff")
+        // Nothing of the user's is left behind in the web view's own cache.
+        .header("Cache-Control", "no-store")
+        .header("Access-Control-Allow-Origin", "*");
+    if let Some(r) = served.range {
+        answer = answer.header("Content-Range", r);
+    }
+    answer.body(served.body).unwrap_or_default()
 }
 
 /// A large look at one file: a picture, or the beginning of a text.

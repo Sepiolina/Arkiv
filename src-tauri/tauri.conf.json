@@ -12,7 +12,7 @@
   "app": {
     "withGlobalTauri": true,
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:3000 http://localhost:3000"
+      "csp": "default-src 'self'; img-src 'self' data: blob: arkivmedia: http://arkivmedia.localhost; media-src 'self' blob: arkivmedia: http://arkivmedia.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' arkivmedia: http://arkivmedia.localhost ipc: http://ipc.localhost ws://localhost:3000 http://localhost:3000"
     },
     "windows": [
       {

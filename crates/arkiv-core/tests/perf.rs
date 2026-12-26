@@ -3,6 +3,7 @@
 //! Set ARKIV_PERF_ENCRYPT=1 to run the same load against an encrypted catalog
 //! (leave it unset, not empty, for a plain one).
 
+use arkiv_core::gallery::{gallery_files, gallery_folders, gallery_index, GalleryFilter};
 use std::time::Instant;
 
 use arkiv_core::*;
@@ -85,6 +86,11 @@ fn large_catalog_operations_stay_fast() {
     worst = worst.max(time("search all, sorted by size", &mut || {
         search_files("", &Filters::default(), "size:desc", None).rows.len()
     }));
+    let all = GalleryFilter::default();
+    worst = worst.max(time("gallery, 100,000 pictures", &mut || gallery_index(&all).ids.len()));
+    worst = worst.max(time("gallery folders", &mut || gallery_folders(&all).len()));
+    let first: Vec<i64> = gallery_index(&all).ids.into_iter().take(200).collect();
+    worst = worst.max(time("gallery, 200 files on screen", &mut || gallery_files(&first).len()));
     worst = worst.max(time("stats", &mut || calculate_stats().largest.len()));
     let tag = create_new_tag("perf".into(), None, None).unwrap();
     worst = worst.max(time("tag 1000 files (UI-visible part)", &mut || {

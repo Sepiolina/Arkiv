@@ -13,6 +13,7 @@ export type Page =
   | "vault"
   | "history"
   | "games"
+  | "gallery"
   | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
@@ -110,6 +111,58 @@ export interface QuickFind {
   folders: FolderHit[];
   total: number;
   close: boolean;
+}
+
+export type GalleryShow = "all" | "photos" | "animated" | "videos";
+
+export interface GalleryFilter {
+  show: GalleryShow;
+  text: string;
+  /** Only what is directly in this folder. */
+  folder: { volumeId: number; path: string } | null;
+  /** Also icons and the pictures of programs. */
+  withAppFiles: boolean;
+}
+
+export interface GalleryMonth {
+  year: number;
+  /** 1 to 12 */
+  month: number;
+  count: number;
+}
+
+export interface GalleryIndex {
+  /** Newest first. */
+  ids: number[];
+  /** How `ids` falls apart into months, in the same order. */
+  months: GalleryMonth[];
+  photos: number;
+  animated: number;
+  videos: number;
+  /** Icons and pictures of programs that were left out. */
+  leftOut: number;
+  /** Files Arkiv hasn't looked into yet, for the day they were taken. */
+  unread: number;
+}
+
+export interface GalleryFile extends FileRow {
+  /** What the clock on the wall said, in seconds as if it were UTC. */
+  taken: number;
+  width: number | null;
+  height: number | null;
+  /** A GIF or other picture that moves. */
+  moving: boolean;
+}
+
+export interface GalleryFolder {
+  volumeId: number;
+  path: string;
+  name: string;
+  drive: string | null;
+  count: number;
+  /** Its newest files. */
+  cover: number[];
+  newest: number;
 }
 
 export interface Game {

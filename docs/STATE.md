@@ -376,6 +376,16 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **Games** (`arkiv-core/src/games.rs`, `pages/Games.tsx`, `gamesStore.ts`): the list is JSON in the catalog's `meta` table (`games`, pictures in `game_picture_<id>`), so there is no schema change and it is encrypted with the catalog. A game follows its drive (volume id + path) and moves made by Arkiv (file id). Started with `ShellExecuteExW` on Windows (so programs that ask for administrator rights work), in the game's own folder. State is `ready`, `away` (drive not plugged in) or `missing`.
 - The order on the page is made when the page opens, so nothing jumps after a click.
 
+### 2w. Gallery
+
+- **Engine:** `gallery.rs`. Extra table `gallery` (file id, size, mtime → taken, width, height, moving), made with `CREATE TABLE IF NOT EXISTS`. The schema version stays, so 1.1.0 still opens the catalog. A row counts only while size and mtime match, so a changed file is read again.
+- **`gallery_index`** returns every id in order plus a count per month; the page lays itself out from that alone and asks for rows (`gallery_files`) as they come on screen. 100,000 pictures among 300,000 files: about 0.6 s.
+- **`read_gallery`** looks into unread files for 0.9 s per call, newest first, only while the page is open. Cloud-only files are never opened (that would download them).
+- **Times are wall clock times**, kept as seconds "as if UTC". Show them with `timeZone: "UTC"` (`takenAt` in `galleryLayout.ts`), never shifted.
+- **`arkivmedia://localhost/<file id>`** hands the original file to the web view: by id only, only while the catalog is unlocked, only the types in `media_type` (keep `src/media.ts` in step), in pieces of 2 MB when a `Range` is asked for, `no-store`. The CSP allows it for `img-src`, `media-src` and `connect-src`.
+- **Viewer** (`GalleryViewer.tsx`): file itself → video fetched whole (web views that can't stream it) → `preview_file` → small picture. It takes all keys while open, except while a question lies on top (`covered`).
+- The bar for chosen files takes the place of the info line, same height: choosing must not move the pictures.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

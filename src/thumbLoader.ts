@@ -12,8 +12,9 @@ import { getThumb } from "./api";
  * - Retries failed thumbnails after RETRY_MS so transient errors recover.
  */
 const MAX_CONCURRENT = 4;
-const MAX_QUEUE = 200;
-const MAX_CACHE = 500;
+// More than the gallery shows at once on a very large screen.
+const MAX_QUEUE = 600;
+const MAX_CACHE = 1200;
 const RETRY_MS = 30_000;
 
 const cache = new Map<number, string | null>();
