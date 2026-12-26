@@ -8,6 +8,11 @@ import { lazyWithRetry } from "./lazyWithRetry";
 import { notifyCatalogChanged, useCatalogChanged } from "./toast";
 
 const key = (k: string) => act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
+/** The app is drawn and listens for keys (it starts listening just after it is first seen). */
+const ready = async () => {
+  await screen.findByLabelText("Main");
+  await act(async () => {});
+};
 const current = () => document.querySelector("[aria-current='page']")?.id;
 
 describe("pages stay as they were left", () => {
@@ -15,7 +20,7 @@ describe("pages stay as they were left", () => {
 
   it("keeps what was typed when going to another page and back", async () => {
     render(<App />);
-    await screen.findByLabelText("Main");
+    await ready();
     key("2");
     const box = await waitFor(() => {
       const el = document.querySelector<HTMLInputElement>("#page-search [data-page-filter]");
@@ -37,7 +42,7 @@ describe("pages stay as they were left", () => {
 
   it("starts secure folders and settings fresh each time", async () => {
     render(<App />);
-    await screen.findByLabelText("Main");
+    await ready();
     key("8");
     await waitFor(() => expect(document.querySelector("#page-vault")).not.toBeNull());
     key("1");
@@ -46,7 +51,7 @@ describe("pages stay as they were left", () => {
 
   it("doesn't change pages behind an open window", async () => {
     render(<App />);
-    await screen.findByLabelText("Main");
+    await ready();
     key("?");
     expect(screen.getByRole("dialog")).toBeTruthy();
     key("4");
