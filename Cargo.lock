@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "arkiv"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arkiv-core",
  "base64 0.22.1",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "arkiv-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arkiv-core",
  "clap",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "arkiv-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",

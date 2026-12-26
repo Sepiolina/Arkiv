@@ -1,6 +1,6 @@
 [package]
 name = "arkiv-cli"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Command-line interface for Arkiv file management and scanning"
 
