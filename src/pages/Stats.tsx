@@ -13,8 +13,10 @@ import { Confirm } from "../components/Confirm";
 import { Empty } from "../components/Empty";
 import { Skeleton } from "../components/Skeleton";
 import { SystemFilesToggle } from "../components/SystemFilesToggle";
+import { FileThumb } from "../components/FileThumb";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { formatBytes, formatDate, getKindIcon } from "../format";
+import { openLook } from "../quickLook";
 import { useLeaveOutSystemFiles } from "../systemFilter";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import { FileRow, Kind, Stats as StatsType } from "../types";
@@ -122,7 +124,7 @@ export const Stats: React.FC = () => {
     count: largestFiles.length,
     getScrollElement: () => parentRef.current,
     initialRect: { width: 800, height: 420 },
-    estimateSize: () => 36,
+    estimateSize: () => 52,
     overscan: 10,
   });
 
@@ -288,7 +290,6 @@ export const Stats: React.FC = () => {
               >
                 {virtualItems.map((virtualRow) => {
                   const file = largestFiles[virtualRow.index];
-                  const Icon = getKindIcon(file.kind);
 
                   return (
                     <div
@@ -309,7 +310,12 @@ export const Stats: React.FC = () => {
                       </div>
 
                       <div className="flex-1 flex items-center gap-2 px-2 min-w-0 font-sans">
-                        <Icon className="w-4 h-4 text-neutral-400 group-hover:text-emerald-400 shrink-0 transition-colors" />
+                        <FileThumb
+                          file={file}
+                          className="w-10 h-10 rounded-md"
+                          iconClassName="w-5 h-5 text-neutral-400 group-hover:text-emerald-400 transition-colors"
+                          onLook={() => openLook(largestFiles, file)}
+                        />
                         <span className="truncate font-medium text-neutral-200">
                           {file.name}
                         </span>
@@ -390,6 +396,7 @@ export const Stats: React.FC = () => {
         description={`${formatBytes(toTrash?.size ?? 0)}. You can undo this. The space comes back when you empty Arkiv's trash.`}
         confirmLabel="Move to the trash"
         isDestructive
+        itemsPreview={toTrash ? [{ name: toTrash.name, size: toTrash.size, file: toTrash }] : undefined}
         onCancel={() => setToTrash(null)}
         onConfirm={() => {
           const f = toTrash;

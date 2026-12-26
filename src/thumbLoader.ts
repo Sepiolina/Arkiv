@@ -24,6 +24,8 @@ const queue: number[] = [];
 let active = 0;
 let notifyPending = false;
 const listeners = new Set<() => void>();
+/** Asked for while the drive was away: only a kept picture could be found. */
+const askedAway = new Set<number>();
 
 const notify = () => {
   notifyPending = false;
@@ -77,10 +79,12 @@ const pump = () => {
 };
 
 /** Ask for thumbnails of these file ids (typically the visible ones). */
-export const requestThumbs = (ids: number[]) => {
+export const requestThumbs = (ids: number[], away = false) => {
   let added = false;
   const now = Date.now();
   for (const id of ids) {
+    if (away) askedAway.add(id);
+    else if (askedAway.delete(id) && cache.get(id) === null) cache.delete(id); // the drive is back
     if (inFlight.has(id)) continue;
     if (cache.has(id)) {
       const failed = failedAt.get(id);
@@ -117,6 +121,9 @@ export const getCachedThumb = (id: number): string | null | undefined => {
   return v;
 };
 
+/** Same, without marking it as used: safe while drawing. */
+export const peekThumb = (id: number): string | null | undefined => cache.get(id);
+
 export const subscribeThumbs = (fn: () => void) => {
   listeners.add(fn);
   return () => {
@@ -135,6 +142,7 @@ export const invalidateThumb = (id: number) => {
 export const __resetThumbsForTests = () => {
   cache.clear();
   failedAt.clear();
+  askedAway.clear();
   inFlight.clear();
   queued.clear();
   queue.length = 0;

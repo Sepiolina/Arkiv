@@ -909,6 +909,9 @@ pub fn trash_selected_files(file_ids: &[i64]) -> Report {
         match move_file_cross_or_same_volume(&src, &dest) {
             Ok(()) => {
                 report.ok += 1;
+                if let Some(picture) = crate::preview::kept_picture(&src, row.size, row.mtime_ns) {
+                    let _ = fs::remove_file(picture);
+                }
                 trashed.push((row, dest));
             }
             Err(e) => {

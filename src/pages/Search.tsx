@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lookAtChosen, useSpaceToLook } from "../quickLook";
 import { usePageActive } from "../components/KeepAlive";
 import {
   Archive,
@@ -307,6 +308,7 @@ export const Search: React.FC = () => {
 
   // Keyboard shortcut listener for Ctrl+A and Escape
   const pageActive = usePageActive();
+  useSpaceToLook(() => lookAtChosen(files, selectedIds));
   useEffect(() => {
     if (!pageActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -993,7 +995,7 @@ export const Search: React.FC = () => {
         itemsCount={selectedIds.size}
         itemsPreview={files
           .filter((f) => selectedIds.has(f.id))
-          .map((f) => ({ name: f.name, size: f.size }))}
+          .map((f) => ({ name: f.name, size: f.size, file: f }))}
         onConfirm={handleTrashSelected}
         onCancel={() => setConfirmTrashOpen(false)}
       />
@@ -1012,7 +1014,7 @@ export const Search: React.FC = () => {
         itemsCount={selectedIds.size}
         itemsPreview={files
           .filter((f) => selectedIds.has(f.id))
-          .map((f) => ({ name: f.name, size: f.size }))}
+          .map((f) => ({ name: f.name, size: f.size, file: f }))}
         onConfirm={handleExecuteMove}
         onCancel={() => {
           setConfirmMoveOpen(false);

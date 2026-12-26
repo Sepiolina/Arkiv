@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lookAtChosen, useSpaceToLook } from "../quickLook";
 import { usePageActive } from "../components/KeepAlive";
 import {
   ChevronRight,
@@ -397,6 +398,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, initialNonce, onO
   // Keyboard: Ctrl/⌘+A, Esc, Delete
   const anyDialog = addTagsOpen || removeTagsOpen || organizeOpen || confirmTrashOpen || managerOpen;
   const pageActive = usePageActive();
+  useSpaceToLook(() => lookAtChosen(files, selectedIds));
   useEffect(() => {
     if (!pageActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -946,7 +948,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, initialNonce, onO
         isDestructive
         iconType="destructive"
         itemsCount={selectedIds.size}
-        itemsPreview={selectedFiles.map((f) => ({ name: f.name, size: f.size }))}
+        itemsPreview={selectedFiles.map((f) => ({ name: f.name, size: f.size, file: f }))}
         onConfirm={handleTrash}
         onCancel={() => setConfirmTrashOpen(false)}
       />

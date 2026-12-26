@@ -3,14 +3,16 @@ import { Overlay } from "./Overlay";
 import { AlertTriangle, Flame, Loader2, X } from "lucide-react";
 import { errorMessage } from "../api";
 import { formatBytes } from "../format";
-import type { ShredMethod, ShredReport } from "../types";
+import { openLook } from "../quickLook";
+import type { FileRow, ShredMethod, ShredReport } from "../types";
+import { FileThumb } from "./FileThumb";
 
 export interface ShredDialogProps {
   open: boolean;
   /** e.g. "Safely delete 3 files?" */
   title: string;
   /** What will be destroyed, for the list in the dialog. */
-  items: { name: string; size?: number }[];
+  items: { name: string; size?: number; file?: FileRow }[];
   /** Totals when known (folders are counted by the backend). */
   summary?: { files: number; folders?: number; bytes: number };
   /** Items that will be skipped, with why. */
@@ -110,10 +112,17 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
           </p>
 
           {items.length > 0 && (
-            <ul className="tabular-nums max-h-28 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 text-[12px] text-neutral-400 space-y-0.5">
+            <ul className="tabular-nums max-h-40 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 text-[12px] text-neutral-400 space-y-0.5">
               {items.slice(0, 50).map((i, k) => (
-                <li key={k} className="flex justify-between gap-3">
-                  <span className="truncate" title={i.name}>
+                <li key={k} className="flex items-center justify-between gap-3">
+                  {i.file && (
+                    <FileThumb
+                      file={i.file}
+                      className="w-8 h-8 rounded"
+                      onLook={() => openLook(items.flatMap((x) => x.file ?? []), i.file)}
+                    />
+                  )}
+                  <span className="truncate flex-1" title={i.name}>
                     {i.name}
                   </span>
                   {i.size != null && <span className="shrink-0 text-neutral-500">{formatBytes(i.size)}</span>}

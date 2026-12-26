@@ -1,7 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use image::GenericImageView;
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
 
 #[derive(Debug)]
 pub enum ThumbnailError {
@@ -71,8 +71,83 @@ pub fn is_supported_image<P: AsRef<Path>>(path: P) -> bool {
 
     matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+        "png" | "jpg" | "jpeg" | "jfif" | "webp" | "bmp" | "gif" | "tif" | "tiff" | "ico"
     )
+}
+
+/// Where the small picture of a file is kept. "v2": older ones could be sideways.
+pub(crate) fn cache_path(dir: &Path, key: &str, size: u32) -> PathBuf {
+    dir.join(format!("{key}_v2_{size}px.jpg"))
+}
+
+/// Open a picture and note how it has to be turned (phones store it that way).
+/// Goes by what is in the file, not by its name.
+fn open_with_turn(path: &Path) -> Result<(DynamicImage, image::metadata::Orientation), ThumbnailError> {
+    let mut decoder = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let turn = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok((DynamicImage::from_decoder(decoder)?, turn))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn open_upright(path: &Path) -> Result<DynamicImage, ThumbnailError> {
+    let (mut img, turn) = open_with_turn(path)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// The picture, the right way up and at most `size` pixels each way. Never enlarged.
+pub(crate) fn shrink(path: &Path, size: u32) -> Result<DynamicImage, ThumbnailError> {
+    let (img, turn) = open_with_turn(path)?;
+    let (w, h) = img.dimensions();
+    let mut small = if w > size || h > size { img.thumbnail(size, size) } else { img };
+    small.apply_orientation(turn);
+    Ok(small)
+}
+
+/// Width, height (the right way up) and format, without reading the whole picture.
+pub(crate) fn picture_size(path: &Path) -> Option<(u32, u32, ImageFormat)> {
+    use image::metadata::Orientation::*;
+    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let format = reader.format()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    Some(match decoder.orientation() {
+        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) => (h, w, format),
+        _ => (w, h, format),
+    })
+}
+
+/// JPEG can't be see-through: put clear parts on white, as paper would.
+pub(crate) fn on_white(img: &DynamicImage) -> DynamicImage {
+    if !img.color().has_alpha() {
+        return DynamicImage::ImageRgb8(img.to_rgb8());
+    }
+    let rgba = img.to_rgba8();
+    DynamicImage::ImageRgb8(image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let mix = |c: u8| ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
+        image::Rgb([mix(r), mix(g), mix(b)])
+    }))
+}
+
+pub(crate) fn jpeg(img: &DynamicImage) -> Result<Vec<u8>, ThumbnailError> {
+    let mut bytes = Vec::new();
+    on_white(img).write_to(&mut io::Cursor::new(&mut bytes), ImageFormat::Jpeg)?;
+    Ok(bytes)
+}
+
+/// Write in one step, so a half-written picture is never read.
+pub(crate) fn keep(bytes: &[u8], target: &Path) -> io::Result<()> {
+    let tmp = target.with_extension(format!("{:08x}.tmp", rand::random::<u32>()));
+    let done = fs::write(&tmp, bytes).and_then(|_| fs::rename(&tmp, target));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+        // Someone else may have just made the same one.
+        if target.exists() {
+            return Ok(());
+        }
+    }
+    done
 }
 
 /// Generates a thumbnail for the specified image file.
@@ -96,9 +171,7 @@ pub fn generate_thumbnail<P: AsRef<Path>>(
 
     fs::create_dir_all(&config.output_dir)?;
 
-    // Standardized thumbnail filename based on the content hash and size constraint
-    let thumb_filename = format!("{}_{}px.jpg", file_hash, config.max_dimension);
-    let target_path = config.output_dir.join(&thumb_filename);
+    let target_path = cache_path(&config.output_dir, file_hash, config.max_dimension);
 
     // Fast-path: return cached thumbnail if already present on disk
     if target_path.exists() {
@@ -113,16 +186,9 @@ pub fn generate_thumbnail<P: AsRef<Path>>(
         }
     }
 
-    // Load source image and resize preserving aspect ratio
-    let img = image::open(src_path)?;
-    // JPEG has no alpha channel: flatten to RGB first (RGBA PNGs would fail otherwise).
-    let thumb = image::DynamicImage::ImageRgb8(
-        img.thumbnail(config.max_dimension, config.max_dimension).to_rgb8(),
-    );
+    let thumb = shrink(src_path, config.max_dimension)?;
     let (w, h) = thumb.dimensions();
-
-    // Save as high-performance JPEG in thumbnail cache
-    thumb.save_with_format(&target_path, image::ImageFormat::Jpeg)?;
+    keep(&jpeg(&thumb)?, &target_path)?;
 
     Ok(ThumbnailResult {
         path: target_path,

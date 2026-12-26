@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useReducer, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Check, Copy, ExternalLink, FolderOpen, MousePointerClick, Pencil, Trash2, X } from "lucide-react";
 import { openFile, revealFile } from "../api";
-import { formatBytes, formatDate, getKindIcon } from "../format";
-import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
+import { formatBytes, formatDate } from "../format";
 import { FileRow, Kind, Tag } from "../types";
+import { FilePeek } from "./FilePeek";
 import { TagInput } from "./TagInput";
 
 interface InspectorPanelProps {
@@ -218,15 +218,7 @@ const EmptyState: React.FC = () => (
 );
 
 const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void }> = ({ file, onOpenFolder }) => {
-  const [, bump] = useReducer((x: number) => x + 1, 0);
   const [copied, setCopied] = useState<"path" | "hash" | null>(null);
-  useEffect(() => subscribeThumbs(bump), []);
-  useEffect(() => {
-    if (file.hasThumb && !file.offline && !file.missing) requestThumbs([file.id]);
-  }, [file.id, file.hasThumb, file.offline, file.missing]);
-
-  const thumb = getCachedThumb(file.id);
-  const Icon = getKindIcon(file.kind);
   const fullPath = file.absPath || (file.parentPath ? `${file.parentPath}/${file.name}` : file.name);
 
   const copy = async (what: "path" | "hash", value: string) => {
@@ -241,13 +233,7 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
 
   return (
     <div className="px-4 pt-4 pb-3 space-y-4">
-      <div className="aspect-[4/3] rounded-lg border border-neutral-800 bg-neutral-950 flex items-center justify-center overflow-hidden">
-        {thumb ? (
-          <img src={thumb} alt="" className="w-full h-full object-contain" />
-        ) : (
-          <Icon className="w-12 h-12 text-neutral-600" />
-        )}
-      </div>
+      <FilePeek file={file} className="w-full aspect-[4/3]" />
 
       <div>
         <h2 className="text-sm font-medium text-neutral-100 break-all leading-snug select-text">{file.name}</h2>

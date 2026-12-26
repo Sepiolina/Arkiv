@@ -21,6 +21,7 @@ import {
   DupPage,
   DupProgress,
   FilePage,
+  FilePreview,
   FileRow,
   Filters,
   IntegrityHistoryRecord,
@@ -1920,6 +1921,9 @@ export const get_stats = getStats;
 
 export const getThumb = (fileId: number) => invoke<string | null>("get_thumb", { fileId });
 export const get_thumb = getThumb;
+/** A large look at a file: a picture, or the beginning of a text. */
+export const previewFile = async (fileId: number): Promise<FilePreview> =>
+  (await invoke<FilePreview | null>("preview_file", { fileId })) ?? { textCut: false };
 
 /** Show a message in the app-wide toast (see App.tsx). */
 export const notifyError = (message: string) => {

@@ -285,6 +285,13 @@ pub fn get_thumb(file_id: i64) -> CmdResult<Option<String>> {
     core::error::catch_panic("making a thumbnail", || core::resolve_thumb_url(file_id))
 }
 
+/// A large look at one file: a picture, or the beginning of a text.
+#[tauri::command(async)]
+pub fn preview_file(file_id: i64) -> CmdResult<core::preview::FilePreview> {
+    require_unlocked()?;
+    core::error::catch_panic("making a preview", || core::preview_file(file_id))?
+}
+
 #[tauri::command(async)]
 pub fn open_file(file_id: i64) -> CmdResult<()> {
     require_unlocked()?;

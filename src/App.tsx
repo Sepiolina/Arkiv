@@ -19,6 +19,7 @@ import { isTauri, lockAllSecurity, prepareUnplug } from "./api";
 import { lazyWithRetry } from "./lazyWithRetry";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
+import { QuickLook } from "./components/QuickLook";
 import { ToastProvider, useToast } from "./toast";
 
 // Code-split heavy secondary pages to reduce initial bundle parse time on cold start.
@@ -298,6 +299,8 @@ function MainLayout({
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      <QuickLook />
     </div>
   );
 }

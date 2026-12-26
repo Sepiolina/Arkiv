@@ -28,6 +28,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { FileThumb } from "../components/FileThumb";
 import { GroupPicture, PICTURE, groupPicture, nextPicture } from "../components/GroupPicture";
 import { Toggle } from "../components/Toggle";
 import { errorMessage, getConfig, isTauri, listTags, openDirectory, pickFolder, planTidy, setConfig, tidyPlaces, tidyRecover } from "../api";
@@ -131,9 +132,24 @@ const StepTitle: React.FC<{ n: number; title: string; hint?: string }> = ({ n, t
   </div>
 );
 
+/** Files worth showing a small picture of. */
+const pictureKind = (name: string): Kind | null =>
+  /\.(jpe?g|jfif|png|gif|webp|bmp|tiff?|heic|heif|avif|svg)$/i.test(name)
+    ? "image"
+    : /\.(mp4|mov|mkv|avi|webm|m4v|wmv)$/i.test(name)
+    ? "video"
+    : /\.pdf$/i.test(name)
+    ? "pdf"
+    : null;
+
 const GroupCard: React.FC<{ g: TidyGroupPreview }> = ({ g }) => {
   const look = GROUP_LOOK[g.key] || GROUP_LOOK.group;
   const Icon = look.icon;
+  // The first names and ids belong together.
+  const pictures = g.sampleIds.flatMap((id, i) => {
+    const kind = pictureKind(g.samples[i] ?? "");
+    return kind ? [{ id, name: g.samples[i], kind, hasThumb: true, offline: false }] : [];
+  });
   return (
     <div className={`${card} p-3 flex gap-3 min-w-0`} data-testid="tidy-group">
       <div
@@ -154,6 +170,13 @@ const GroupCard: React.FC<{ g: TidyGroupPreview }> = ({ g }) => {
         <div className="tabular-nums text-[11px] text-neutral-600 truncate" title={g.folder}>
           {g.folder} · {formatBytes(g.bytes)}
         </div>
+        {pictures.length > 0 && (
+          <div className="mt-2 flex gap-1.5" aria-hidden="true">
+            {pictures.map((p) => (
+              <FileThumb key={p.id} file={p} className="w-11 h-11 rounded-md" iconClassName="w-5 h-5 text-neutral-500" />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

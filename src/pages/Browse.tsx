@@ -1,4 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { lookAtChosen, useSpaceToLook } from "../quickLook";
 import { Overlay } from "../components/Overlay";
 import { usePageActive, usePageShown } from "../components/KeepAlive";
 import {
@@ -382,6 +383,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
   // Keyboard shortcut listener for Ctrl+A and Escape
   const pageActive = usePageActive();
+  useSpaceToLook(() => lookAtChosen(displayedFiles, selectedIds));
   useEffect(() => {
     if (!pageActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {

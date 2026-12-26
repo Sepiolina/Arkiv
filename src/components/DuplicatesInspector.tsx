@@ -23,7 +23,7 @@ import {
 } from "../duplicatesUtils";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import type { DriveInfo, DupGroup, FileRow, Kind, Tag } from "../types";
-import { Skeleton } from "./Skeleton";
+import { FileThumb } from "./FileThumb";
 
 interface DuplicatesInspectorProps {
   group: DupGroup;
@@ -31,8 +31,6 @@ interface DuplicatesInspectorProps {
   totalGroups: number;
   selected: Set<number>;
   ignored: boolean;
-  thumbUrl: string | null | undefined;
-  thumbLoading: boolean;
   driveById: Map<number, DriveInfo>;
   tagById: Map<number, Tag>;
   multiDrive: boolean;
@@ -45,6 +43,7 @@ interface DuplicatesInspectorProps {
   onClearGroup: (group: DupGroup) => void;
   onToggleIgnore: (hash: string) => void;
   onInspectFile: (file: FileRow) => void;
+  onLook: (hash: string) => void;
 }
 
 export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
@@ -53,8 +52,6 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
   totalGroups,
   selected,
   ignored,
-  thumbUrl,
-  thumbLoading,
   driveById,
   tagById,
   multiDrive,
@@ -67,12 +64,12 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
   onClearGroup,
   onToggleIgnore,
   onInspectFile,
+  onLook,
 }) => {
   const [copiedHash, setCopiedHash] = useState(false);
 
-  const primary = group.files[0];
+  const primary = group.files.find((f) => !f.offline && !f.missing) ?? group.files[0];
   const kind: Kind = primary?.kind ?? "other";
-  const KindIcon = getKindIcon(kind);
   const isSizeOnly = group.hash.startsWith("size-");
   const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
   const pathHighlights = useMemo(() => computePathHighlights(group.files), [group.files]);
@@ -158,25 +155,17 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
 
       {/* Preview Hero */}
       <div className="p-3 border-b border-neutral-800/80 shrink-0 space-y-2.5">
-        <div className="w-full h-40 rounded-xl bg-neutral-950 border border-neutral-800/90 flex items-center justify-center overflow-hidden relative">
-          {thumbUrl ? (
-            <img
-              src={thumbUrl}
-              alt={primary?.name || "Preview"}
-              decoding="async"
-              className="thumb-in max-w-full max-h-full object-contain"
+        <div className="w-full h-56 rounded-xl bg-neutral-950 border border-neutral-800/90 overflow-hidden relative">
+          {primary && (
+            <FileThumb
+              file={primary}
+              fit="contain"
+              className="w-full h-full"
+              iconClassName="w-12 h-12 text-neutral-500"
+              onLook={() => onLook(group.hash)}
             />
-          ) : thumbLoading ? (
-            <Skeleton className="w-full h-full" />
-          ) : (
-            <div className="flex flex-col items-center gap-1.5 text-neutral-500">
-              <KindIcon className="w-10 h-10" />
-              <span className="tabular-nums text-[12px] uppercase tracking-wider">
-                {primary?.ext || kind}
-              </span>
-            </div>
           )}
-          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-neutral-900/90 border border-neutral-700/80 text-[11px] text-emerald-300 tabular-nums">
+          <span className="pointer-events-none absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-neutral-900/90 border border-neutral-700/80 text-[11px] text-emerald-300 tabular-nums">
             Save {formatBytes(group.wasted)}
           </span>
         </div>

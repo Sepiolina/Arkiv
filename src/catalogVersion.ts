@@ -17,6 +17,7 @@ const ONLY_LOOKS = new Set([
   "cancel_duplicates",
   "get_stats",
   "get_thumb",
+  "preview_file",
   "open_file",
   "reveal_file",
   "list_tags",

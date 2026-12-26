@@ -1,13 +1,14 @@
-import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ExternalLink, Folder } from "lucide-react";
+import { ExternalLink, Folder, ZoomIn } from "lucide-react";
 import { openFile, revealFile } from "../api";
 import { startFileDrag } from "../dnd";
-import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
-import { formatBytes, getKindIcon } from "../format";
+import { formatBytes } from "../format";
+import { openLook } from "../quickLook";
 import { FileRow, Tag } from "../types";
 import { ErrorState } from "./ErrorState";
-import { Skeleton, SkeletonCard, TopProgress } from "./Skeleton";
+import { FileThumb } from "./FileThumb";
+import { SkeletonCard, TopProgress } from "./Skeleton";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
 
@@ -53,10 +54,6 @@ export const FileGrid: React.FC<FileGridProps> = ({
     return m;
   }, [tags]);
 
-  // Re-render when the shared thumbnail cache receives new images.
-  const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => subscribeThumbs(bumpThumbs), []);
-
   // Responsive grid calculation based on parent width
   useEffect(() => {
     const el = parentRef.current;
@@ -90,20 +87,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
 
   const virtualRows = rowVirtualizer.getVirtualItems();
 
-  // Only request thumbnails for rows that are actually on screen.
-  const firstVisible = virtualRows.length ? virtualRows[0].index : 0;
   const lastVisible = virtualRows.length ? virtualRows[virtualRows.length - 1].index : -1;
-  useEffect(() => {
-    const ids: number[] = [];
-    for (let r = firstVisible; r <= lastVisible; r++) {
-      for (let c = 0; c < columns; c++) {
-        const f = files[r * columns + c];
-        if (f && f.hasThumb && !f.offline && !f.missing) ids.push(f.id);
-      }
-    }
-    if (ids.length) requestThumbs(ids);
-  }, [firstVisible, lastVisible, columns, files]);
-
   useEffect(() => {
     if (lastVisible < 0) return;
 
@@ -203,11 +187,6 @@ export const FileGrid: React.FC<FileGridProps> = ({
               >
                 {rowFiles.map((file) => {
                   const isSelected = selectedIds.has(file.id);
-                  const Icon = getKindIcon(file.kind);
-                  const cachedThumb = getCachedThumb(file.id);
-                  const thumb = cachedThumb || undefined;
-                  const thumbLoading =
-                    cachedThumb === undefined && file.hasThumb && !file.offline && !file.missing;
 
                 return (
                   <div
@@ -265,6 +244,15 @@ export const FileGrid: React.FC<FileGridProps> = ({
                     >
                       <button
                         type="button"
+                        title="Look closer (Space)"
+                        aria-label={`Look at ${file.name}`}
+                        onClick={() => openLook(files, file)}
+                        className="p-1 rounded bg-neutral-900/90 border border-neutral-700 text-neutral-300 hover:text-white"
+                      >
+                        <ZoomIn className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
                         title="Open file"
                         onClick={() => openFile(file.id)}
                         className="p-1 rounded bg-neutral-900/90 border border-neutral-700 text-neutral-300 hover:text-white"
@@ -283,20 +271,11 @@ export const FileGrid: React.FC<FileGridProps> = ({
 
                     {/* Thumbnail / Icon Container */}
                     <div className="w-full h-24 rounded bg-neutral-950 border border-neutral-800/60 flex items-center justify-center overflow-hidden mb-2">
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={file.name}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className="thumb-in w-full h-full object-cover"
-                        />
-                      ) : thumbLoading ? (
-                        <Skeleton className="w-full h-full" />
-                      ) : (
-                        <Icon className="w-8 h-8 text-neutral-500 group-hover:text-emerald-400 transition-colors" />
-                      )}
+                      <FileThumb
+                        file={file}
+                        className="w-full h-full"
+                        iconClassName="w-8 h-8 text-neutral-500 group-hover:text-emerald-400 transition-colors"
+                      />
                     </div>
 
                     {/* File Info */}

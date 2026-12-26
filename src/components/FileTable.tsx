@@ -8,9 +8,11 @@ import {
 } from "lucide-react";
 import { openFile, revealFile } from "../api";
 import { startFileDrag } from "../dnd";
-import { formatBytes, formatDate, getKindIcon } from "../format";
+import { formatBytes, formatDate } from "../format";
 import { FileRow, SortKey, Tag } from "../types";
+import { openLook } from "../quickLook";
 import { ErrorState } from "./ErrorState";
+import { FileThumb } from "./FileThumb";
 import { SkeletonTableRow, TopProgress } from "./Skeleton";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
@@ -234,7 +236,6 @@ export const FileTable: React.FC<FileTableProps> = ({
               );
             }
 
-            const Icon = getKindIcon(file.kind);
             const isSelected = selectedIds.has(file.id);
 
             return (
@@ -295,7 +296,12 @@ export const FileTable: React.FC<FileTableProps> = ({
 
                 {/* File Icon & Name */}
                 <div className="flex-1 flex items-center gap-2 px-2 min-w-0 overflow-hidden font-sans">
-                  <Icon className="w-4 h-4 shrink-0 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
+                  <FileThumb
+                    file={file}
+                    className="w-7 h-7 rounded"
+                    iconClassName="w-4 h-4 text-neutral-400 group-hover:text-emerald-400 transition-colors"
+                    onLook={file.hasThumb ? () => openLook(files, file) : undefined}
+                  />
                   <span className="truncate min-w-[5rem] shrink font-medium text-neutral-200" title={file.name}>
                     {file.name}
                   </span>

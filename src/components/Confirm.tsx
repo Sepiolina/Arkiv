@@ -2,6 +2,9 @@ import React, { useEffect } from "react";
 import { Overlay } from "./Overlay";
 import { AlertTriangle, ArrowRight, Folder, FolderInput, Trash2, X } from "lucide-react";
 import { formatBytes } from "../format";
+import { openLook } from "../quickLook";
+import type { FileRow } from "../types";
+import { FileThumb } from "./FileThumb";
 
 export interface ConfirmProps {
   open: boolean;
@@ -12,7 +15,7 @@ export interface ConfirmProps {
   isDestructive?: boolean;
   iconType?: "destructive" | "move" | "warning";
   itemsCount?: number;
-  itemsPreview?: { name: string; size?: number; path?: string }[];
+  itemsPreview?: { name: string; size?: number; path?: string; file?: FileRow }[];
   destination?: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -136,10 +139,17 @@ export const Confirm: React.FC<ConfirmProps> = ({
                 </span>
               )}
             </div>
-            <div className="tabular-nums max-h-32 overflow-y-auto divide-y divide-neutral-800/60 rounded-lg bg-neutral-950/80 border border-neutral-800 p-1 text-[12px] text-neutral-300">
+            <div className="tabular-nums max-h-56 overflow-y-auto divide-y divide-neutral-800/60 rounded-lg bg-neutral-950/80 border border-neutral-800 p-1 text-[12px] text-neutral-300">
               {itemsPreview.slice(0, 6).map((item, idx) => (
                 <div key={idx} className="px-2 py-1 flex items-center justify-between gap-2">
-                  <span className="truncate">{item.name}</span>
+                  {item.file && (
+                    <FileThumb
+                      file={item.file}
+                      className="w-9 h-9 rounded-md"
+                      onLook={() => openLook(itemsPreview.flatMap((i) => i.file ?? []), item.file)}
+                    />
+                  )}
+                  <span className="truncate flex-1">{item.name}</span>
                   {item.size !== undefined && (
                     <span className="text-[11px] text-neutral-500 tabular-nums shrink-0">
                       {formatBytes(item.size)}

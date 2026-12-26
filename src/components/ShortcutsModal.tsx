@@ -27,6 +27,7 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ["9"], description: "History (undo)", category: "Navigation" },
   { keys: ["0"], description: "Settings", category: "Navigation" },
   { keys: ["["], description: "Show or hide the sidebar", category: "Navigation" },
+  { keys: ["Space"], description: "Look at the chosen file up close (arrows: next, previous)", category: "Actions" },
   { keys: ["Shift", "Click"], description: "Range select multiple files", category: "Actions" },
   { keys: [MOD_KEY, "A"], description: "Select all files in current view", category: "Actions" },
   { keys: ["Right", "Click"], description: "Context menu (Delete, Rename, Move, Details)", category: "Actions" },

@@ -16,7 +16,9 @@ import {
   folderOf,
 } from "../duplicatesUtils";
 import { formatBytes } from "../format";
+import { openLook } from "../quickLook";
 import type { DupGroup, FileRow, Tag } from "../types";
+import { FileThumb } from "./FileThumb";
 
 interface DuplicatesReviewModalProps {
   open: boolean;
@@ -282,7 +284,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg border border-neutral-800 bg-neutral-950 divide-y divide-neutral-800/70 max-h-56 overflow-y-auto">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950 divide-y divide-neutral-800/70 max-h-72 overflow-y-auto">
               {view === "folders" ? (
                 folderBreakdown.map((item) => (
                   <div
@@ -307,6 +309,12 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                       key={file.id}
                       className="px-3 py-2 flex items-center justify-between gap-3"
                     >
+                      <FileThumb
+                        file={file}
+                        className="w-11 h-11 rounded-md"
+                        iconClassName="w-5 h-5 text-neutral-500"
+                        onLook={() => openLook(selectedFiles.map((x) => x.file), file, () => "An identical copy stays")}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-medium text-neutral-200 truncate">
                           {file.name}

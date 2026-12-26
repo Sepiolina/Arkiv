@@ -7,7 +7,9 @@ import {
   Info,
   Tag as TagIcon,
   Trash2,
+  ZoomIn,
 } from "lucide-react";
+import { openLook } from "../quickLook";
 import { FileRow } from "../types";
 
 export interface ContextMenuProps {
@@ -135,6 +137,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {/* Primary Inspection Actions */}
       <div className="py-1">
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            openLook([targetFile]);
+            onClose();
+          }}
+          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md hover:bg-neutral-800 hover:text-white transition-colors text-left cursor-pointer group"
+        >
+          <ZoomIn className="w-3.5 h-3.5 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
+          <span className="flex-1">Look closer</span>
+          <kbd className="text-[11px] text-neutral-500 font-sans">Space</kbd>
+        </button>
+
         <button
           type="button"
           role="menuitem"

@@ -4,7 +4,6 @@ import React, {
   useDeferredValue,
   useEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
@@ -58,7 +57,6 @@ import { ErrorState } from "../components/ErrorState";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { MoveModal } from "../components/MoveModal";
 import { ShredDialog, describeShred } from "../components/ShredDialog";
-import { Skeleton } from "../components/Skeleton";
 import { SystemFilesToggle } from "../components/SystemFilesToggle";
 import {
   GroupSort,
@@ -90,7 +88,8 @@ import {
 import { formatBytes, formatDate, formatEta, getKindIcon } from "../format";
 import { useLeaveOutSystemFiles } from "../systemFilter";
 import { MOD_KEY } from "../platform";
-import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
+import { openLook, useSpaceToLook } from "../quickLook";
+import { FileThumb } from "../components/FileThumb";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import type { DriveInfo, DupGroup, DupProgress, FileRow, Kind, Tag } from "../types";
 
@@ -155,8 +154,17 @@ const isSizeOnly = (g: DupGroup) => g.hash.startsWith("size-");
 
 const groupKind = (g: DupGroup): Kind => g.files[0]?.kind ?? "other";
 
-const thumbCandidateOf = (g: DupGroup): FileRow | undefined =>
-  g.files.find((f) => f.hasThumb && !f.offline && !f.missing);
+/** The copy that stands for the set: the best name, from a drive that is here if possible. */
+const faces = new WeakMap<DupGroup, FileRow>();
+const faceOf = (g: DupGroup): FileRow => {
+  let f = faces.get(g);
+  if (!f) {
+    const here = g.files.filter((x) => !x.offline && !x.missing);
+    f = pickKeeper(here.length ? here : g.files, "best");
+    faces.set(g, f);
+  }
+  return f;
+};
 
 const phaseLabel = (phase: DupProgress["phase"]): string => {
   switch (phase) {
@@ -203,8 +211,6 @@ interface GroupCardProps {
   expandedAllCopies: boolean;
   focused: boolean;
   ignored: boolean;
-  thumbUrl: string | null | undefined;
-  thumbLoading: boolean;
   driveById: Map<number, DriveInfo>;
   tagById: Map<number, Tag>;
   multiDrive: boolean;
@@ -217,6 +223,7 @@ interface GroupCardProps {
   onToggleIgnore: (hash: string) => void;
   onFocusGroup: (hash: string, openInspector?: boolean) => void;
   onInspect: (file: FileRow) => void;
+  onLook: (hash: string) => void;
 }
 
 const GroupCard = memo(
@@ -227,8 +234,6 @@ const GroupCard = memo(
     expandedAllCopies,
     focused,
     ignored,
-    thumbUrl,
-    thumbLoading,
     driveById,
     tagById,
     multiDrive,
@@ -241,10 +246,10 @@ const GroupCard = memo(
     onToggleIgnore,
     onFocusGroup,
     onInspect,
+    onLook,
   }: GroupCardProps) {
     const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
     const kind = groupKind(group);
-    const GroupIcon = getKindIcon(kind);
     // Named after the copy worth keeping, not after "photo (1).jpg".
     const primaryFile = useMemo(() => pickKeeper(group.files, "best"), [group.files]);
     const title = primaryFile?.name || "Duplicate file";
@@ -304,39 +309,13 @@ const GroupCard = memo(
               )}
             </button>
 
-            {thumbUrl ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFocusGroup(group.hash, true);
-                }}
-                title="Preview duplicate set"
-                className="w-10 h-10 rounded-lg overflow-hidden border border-neutral-700/80 bg-neutral-950 shrink-0 cursor-pointer hover:border-emerald-500/60 transition-colors"
-              >
-                <img
-                  src={thumbUrl}
-                  alt={title}
-                  loading="lazy"
-                  decoding="async"
-                  className="thumb-in w-full h-full object-cover"
-                />
-              </button>
-            ) : thumbLoading ? (
-              <Skeleton className="w-10 h-10 rounded-lg shrink-0" />
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFocusGroup(group.hash, true);
-                }}
-                title="Preview duplicate set"
-                className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 transition-colors ${KIND_BADGE_STYLE[kind]}`}
-              >
-                <GroupIcon className="w-4 h-4" />
-              </button>
-            )}
+            <FileThumb
+              file={faceOf(group)}
+              className="w-14 h-14 rounded-lg"
+              emptyClassName={`border ${KIND_BADGE_STYLE[kind]}`}
+              iconClassName="w-6 h-6"
+              onLook={() => onLook(group.hash)}
+            />
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
@@ -659,8 +638,6 @@ const GroupCard = memo(
     prev.expandedAllCopies === next.expandedAllCopies &&
     prev.focused === next.focused &&
     prev.ignored === next.ignored &&
-    prev.thumbUrl === next.thumbUrl &&
-    prev.thumbLoading === next.thumbLoading &&
     prev.driveById === next.driveById &&
     prev.tagById === next.tagById &&
     prev.multiDrive === next.multiDrive &&
@@ -673,6 +650,7 @@ const GroupCard = memo(
     prev.onToggleIgnore === next.onToggleIgnore &&
     prev.onFocusGroup === next.onFocusGroup &&
     prev.onInspect === next.onInspect &&
+    prev.onLook === next.onLook &&
     prev.group.files.every((f) => prev.selected.has(f.id) === next.selected.has(f.id))
 );
 
@@ -752,10 +730,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     done: number;
     bytesDone: number;
   } | null>(null);
-
-  // Re-render when shared thumbnail cache delivers loaded previews.
-  const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => subscribeThumbs(bumpThumbs), []);
 
   const driveById = useMemo(() => {
     const m = new Map<number, DriveInfo>();
@@ -1151,10 +1125,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     estimateSize: (i) => {
       const g = visibleGroups[i];
       if (!g) return 120;
-      if (collapsedHashes.has(g.hash)) return 72;
+      if (collapsedHashes.has(g.hash)) return 88;
       const capped = !expandedCopyHashes.has(g.hash) && g.files.length > EXPAND_THRESHOLD;
       const rows = capped ? MAX_COLLAPSED_COPIES + 1 : g.files.length;
-      return 62 + rows * 48 + 12;
+      return 78 + rows * 48 + 12;
     },
     overscan: 4,
     getItemKey: (i) => visibleGroups[i]?.hash ?? `group-${i}`,
@@ -1174,24 +1148,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
   }, [deferredFilter, kindFilter, triageFilter, locationFilter, minSize, folderFilter, sortBy]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
-
-  // Request at most 1 thumbnail per visible virtualized image group (+ focused inspector group).
-  const firstVisIdx = virtualItems.length ? virtualItems[0].index : 0;
-  const lastVisIdx = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
-  useEffect(() => {
-    const ids: number[] = [];
-    for (let i = firstVisIdx; i <= lastVisIdx; i++) {
-      const g = visibleGroups[i];
-      if (!g) continue;
-      const candidate = thumbCandidateOf(g);
-      if (candidate) ids.push(candidate.id);
-    }
-    if (inspectorOpen && focusedGroup) {
-      const c = thumbCandidateOf(focusedGroup);
-      if (c && !ids.includes(c.id)) ids.push(c.id);
-    }
-    if (ids.length > 0) requestThumbs(ids);
-  }, [firstVisIdx, lastVisIdx, visibleGroups, inspectorOpen, focusedGroup]);
 
   const handleToggleFile = useCallback((group: DupGroup, fileId: number) => {
     setSelectedFileIds((prev) => {
@@ -1280,6 +1236,25 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     setFocusedHash(hash);
     if (openInspector) setInspectorOpen(true);
   }, []);
+
+  /** The big look, stepping from set to set. */
+  const lookAtGroup = useCallback(
+    (hash: string) => {
+      const byFace = new Map(visibleGroups.map((g) => [faceOf(g).id, g]));
+      const group = visibleGroups.find((g) => g.hash === hash);
+      if (!group) return;
+      setFocusedHash(hash);
+      openLook(visibleGroups.map(faceOf), faceOf(group), (f) => {
+        const g = byFace.get(f.id);
+        if (!g) return undefined;
+        return isSizeOnly(g)
+          ? `${g.count} files of the same size`
+          : `${g.count} identical copies · keeping one saves ${formatBytes(g.wasted)}`;
+      });
+    },
+    [visibleGroups]
+  );
+  useSpaceToLook(() => focusedGroup && lookAtGroup(focusedGroup.hash));
 
   const stepFocus = useCallback(
     (delta: number) => {
@@ -1565,9 +1540,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     return null;
   })();
 
-  const inspectorThumbCand = focusedGroup ? thumbCandidateOf(focusedGroup) : undefined;
-  const inspectorThumbCached = inspectorThumbCand ? getCachedThumb(inspectorThumbCand.id) : null;
-  const inspectorThumbLoading = inspectorThumbCand !== undefined && inspectorThumbCached === undefined;
 
   return (
     <div
@@ -2299,9 +2271,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                 {virtualItems.map((virtualRow) => {
                   const group = visibleGroups[virtualRow.index];
                   if (!group) return null;
-                  const thumbCand = thumbCandidateOf(group);
-                  const cached = thumbCand ? getCachedThumb(thumbCand.id) : null;
-                  const thumbLoading = thumbCand !== undefined && cached === undefined;
                   return (
                     <div
                       key={virtualRow.key}
@@ -2323,8 +2292,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                         expandedAllCopies={expandedCopyHashes.has(group.hash)}
                         focused={inspectorOpen && focusedGroup?.hash === group.hash}
                         ignored={ignoredHashes.has(group.hash)}
-                        thumbUrl={cached}
-                        thumbLoading={thumbLoading}
                         driveById={driveById}
                         tagById={tagById}
                         multiDrive={multiDrive}
@@ -2337,6 +2304,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                         onToggleIgnore={handleToggleIgnore}
                         onFocusGroup={handleFocusGroup}
                         onInspect={setDetailFile}
+                        onLook={lookAtGroup}
                       />
                     </div>
                   );
@@ -2353,8 +2321,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             totalGroups={visibleGroups.length}
             selected={selectedFileIds}
             ignored={ignoredHashes.has(focusedGroup.hash)}
-            thumbUrl={inspectorThumbCached}
-            thumbLoading={inspectorThumbLoading}
             driveById={driveById}
             tagById={tagById}
             multiDrive={multiDrive}
@@ -2367,6 +2333,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             onClearGroup={handleClearGroup}
             onToggleIgnore={handleToggleIgnore}
             onInspectFile={setDetailFile}
+            onLook={lookAtGroup}
           />
         )}
       </div>
@@ -2515,7 +2482,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
         title={`Safely delete ${selectedFileIds.size.toLocaleString()} duplicate ${
           selectedFileIds.size === 1 ? "copy" : "copies"
         }?`}
-        items={selectedFilesList.map((f) => ({ name: f.name, size: f.size }))}
+        items={selectedFilesList.map((f) => ({ name: f.name, size: f.size, file: f }))}
         summary={{ files: selectedFileIds.size, bytes: selectedBytes }}
         run={(method, onProgress) => shredFiles(Array.from(selectedFileIds), method, onProgress)}
         onClose={() => setShredOpen(false)}
