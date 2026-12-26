@@ -11,6 +11,8 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Search that forgives**: Words in any order, best match first, matches marked, and close matches when you mistype. **Ctrl+K** finds files, folders, games and pages from anywhere.
+- **Games**: Put your games and programs on one page and start them with one click.
 - **Organize a drive**: Sort a whole drive into a few big folders (by type, by date, by tag, or your own groups) in three steps. You see every folder before anything moves, nothing is overwritten, programs and projects stay whole, and one click puts it all back.
 - **Transfer**: Copy terabytes between drives, resumably, with every copy checked, nothing overwritten, and the time left shown.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
@@ -30,7 +32,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 │   └── arkiv-cli/           # Standalone command-line scanning utility
 ├── src/                     # React frontend (Vite + Tailwind CSS)
 │   ├── components/          # UI components (FileGrid, TagManager, Modals, etc.)
-│   ├── pages/               # Views (Browse, Duplicates, Compare, Search, Stats, Settings)
+│   ├── pages/               # Views (Browse, Search, Games, Duplicates, Compare, Settings, …)
 │   └── api.ts               # Unified API bridge (Tauri IPC + Browser FS fallback)
 ├── src-tauri/               # Tauri v2 desktop application bundle & native commands
 │   ├── Cargo.toml           # Tauri Rust package & workspace manifest
@@ -160,6 +162,28 @@ How it is protected:
 **Quantum computers:** every key is a 256-bit symmetric key. Grover's algorithm can at best halve the effective strength, to 128 bits, which is far out of reach. There is no public-key step for Shor's algorithm to break. The weakest link is the password, so use a long one (4–5 random words) or a key file.
 
 **Limits, honestly:** if you forget the password or lose the key file, nobody can recover the files. "Remove originals" overwrites and then deletes them, but SSDs and USB sticks can keep old copies in spare blocks, so for highly sensitive files also use full-drive encryption (BitLocker, FileVault, LUKS). Decrypted copies you save elsewhere are not protected. The catalog never indexes the contents of a secure folder.
+
+## Search
+
+Type any part of the name or folder; the order of the words, capitals and accents don't matter. The best match comes first. If nothing matches, Arkiv shows names that come close, so `invocie` still finds your invoice.
+
+| Type | Finds |
+| --- | --- |
+| `beach 2024` | names or folders with both words |
+| `"new york"` | exactly these words together |
+| `trip -paris` | "trip", but not "paris" |
+| `*.pdf` or `img_??.jpg` | names of that form (`*` any letters, `?` one letter) |
+
+Narrow it down by kind, size, date, drive or tag. **Ctrl+K** does a quick search from any page: Enter starts the game or opens the file.
+
+## Games
+
+Press **Find my games** to look through your drives and the usual game folders, or **Choose a game** and point to its `.exe` (shortcuts work too). One click on the picture starts it. In the Library or Search you can also right-click a program and choose **Add to Games**.
+
+- Star a game to keep it first. The others are ordered by when you last played.
+- The picture is the cover found next to the game, or the program's own icon. You can choose your own.
+- Games on a drive that isn't plugged in stay on the list and say which drive to plug in. If the drive gets another letter, Arkiv finds the game again.
+- Taking a game off the list never touches the game itself, and nothing is moved or looked up online.
 
 ## Clean up
 

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rusqlite::types::Value;
 use rusqlite::params_from_iter;
 
+use crate::find::Query;
 use crate::persist::{kind_from, kind_str};
 use crate::store::{with_store, with_store_mut, Store};
 use crate::system_files::SystemFiles;
@@ -81,6 +82,29 @@ pub struct FilePage {
     /// Immediate sub-folders (browse only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<Vec<FolderEntry>>,
+    /// Nothing fits what was typed; these almost do (search only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub close: bool,
+}
+
+/// A folder whose own name fits what was typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderHit {
+    pub volume_id: i64,
+    pub name: String,
+    pub path: String,
+    pub file_count: u64,
+}
+
+/// The few best hits, for the quick search (Ctrl+K).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickFind {
+    pub files: Vec<FileRow>,
+    pub folders: Vec<FolderHit>,
+    pub total: u64,
+    pub close: bool,
 }
 
 /// Rows per page sent to the UI. Large catalogs are streamed page by page
@@ -328,26 +352,26 @@ fn query_page(
     s: &Store,
     cond: &str,
     args: &[Value],
-    sort: &str,
-    cursor: Option<&str>,
+    order: &str,
+    limit: usize,
+    start: usize,
     online: &HashMap<i64, bool>,
 ) -> (Vec<FileRow>, Option<String>, u64, u64) {
     let conn = s.files.conn();
-    let start = parse_cursor(cursor);
     // Text matching is the one expensive filter: then a single pass with
     // window aggregates (totals over every match before LIMIT) evaluates it
     // once instead of twice. For cheap conditions that would force every row
     // to be materialized, so the totals come from their own (index-only)
     // query and the page read can stop after LIMIT rows of an index.
-    let single_pass = cond.contains("text_match(");
+    let single_pass = cond.contains("_match(");
     let totals_cols = if single_pass { ", count(*) OVER (), ifnull(sum(files.size) OVER (), 0)" } else { ", 0, 0" };
     let sql = format!(
         "SELECT {}{} FROM files WHERE {} ORDER BY {} LIMIT {} OFFSET {}",
         FILE_COLS,
         totals_cols,
         cond,
-        order_by(sort),
-        PAGE_SIZE,
+        order,
+        limit,
         start
     );
     let mut totals: Option<(i64, i64)> = None;
@@ -400,7 +424,7 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>
         } else if let Some(r) = s.roots.iter().find(|r| r.id == volume_id) {
             Some(r.volume_id)
         } else {
-            return FilePage { rows: Vec::new(), cursor: None, total: 0, total_bytes: 0, folders: Some(Vec::new()) };
+            return FilePage { rows: Vec::new(), cursor: None, total: 0, total_bytes: 0, folders: Some(Vec::new()), close: false };
         };
         let vol_cond = match vol {
             Some(v) => format!("files.volume_id = {} AND ", v),
@@ -417,7 +441,7 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>
             Value::Text(format!("/{}/", norm_path)),
         ];
         let here_cond = format!("{}files.parent_path IN (?1, ?2, ?3, ?4)", vol_cond);
-        let (rows, next, total, total_bytes) = query_page(s, &here_cond, &variants, sort, cursor, &online);
+        let (rows, next, total, total_bytes) = query_page(s, &here_cond, &variants, &order_by(sort), PAGE_SIZE, parse_cursor(cursor), &online);
 
         // Sub-folders: aggregate per distinct parent below this folder, then
         // fold into first path segments (as many rows as folders, not files).
@@ -479,12 +503,13 @@ pub fn browse_files(volume_id: i64, path: &str, sort: &str, cursor: Option<&str>
             .collect();
         folder_list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
-        FilePage { rows, cursor: next, total, total_bytes, folders: Some(folder_list) }
+        FilePage { rows, cursor: next, total, total_bytes, folders: Some(folder_list), close: false }
     })
 }
 
-/// SQL condition (and its parameters) equivalent to the search filters.
-fn search_condition(text: &str, filters: &Filters) -> (String, Vec<Value>) {
+/// SQL condition (and its parameters) equivalent to the search filters. The
+/// text, if any, is always parameter 1. `close` accepts typing mistakes.
+fn search_condition(text: &str, filters: &Filters, close: bool) -> (String, Vec<Value>) {
     let mut conds: Vec<String> = Vec::new();
     let mut args: Vec<Value> = Vec::new();
     let arg = |v: Value, args: &mut Vec<Value>| {
@@ -492,10 +517,13 @@ fn search_condition(text: &str, filters: &Filters) -> (String, Vec<Value>) {
         format!("?{}", args.len())
     };
 
-    let q = text.trim().to_lowercase();
-    if !q.is_empty() {
-        let p = arg(Value::Text(q), &mut args);
-        conds.push(format!("text_match(files.name, files.rel_path, {p})"));
+    if !Query::parse(text).is_empty() {
+        let p = arg(Value::Text(text.to_string()), &mut args);
+        conds.push(if close {
+            format!("near_match(files.name, files.rel_path, {p}) IS NOT NULL")
+        } else {
+            format!("text_match(files.name, files.rel_path, {p})")
+        });
     }
     if let Some(k) = filters.kind {
         let p = arg(Value::Text(kind_str(Some(k)).unwrap_or("other").into()), &mut args);
@@ -556,13 +584,99 @@ fn search_condition(text: &str, filters: &Filters) -> (String, Vec<Value>) {
     }
 }
 
+/// Search the catalog. `sort` is one of the usual orders or "best" (what fits
+/// the text best comes first). If nothing fits, the page holds what almost does
+/// and says so (`close`).
 pub fn search_files(text: &str, filters: &Filters, sort: &str, cursor: Option<&str>) -> FilePage {
+    search_some(text, filters, sort, cursor, PAGE_SIZE)
+}
+
+/// Marks the cursor of a page of close matches.
+const CLOSE: char = '~';
+
+fn search_some(text: &str, filters: &Filters, sort: &str, cursor: Option<&str>, limit: usize) -> FilePage {
     let online = online_volumes();
-    let (cond, args) = search_condition(text, filters);
+    let query = Query::parse(text);
+    let look = |close: bool, start: usize| {
+        let (cond, args) = search_condition(text, filters, close);
+        let order = match parse_sort(sort).0 {
+            "best" if query.is_empty() => order_by("name"),
+            "best" if close => format!("near_match(files.name, files.rel_path, ?1), {}", order_by("name")),
+            "best" => format!("match_rank(files.name, ?1), {}", order_by("name")),
+            _ => order_by(sort),
+        };
+        with_store(|s| {
+            let (rows, next, total, total_bytes) = query_page(s, &cond, &args, &order, limit, start, &online);
+            let cursor = next.map(|c| if close { format!("{CLOSE}{c}") } else { c });
+            FilePage { rows, cursor, total, total_bytes, folders: None, close }
+        })
+    };
+    if let Some(c) = cursor.and_then(|c| c.trim().strip_prefix(CLOSE)) {
+        return look(true, parse_cursor(Some(c)));
+    }
+    let page = look(false, parse_cursor(cursor));
+    if page.total > 0 || cursor.is_some() || !query.can_be_near() {
+        return page;
+    }
+    let near = look(true, 0);
+    if near.total > 0 { near } else { page }
+}
+
+/// Folders whose own name fits the text, best first, then the fullest.
+pub fn search_folders(text: &str, volume_id: Option<i64>, limit: usize) -> Vec<FolderHit> {
+    let query = Query::parse(text);
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let vol = volume_id.map(|v| format!("WHERE volume_id = {v}")).unwrap_or_default();
+    let mut found: HashMap<(i64, String), u64> = HashMap::new();
     with_store(|s| {
-        let (rows, next, total, total_bytes) = query_page(s, &cond, &args, sort, cursor, &online);
-        FilePage { rows, cursor: next, total, total_bytes, folders: None }
-    })
+        // One row per folder with files in it, straight from the index.
+        let sql = format!("SELECT volume_id, parent_path, count(*) FROM files {vol} GROUP BY volume_id, parent_path");
+        let res = s.files.conn().prepare_cached(&sql).and_then(|mut st| {
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                let vol: i64 = r.get(0)?;
+                let path = r.get_ref(1)?.as_str().unwrap_or("").trim_matches('/');
+                let count = r.get::<_, i64>(2)? as u64;
+                // The folder itself and those around it.
+                let mut cur = Some(path).filter(|p| !p.is_empty());
+                while let Some(p) = cur {
+                    let cut = p.rfind('/');
+                    let name = cut.map_or(p, |i| &p[i + 1..]);
+                    if query.matches(name, name) {
+                        *found.entry((vol, p.to_string())).or_insert(0) += count;
+                    }
+                    cur = cut.map(|i| &p[..i]);
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = res {
+            eprintln!("[arkiv] folder search failed: {}", e);
+        }
+    });
+    let mut hits: Vec<(i64, FolderHit)> = found
+        .into_iter()
+        .map(|((volume_id, path), file_count)| {
+            let name = path.rsplit('/').next().unwrap_or("").to_string();
+            (query.rank(&name), FolderHit { volume_id, name, path, file_count })
+        })
+        .collect();
+    hits.sort_by(|(ra, a), (rb, b)| {
+        ra.cmp(rb).then(b.file_count.cmp(&a.file_count)).then_with(|| (a.volume_id, &a.path).cmp(&(b.volume_id, &b.path)))
+    });
+    hits.truncate(limit);
+    hits.into_iter().map(|(_, h)| h).collect()
+}
+
+/// The few best files and folders.
+pub fn quick_find(text: &str) -> QuickFind {
+    if Query::parse(text).is_empty() {
+        return QuickFind::default();
+    }
+    let page = search_some(text, &Filters::default(), "best", None, 7);
+    QuickFind { files: page.rows, total: page.total, close: page.close, folders: search_folders(text, None, 3) }
 }
 
 const PARTIAL_BLOCK: u64 = 64 * 1024;
@@ -1303,7 +1417,11 @@ pub fn open_path_with_system(path: &Path) -> Result<(), String> {
 
 /// Show a catalog file selected in the system file manager.
 pub fn reveal_file_in_explorer(file_id: i64) -> Result<(), String> {
-    let path = file_path_by_id(file_id)?;
+    reveal_path(&file_path_by_id(file_id)?)
+}
+
+/// Show a file selected in the system file manager.
+pub fn reveal_path(path: &Path) -> Result<(), String> {
     use std::process::Command;
     #[cfg(windows)]
     let res = {
@@ -1314,7 +1432,7 @@ pub fn reveal_file_in_explorer(file_id: i64) -> Result<(), String> {
             .spawn()
     };
     #[cfg(target_os = "macos")]
-    let res = Command::new("open").arg("-R").arg(&path).spawn();
+    let res = Command::new("open").arg("-R").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let res = Command::new("xdg-open")
         .arg(path.parent().unwrap_or(Path::new("/")))
@@ -1636,6 +1754,59 @@ mod tests {
         let rows = search_files("", &f, "name", None).rows;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, 2);
+    }
+
+    #[test]
+    fn search_puts_the_best_first_and_forgives_typing_mistakes() {
+        let t = tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let put = |id: i64, rel: &str| {
+            let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+            FileRow {
+                id,
+                volume_id: 1,
+                rel_path: rel.into(),
+                parent_path: parent.into(),
+                name: name.into(),
+                abs_path: format!("/v/{rel}"),
+                size: id as u64,
+                ..Default::default()
+            }
+        };
+        with_store_mut(|s| {
+            s.files.extend(vec![
+                put(1, "Holiday/a.jpg"),
+                put(2, "Docs/my holiday plan.txt"),
+                put(3, "Docs/holiday.txt"),
+                put(4, "Docs/Holiday packing.txt"),
+                put(5, "Docs/bankholidays.txt"),
+                put(6, "Docs/invoice 2024.pdf"),
+                put(7, "Holiday/Rome/b.jpg"),
+            ])
+        });
+        let ids = |p: &FilePage| p.rows.iter().map(|f| f.id).collect::<Vec<_>>();
+        let none = Filters::default();
+        let page = search_files("holiday", &none, "best", None);
+        assert_eq!((ids(&page), page.total, page.close), (vec![3, 4, 2, 5, 1, 7], 6, false));
+        assert_eq!(ids(&search_files("", &none, "best", None)), ids(&search_files("", &none, "name", None)));
+        assert_eq!(ids(&search_files("-holiday", &none, "best", None)), [6]);
+
+        let page = search_files("holliday", &none, "best", None);
+        assert!(page.close);
+        assert_eq!(page.total, 6);
+        assert_eq!(&ids(&page)[4..], [1, 7], "names before folders");
+        // Filters still count, and the next page stays with the close ones.
+        assert_eq!(search_files("holliday", &Filters { min_size: Some(7), ..none.clone() }, "best", None).total, 1);
+        assert_eq!(ids(&search_files("holliday", &none, "size:asc", Some("~2"))), [3, 4, 5, 7]);
+        let nothing = search_files("zzzzzz", &none, "best", None);
+        assert!(!nothing.close && nothing.total == 0);
+
+        let hit = |path: &str, n: u64| FolderHit { volume_id: 1, name: path.rsplit('/').next().unwrap().into(), path: path.into(), file_count: n };
+        assert_eq!(search_folders("holi", None, 5), [hit("Holiday", 2)]);
+        assert_eq!(search_folders("rome", Some(1), 5), [hit("Holiday/Rome", 1)]);
+        assert!(search_folders("rome", Some(2), 5).is_empty() && search_folders(" ", None, 5).is_empty());
+        let q = quick_find("holiday");
+        assert_eq!((q.files.len(), q.folders.len(), q.total), (6, 1, 6));
     }
 
     /// Reference: the in-memory filter + sort the SQL queries replaced.

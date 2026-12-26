@@ -368,6 +368,14 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **UI:** `FileThumb` (picture or icon in a box that never changes size; subscribes per file, so one picture arriving redraws one box), `FilePeek` (details: picture or start of the text), `QuickLook` (one per app, opened with `openLook(files, file, note)` from `src/quickLook.ts`; takes all keys while open, also over a dialog). `useSpaceToLook` adds Space to a page. Used in duplicates, the clean-up review, biggest files, trash/move/safe-delete windows, file lists, grid, details and Organize.
 - Pass `file` in `Confirm`/`ShredDialog` items to show its picture.
 
+### 2v. Search and Games
+
+- **Rules** live twice and must agree: `arkiv-core/src/find.rs` and `src/find.ts` (same cases in both tests). Words in any order, quotes, `-word`, `*`/`?` patterns, no accents. `rank`: 0 whole name, 1 start, 2 start of a word, 3 inside, 4 name and folder, 5 folder only. `near`: 1 typing mistake in 4-7 letters, 2 from 8, none in numbers.
+- **SQL** (`persist.rs`): `text_match`, `match_rank`, `near_match`; the parsed query is kept per statement. Close matches are only tried when nothing matches (page cursors start with `~`). At 320,000 files: 75-95 ms, 430 ms when one letter matches everything, about 0.3 s for a word like nothing at all, 1.1 s when every file is a close match.
+- **UI:** `Marked` marks matches. Ctrl+K (`CommandPalette`) uses `quick_find` 130 ms after typing stops; files come after commands so the chosen line doesn't change under Enter.
+- **Games** (`arkiv-core/src/games.rs`, `pages/Games.tsx`, `gamesStore.ts`): the list is JSON in the catalog's `meta` table (`games`, pictures in `game_picture_<id>`), so there is no schema change and it is encrypted with the catalog. A game follows its drive (volume id + path) and moves made by Arkiv (file id). Started with `ShellExecuteExW` on Windows (so programs that ask for administrator rights work), in the game's own folder. State is `ready`, `away` (drive not plugged in) or `missing`.
+- The order on the page is made when the page opens, so nothing jumps after a click.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

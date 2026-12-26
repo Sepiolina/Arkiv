@@ -242,14 +242,22 @@ fn register_functions(conn: &Connection) -> Result<(), ArkivError> {
         let needle = ctx.get_raw(1).as_str().unwrap_or("");
         Ok(contains_ci(hay, needle) as i64)
     })?;
-    // text_match(name, rel_path, needle_lowercase) -> 0/1: the search-box
-    // rule "name or relative path contains the text". The name is normally
-    // the last segment of the relative path, so one check covers both.
+    // What is typed in the search box, see `find`. The query (always the last
+    // argument) is taken apart once per statement, not once per row.
+    // text_match(name, rel_path, query) -> 0/1
     conn.create_scalar_function("text_match", 3, flags, |ctx| {
-        let name = ctx.get_raw(0).as_str_or_null().ok().flatten().unwrap_or("");
-        let rel = ctx.get_raw(1).as_str_or_null().ok().flatten().unwrap_or("");
-        let needle = ctx.get_raw(2).as_str().unwrap_or("");
-        Ok(text_match(name, rel, needle) as i64)
+        let q = ctx.get_or_create_aux(2, |v| v.as_str().map(crate::find::Query::parse))?;
+        Ok(q.matches(text_arg(ctx, 0), text_arg(ctx, 1)) as i64)
+    })?;
+    // match_rank(name, query) -> smaller is better
+    conn.create_scalar_function("match_rank", 2, flags, |ctx| {
+        let q = ctx.get_or_create_aux(1, |v| v.as_str().map(crate::find::Query::parse))?;
+        Ok(q.rank(text_arg(ctx, 0)))
+    })?;
+    // near_match(name, rel_path, query) -> NULL, or smaller is better
+    conn.create_scalar_function("near_match", 3, flags, |ctx| {
+        let q = ctx.get_or_create_aux(2, |v| v.as_str().map(crate::find::Query::parse))?;
+        Ok(q.near(text_arg(ctx, 0), text_arg(ctx, 1)))
     })?;
     // path_within(abs_path, parent_key) -> 0/1, same rule as walk::is_within.
     conn.create_scalar_function("path_within", 2, flags, |ctx| {
@@ -258,6 +266,10 @@ fn register_functions(conn: &Connection) -> Result<(), ArkivError> {
         Ok(crate::walk::is_within(&crate::walk::path_key(Path::new(&abs)), &parent) as i64)
     })?;
     Ok(())
+}
+
+fn text_arg<'a>(ctx: &'a rusqlite::functions::Context<'_>, i: usize) -> &'a str {
+    ctx.get_raw(i).as_str_or_null().ok().flatten().unwrap_or("")
 }
 
 /// `hay.to_lowercase().contains(needle)` (`needle` already lowercase), without
@@ -271,17 +283,6 @@ pub(crate) fn contains_ci(hay: &str, needle: &str) -> bool {
         return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
     }
     hay.to_lowercase().contains(needle)
-}
-
-/// "`name` or `rel` contains `needle`" (case-insensitive, `needle` already
-/// lowercase). When `rel` ends with `name` (always, for cataloged files), a
-/// match in the name is also a match in the path, so only the path is read.
-pub(crate) fn text_match(name: &str, rel: &str, needle: &str) -> bool {
-    if rel.ends_with(name) {
-        contains_ci(rel, needle)
-    } else {
-        contains_ci(name, needle) || contains_ci(rel, needle)
-    }
 }
 
 /// Checks a passphrase against the database on disk without disturbing the
@@ -1017,7 +1018,6 @@ mod tests {
 
     #[test]
     fn text_match_equals_name_or_path_contains() {
-        use super::text_match;
         let cases = [
             ("a.txt", "docs/a.txt", "docs"),
             ("a.txt", "docs/a.txt", "a.t"),
@@ -1028,7 +1028,7 @@ mod tests {
         ];
         for (name, rel, needle) in cases {
             let want = contains_ci(name, needle) || contains_ci(rel, needle);
-            assert_eq!(text_match(name, rel, needle), want, "{name:?} {rel:?} {needle:?}");
+            assert_eq!(crate::find::Query::parse(needle).matches(name, rel), want, "{name:?} {rel:?} {needle:?}");
         }
     }
 }

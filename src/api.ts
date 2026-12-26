@@ -1,5 +1,6 @@
 import { noteCommand } from "./catalogVersion";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { fold, isEmptyQuery, matchesQuery, nearMatch, parseQuery, rankMatch } from "./find";
 import { compileRules } from "./rules";
 import {
   buildOtpauthUri,
@@ -24,10 +25,16 @@ import {
   FilePreview,
   FileRow,
   Filters,
+  FolderHit,
+  FoundGame,
+  Game,
+  GameChange,
+  GamePicture,
   IntegrityHistoryRecord,
   IntegrityStatus,
   OrganizeOptions,
   PlanItem,
+  QuickFind,
   Report,
   Root,
   ScanProgress,
@@ -270,6 +277,23 @@ export const mergeDiscoveredFiles = (discovered: FileRow[]): number => {
   return added;
 };
 
+const storedGames = (): Game[] => {
+  try {
+    return JSON.parse(localStorage.getItem("arkiv_games") || "[]");
+  } catch {
+    return [];
+  }
+};
+const saveGames = (games: Game[]) => localStorage.setItem("arkiv_games", JSON.stringify(games));
+/** Browser preview only: a rough stand-in for `games::name_for`. */
+const programName = (path: string): string => {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const stem = (parts.pop() || "").replace(/\.[^.]+$/, "");
+  const folder = parts.pop();
+  const same = folder && fold(folder).replace(/[^a-z0-9]/g, "") === fold(stem).replace(/[^a-z0-9]/g, "");
+  return same ? folder : stem.replace(/[_-]+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+};
+
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
   try {
     return await runCommand<T>(cmd, args);
@@ -395,16 +419,17 @@ const runCommand = async <T>(cmd: string, args?: Record<string, unknown>): Promi
     }
 
     case "search": {
-      const text = ((args?.text as string) || "").toLowerCase();
+      let close = false;
+      const query = parseQuery((args?.text as string) || "");
+      const typed = !isEmptyQuery(query);
       const filters = args?.filters as Filters | undefined;
-      const allFiles = getStoredFiles();
-      let filtered = allFiles;
-      if (text) {
-        filtered = filtered.filter(
-          (f) =>
-            f.name.toLowerCase().includes(text) ||
-            f.relPath.toLowerCase().includes(text) ||
-            (f.ext && f.ext.toLowerCase().includes(text))
+      let filtered = getStoredFiles();
+      if (typed) {
+        // Like the engine: if nothing fits, take what almost does.
+        const almost = !filtered.some((f) => matchesQuery(query, f.name, f.relPath));
+        close = almost;
+        filtered = filtered.filter((f) =>
+          almost ? nearMatch(query, f.name, f.relPath) !== null : matchesQuery(query, f.name, f.relPath),
         );
       }
       if (filters?.kind) {
@@ -435,15 +460,115 @@ const runCommand = async <T>(cmd: string, args?: Record<string, unknown>): Promi
       if (filters?.untagged) {
         filtered = filtered.filter((f) => !f.tagIds || f.tagIds.length === 0);
       }
+      if (typeof filters?.modifiedAfter === "number") {
+        filtered = filtered.filter((f) => f.mtimeNs / 1e6 >= filters.modifiedAfter!);
+      }
       if (filters?.volumeId) {
         filtered = filtered.filter((f) => f.volumeId === filters.volumeId);
+      }
+      if (typed && args?.sort === "best") {
+        const score = (f: FileRow) => (close ? nearMatch(query, f.name, f.relPath)! : rankMatch(query, f.name));
+        filtered = filtered
+          .map((f) => [score(f), f] as const)
+          .sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name))
+          .map(([, f]) => f);
       }
       return {
         rows: filtered,
         cursor: null,
         total: filtered.length,
         totalBytes: filtered.reduce((sum, f) => sum + f.size, 0),
+        close: close && filtered.length > 0,
       } as unknown as T;
+    }
+
+    case "search_folders": {
+      const query = parseQuery((args?.text as string) || "");
+      if (isEmptyQuery(query)) return [] as unknown as T;
+      const found = new Map<string, FolderHit>();
+      for (const f of getStoredFiles()) {
+        if (args?.volumeId && f.volumeId !== args.volumeId) continue;
+        const parts = f.parentPath.split("/").filter(Boolean);
+        parts.forEach((name, i) => {
+          if (!matchesQuery(query, name, name)) return;
+          const path = parts.slice(0, i + 1).join("/");
+          const hit = found.get(`${f.volumeId}:${path}`) ?? { volumeId: f.volumeId, name, path, fileCount: 0 };
+          hit.fileCount++;
+          found.set(`${f.volumeId}:${path}`, hit);
+        });
+      }
+      return [...found.values()]
+        .sort((a, b) => rankMatch(query, a.name) - rankMatch(query, b.name) || b.fileCount - a.fileCount)
+        .slice(0, 12) as unknown as T;
+    }
+
+    case "quick_find": {
+      const page = await runCommand<FilePage>("search", { text: args?.text, sort: "best" });
+      const folders = await runCommand<FolderHit[]>("search_folders", { text: args?.text });
+      const typed = !isEmptyQuery(parseQuery((args?.text as string) || ""));
+      return {
+        files: typed ? page.rows.slice(0, 7) : [],
+        folders: folders.slice(0, 3),
+        total: typed ? page.total : 0,
+        close: !!page.close,
+      } as unknown as T;
+    }
+
+    // Games: the preview keeps the list, but has nothing to start.
+    case "list_games":
+      return storedGames() as unknown as T;
+
+    case "add_games": {
+      const games = storedGames();
+      const out = (args?.new as { path: string; name?: string }[]).map(({ path, name }) => {
+        const have = games.find((g) => g.path === path);
+        if (have) return have;
+        const g: Game = {
+          id: nextId(games),
+          name: name || programName(path),
+          path,
+          args: "",
+          favorite: false,
+          added: Date.now(),
+          lastPlayed: null,
+          timesPlayed: 0,
+          state: "ready",
+          drive: null,
+        };
+        games.push(g);
+        return g;
+      });
+      saveGames(games);
+      return out as unknown as T;
+    }
+
+    case "update_game":
+    case "play_game": {
+      const games = storedGames();
+      const g = games.find((x) => x.id === args?.id);
+      if (!g) throw new Error("That game is not on the list any more.");
+      if (cmd === "play_game") Object.assign(g, { lastPlayed: Date.now(), timesPlayed: g.timesPlayed + 1 });
+      else Object.assign(g, args?.change, args?.change && "path" in (args.change as object) ? { state: "ready" } : {});
+      saveGames(games);
+      return g as unknown as T;
+    }
+
+    case "remove_game":
+      saveGames(storedGames().filter((g) => g.id !== args?.id));
+      return undefined as unknown as T;
+
+    case "game_picture": {
+      const pics = JSON.parse(localStorage.getItem("arkiv_game_pictures") || "{}");
+      return (pics[String(args?.id)] ?? null) as unknown as T;
+    }
+
+    case "find_games": {
+      const have = new Set(storedGames().map((g) => g.path));
+      return getStoredFiles()
+        .filter((f) => /\.exe$/i.test(f.name) && !/unins|setup|install|crash|redist/i.test(f.name))
+        .map((f) => ({ path: f.absPath || f.relPath, name: programName(f.relPath), game: /(^|\/)games(\/|$)/i.test(f.parentPath) }))
+        .filter((f) => !have.has(f.path))
+        .sort((a, b) => Number(b.game) - Number(a.game) || fold(a.name).localeCompare(fold(b.name))) as unknown as T;
     }
 
     case "get_duplicates": {
@@ -1891,6 +2016,25 @@ export const search = (
   cursor: string | null,
   order?: "asc" | "desc"
 ) => invoke<FilePage>("search", { text, filters, sort: sortArg(sort, order), cursor });
+
+/** Folders whose own name fits, best first. */
+export const searchFolders = (text: string, volumeId: number | null = null) =>
+  invoke<FolderHit[]>("search_folders", { text, volumeId });
+/** The few best files and folders, for Ctrl+K. */
+export const quickFind = (text: string) => invoke<QuickFind>("quick_find", { text });
+
+export const listGames = () => invoke<Game[]>("list_games");
+/** Without a name, one is made from the path. */
+export const addGames = (games: { path: string; name?: string }[]) => invoke<Game[]>("add_games", { new: games });
+export const updateGame = (id: number, change: GameChange) => invoke<Game>("update_game", { id, change });
+/** Takes it off the list; the game itself stays. */
+export const removeGame = (id: number) => invoke<void>("remove_game", { id });
+export const playGame = (id: number) => invoke<Game>("play_game", { id });
+export const showGame = (id: number) => invoke<void>("show_game", { id });
+export const gamePicture = (id: number) => invoke<GamePicture | null>("game_picture", { id });
+/** null goes back to the program's own picture. */
+export const setGamePicture = (id: number, path: string | null) => invoke<void>("set_game_picture", { id, path });
+export const findGames = () => invoke<FoundGame[]>("find_games");
 
 export const searchFiles = (filters?: Partial<Filters>, text?: string) =>
   search(text || "", (filters || {}) as Filters, "name", null);

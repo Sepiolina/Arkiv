@@ -67,6 +67,21 @@ fn large_catalog_operations_stay_fast() {
     worst = worst.max(time("search 'file_99' (typing, warm cache)", &mut || {
         search_files("file_99", &Filters::default(), "name", None).rows.len()
     }));
+    worst = worst.max(time("search 'jpg 12 p4', best first", &mut || {
+        search_files("jpg 12 p4", &Filters::default(), "best", None).rows.len()
+    }));
+    worst = worst.max(time("search 'f' (everything), best first", &mut || {
+        search_files("f", &Filters::default(), "best", None).rows.len()
+    }));
+    time("search 'projetcs' (typing mistake)", &mut || {
+        let p = search_files("projetcs", &Filters::default(), "best", None);
+        assert!(p.close);
+        p.rows.len()
+    });
+    worst = worst.max(time("search 'holliday' (nothing like it)", &mut || {
+        search_files("holliday", &Filters::default(), "best", None).rows.len()
+    }));
+    worst = worst.max(time("quick find 'file_77'", &mut || quick_find("file_77").files.len()));
     worst = worst.max(time("search all, sorted by size", &mut || {
         search_files("", &Filters::default(), "size:desc", None).rows.len()
     }));

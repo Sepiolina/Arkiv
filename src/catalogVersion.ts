@@ -2,7 +2,8 @@
  * Counts changes to the catalog, so a page that stayed open in the background
  * knows whether what it shows may be out of date.
  *
- * Commands that only look are listed here. Anything else counts as a change:
+ * Commands that only look are listed here, and those for the list of games: it has
+ * nothing to do with the files. Anything else counts as a change:
  * a new command that nobody added costs one extra reload, never a stale list.
  */
 const ONLY_LOOKS = new Set([
@@ -13,6 +14,17 @@ const ONLY_LOOKS = new Set([
   "cancel_scan",
   "browse",
   "search",
+  "search_folders",
+  "quick_find",
+  "list_games",
+  "add_games",
+  "update_game",
+  "remove_game",
+  "play_game",
+  "show_game",
+  "game_picture",
+  "set_game_picture",
+  "find_games",
   "get_duplicates",
   "cancel_duplicates",
   "get_stats",

@@ -13,6 +13,7 @@ import { FileRow, SortKey, Tag } from "../types";
 import { openLook } from "../quickLook";
 import { ErrorState } from "./ErrorState";
 import { FileThumb } from "./FileThumb";
+import { Marked } from "./Marked";
 import { SkeletonTableRow, TopProgress } from "./Skeleton";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
@@ -37,7 +38,9 @@ interface FileTableProps {
   refreshing?: boolean;
   onTrashSingle?: (fileId: number) => void;
   tags?: Tag[];
-  onOpenFolder?: (path: string) => void;
+  onOpenFolder?: (path: string, file: FileRow) => void;
+  /** Searched text, marked in names and folders. */
+  query?: string;
   /** Show the Folder column (off in Browse, where every row is in the current folder). */
   showFolder?: boolean;
 }
@@ -62,6 +65,7 @@ export const FileTable: React.FC<FileTableProps> = ({
   onTrashSingle,
   tags = [],
   onOpenFolder,
+  query,
   showFolder = true,
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -303,7 +307,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                     onLook={file.hasThumb ? () => openLook(files, file) : undefined}
                   />
                   <span className="truncate min-w-[5rem] shrink font-medium text-neutral-200" title={file.name}>
-                    {file.name}
+                    <Marked text={file.name} query={query} />
                   </span>
                   {file.tagIds && file.tagIds.length > 0 && tags.length > 0 && (
                     <div className="hidden md:flex items-center gap-1 min-w-0 overflow-hidden ml-1">
@@ -359,12 +363,12 @@ export const FileTable: React.FC<FileTableProps> = ({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onOpenFolder?.(file.parentPath);
+                        onOpenFolder?.(file.parentPath, file);
                       }}
                       className="tabular-nums truncate hover:text-emerald-400 hover:underline cursor-pointer text-left"
                       title={`Jump to folder: ${file.parentPath}`}
                     >
-                      {file.parentPath}
+                      <Marked text={file.parentPath} query={query} />
                     </button>
                   ) : (
                     <span className="tabular-nums text-neutral-600">/ (root)</span>

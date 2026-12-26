@@ -2,6 +2,8 @@ pub mod archive;
 pub mod compare;
 pub mod config;
 pub mod error;
+pub mod find;
+pub mod games;
 pub mod organize;
 pub mod query;
 pub mod relocate;
@@ -43,8 +45,8 @@ pub use organize::{
 pub use query::{
     add_scanned_files_to_catalog, browse_files, calculate_stats, determine_kind, find_duplicates,
     find_duplicates_with_progress, get_catalog_files, open_file_externally, open_path_with_system,
-    preview_file, resolve_thumb_url, reveal_file_in_explorer, search_files, DupGroup, DupPage, DupProgress,
-    FilePage, FileRow, Filters, Kind, KindStat, Stats,
+    preview_file, quick_find, resolve_thumb_url, reveal_file_in_explorer, search_files, search_folders, DupGroup, DupPage, DupProgress,
+    FilePage, FileRow, Filters, FolderHit, Kind, KindStat, QuickFind, Stats,
 };
 pub use scan::{
     cancel_scan_job, finish_scan_job, scan_root_into_catalog, start_scan_job,

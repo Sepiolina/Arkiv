@@ -1,5 +1,6 @@
 export type Kind = "image" | "video" | "audio" | "pdf" | "doc" | "archive" | "code" | "other";
-export type SortKey = "name" | "size" | "modified" | "kind" | "ext";
+/** "best": what fits the searched text best comes first (search only). */
+export type SortKey = "name" | "size" | "modified" | "kind" | "ext" | "best";
 export type Page =
   | "browse"
   | "search"
@@ -11,6 +12,7 @@ export type Page =
   | "transfer"
   | "vault"
   | "history"
+  | "games"
   | "settings";
 
 export type DiffStatus = "identical" | "modified" | "only_in_a" | "only_in_b";
@@ -91,6 +93,52 @@ export interface FilePage {
   totalBytes?: number;
   /** Immediate sub-folders of the browsed folder (desktop backend). */
   folders?: FolderEntry[];
+  /** Nothing fits what was typed; these almost do (search only). */
+  close?: boolean;
+}
+
+/** A folder whose own name fits what was searched for. */
+export interface FolderHit {
+  volumeId: number;
+  name: string;
+  path: string;
+  fileCount: number;
+}
+
+export interface QuickFind {
+  files: FileRow[];
+  folders: FolderHit[];
+  total: number;
+  close: boolean;
+}
+
+export interface Game {
+  id: number;
+  name: string;
+  path: string;
+  /** Options given to the program when it starts. */
+  args: string;
+  favorite: boolean;
+  added: number;
+  lastPlayed: number | null;
+  timesPlayed: number;
+  /** "away": its drive isn't plugged in. "missing": the file isn't there any more. */
+  state: "ready" | "away" | "missing";
+  drive: string | null;
+}
+
+export type GameChange = Partial<Pick<Game, "name" | "path" | "args" | "favorite">>;
+
+export interface GamePicture {
+  url: string;
+  /** Fills the card, not the program's icon. */
+  cover: boolean;
+}
+
+export interface FoundGame {
+  path: string;
+  name: string;
+  game: boolean;
 }
 
 export interface Filters {

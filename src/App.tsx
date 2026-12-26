@@ -16,6 +16,7 @@ import { Tags } from "./pages/Tags";
 import { VaultAutoLock } from "./vaultAutoLock";
 import { CatalogGate } from "./components/CatalogGate";
 import { isTauri, lockAllSecurity, prepareUnplug } from "./api";
+import { forgetGames } from "./gamesStore";
 import { lazyWithRetry } from "./lazyWithRetry";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
@@ -30,16 +31,18 @@ const Settings = lazyWithRetry(() => import("./pages/Settings"), (m) => m.Settin
 const Vault = lazyWithRetry(() => import("./pages/Vault"), (m) => m.Vault);
 const Transfer = lazyWithRetry(() => import("./pages/Transfer"), (m) => m.Transfer);
 const Organize = lazyWithRetry(() => import("./pages/Organize"), (m) => m.Organize);
+const Games = lazyWithRetry(() => import("./pages/Games"), (m) => m.Games);
 const History = lazyWithRetry(() => import("./pages/History"), (m) => m.History);
 
 /** These start fresh each time: Settings re-reads everything, and nothing decrypted stays around. */
 const NOT_KEPT: ReadonlySet<Page> = new Set<Page>(["vault", "settings"]);
 
-/** Number keys follow the sidebar order ("o" for Organize, added later). */
+/** Number keys follow the sidebar order ("g" and "o" were added later). */
 export const PAGE_KEYS: Record<string, Page> = {
   "1": "browse",
   "2": "search",
   "3": "tags",
+  g: "games",
   o: "organize",
   "4": "cleanup",
   "5": "compare",
@@ -79,6 +82,7 @@ function MainLayout({
   // Cross-page navigation: Browse → Tags (with tags preselected) and Tags → Browse (a folder).
   const [tagsInitial, setTagsInitial] = useState<{ ids: number[]; nonce: number } | null>(null);
   const [browseJump, setBrowseJump] = useState<{ volumeId: number; path: string; nonce: number } | null>(null);
+  const [searchPreset, setSearchPreset] = useState<{ text: string; nonce: number } | null>(null);
   const [transferPreset, setTransferPreset] = useState<{ source: string; nonce: number } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -112,7 +116,7 @@ function MainLayout({
   // Prefetch lazily-loaded page chunks while idle after mount.
   useEffect(() => {
     const prefetch = () => {
-      for (const p of [CleanUp, Compare, Settings, Vault, Transfer, Organize, History]) void p.preload().catch(() => {});
+      for (const p of [CleanUp, Compare, Settings, Vault, Transfer, Organize, History, Games]) void p.preload().catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void) => number;
@@ -230,6 +234,12 @@ function MainLayout({
     setTransferPreset({ source, nonce: Date.now() });
     setPage("transfer");
   }, []);
+  const searchFor = useCallback((text: string) => {
+    setSearchPreset({ text, nonce: Date.now() });
+    setPage("search");
+  }, []);
+  // The list of games goes when the app's screens go.
+  useEffect(() => forgetGames, []);
   const goDrives = useCallback(() => setPage("drives"), []);
   const pages: Record<Page, React.ReactNode> = {
     browse: useMemo(() => <Browse jumpTo={browseJump} onShowTagsEverywhere={showTags} />, [browseJump, showTags]),
@@ -237,7 +247,8 @@ function MainLayout({
       () => <Tags initialTagIds={tagsInitial?.ids} initialNonce={tagsInitial?.nonce} onOpenFolder={openFolder} />,
       [tagsInitial, openFolder],
     ),
-    search: useMemo(() => <Search />, []),
+    search: useMemo(() => <Search preset={searchPreset} onOpenFolder={openFolder} />, [searchPreset, openFolder]),
+    games: useMemo(() => <Games />, []),
     organize: useMemo(() => <Organize onGoDrives={goDrives} />, [goDrives]),
     cleanup: useMemo(() => <CleanUp />, []),
     compare: useMemo(() => <Compare />, []),
@@ -292,6 +303,8 @@ function MainLayout({
         onToggleSidebar={toggleSidebarCollapse}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onPrepareUnplug={() => void prepareUnplug()}
+        onOpenFolder={openFolder}
+        onSearch={searchFor}
       />
 
       {/* Global Keyboard Shortcuts Modal */}
