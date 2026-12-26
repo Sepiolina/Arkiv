@@ -9,7 +9,7 @@ type View = "duplicates" | "space" | "shred";
 const VIEWS: { id: View; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "duplicates", label: "Duplicates", hint: "Same file stored more than once", icon: Copy },
   { id: "space", label: "What takes space", hint: "By type, and the biggest files", icon: PieChart },
-  { id: "shred", label: "Safe delete", hint: "Destroy files so they can't be recovered", icon: Flame },
+  { id: "shred", label: "Trash & safe delete", hint: "Empty Arkiv's trash, or destroy files so they can't be recovered", icon: Flame },
 ];
 
 const KEY = "arkiv_cleanup_view";
@@ -48,7 +48,7 @@ export const CleanUp: React.FC = () => {
       <div className="px-4 pt-3 pb-2 border-b border-neutral-800 flex flex-wrap items-end justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-base font-semibold text-neutral-100">Clean up</h1>
-          <p className="text-xs text-neutral-500">Find duplicate copies and big files. Nothing is deleted without asking, and trash can be undone.</p>
+          <p className="text-xs text-neutral-500 [@media(max-height:560px)]:hidden">Get space back. Arkiv always asks first, and you can undo it.</p>
         </div>
         <div role="tablist" aria-label="Clean up" className="flex gap-1 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800">
           {VIEWS.map((v) => {
@@ -78,7 +78,7 @@ export const CleanUp: React.FC = () => {
 
       {visited.has("duplicates") && (
         <div className={view === "duplicates" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
-          <Duplicates />
+          <Duplicates onOpenTrash={() => choose("shred")} />
         </div>
       )}
       {visited.has("space") && (

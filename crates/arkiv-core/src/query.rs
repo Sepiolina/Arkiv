@@ -12,6 +12,7 @@ use rusqlite::params_from_iter;
 
 use crate::persist::{kind_from, kind_str};
 use crate::store::{with_store, with_store_mut, Store};
+use crate::system_files::SystemFiles;
 use crate::table::{file_from_row, FILE_COLS};
 use crate::thumbs::{generate_thumbnail, is_supported_image, ThumbnailConfig};
 
@@ -117,6 +118,10 @@ pub struct DupGroup {
     pub count: u32,
     pub wasted: u64,
     pub files: Vec<FileRow>,
+    /// Those of `files` that belong to the system or a program rather than to
+    /// the person (see [`crate::system_files`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +162,9 @@ pub struct Stats {
     pub total_bytes: u64,
     pub by_kind: Vec<KindStat>,
     pub largest: Vec<FileRow>,
+    /// The largest files without those of the system and of programs.
+    #[serde(default)]
+    pub largest_own: Vec<FileRow>,
 }
 
 pub fn determine_kind(ext: &str) -> Kind {
@@ -1098,6 +1106,10 @@ pub fn find_duplicates_with_progress(
     let mut groups: Vec<DupGroup> = with_store(|s| {
         let wanted: Vec<i64> = by_hash.values().filter(|ids| ids.len() > 1).flatten().copied().collect();
         let idx: HashMap<i64, FileRow> = s.files.get_many(&wanted).into_iter().map(|f| (f.id, f)).collect();
+        if idx.is_empty() {
+            return Vec::new();
+        }
+        let system = SystemFiles::for_whole_catalog(s.files.conn()).ids_among(s.files.conn(), idx.values());
         by_hash
             .into_iter()
             .filter(|(_, ids)| ids.len() > 1)
@@ -1113,6 +1125,7 @@ pub fn find_duplicates_with_progress(
                     size,
                     count,
                     wasted: size * (count as u64).saturating_sub(1),
+                    system_ids: files.iter().map(|f| f.id).filter(|id| system.contains(id)).collect(),
                     files,
                 }
             })
@@ -1135,6 +1148,13 @@ pub fn find_duplicates_with_progress(
     );
     DupPage { groups, cursor: None, cancelled: false, duration_ms: elapsed_ms() }
 }
+
+/// How many of the largest files are listed.
+const LARGEST: usize = 50;
+/// The search for the largest files that are not system files reads this many
+/// at a time, and gives up after this many pages (a drive full of system files).
+const LARGEST_PAGE: usize = 200;
+const LARGEST_PAGES: usize = 15;
 
 pub fn calculate_stats() -> Stats {
     let online = online_volumes();
@@ -1178,17 +1198,38 @@ pub fn calculate_stats() -> Stats {
             })
             .collect();
 
-        // Uses the size index: no full sort.
-        let largest = s
-            .files
-            // `+` keeps the planner on the size index (walk largest first,
-            // stop after 50) instead of filtering by `missing` and sorting all.
-            .select("+files.missing = 0 ORDER BY files.size DESC LIMIT 50", &[])
-            .into_iter()
-            .map(|f| decorate(f, &online))
-            .collect();
+        // Uses the size index: no full sort. `+` keeps the planner on it (walk
+        // largest first, stop early) instead of filtering by `missing` and
+        // sorting all.
+        let by_size = |limit: usize, skip: usize| {
+            s.files.select(
+                "+files.missing = 0 ORDER BY files.size DESC LIMIT ?1 OFFSET ?2",
+                &[&(limit as i64), &(skip as i64)],
+            )
+        };
+        let mut largest = Vec::new();
+        let mut largest_own: Vec<FileRow> = Vec::new();
+        let mut judge = SystemFiles::on_demand();
+        for page in 0..LARGEST_PAGES {
+            let rows = by_size(LARGEST_PAGE, page * LARGEST_PAGE);
+            if page == 0 {
+                largest = rows.iter().take(LARGEST).map(|f| decorate(f.clone(), &online)).collect();
+            }
+            let last = rows.len() < LARGEST_PAGE;
+            for f in rows {
+                if largest_own.len() == LARGEST {
+                    break;
+                }
+                if !judge.is_system(conn, &f) {
+                    largest_own.push(decorate(f, &online));
+                }
+            }
+            if last || largest_own.len() == LARGEST {
+                break;
+            }
+        }
 
-        Stats { total_files, total_bytes, by_kind, largest }
+        Stats { total_files, total_bytes, by_kind, largest, largest_own }
     })
 }
 
@@ -1320,6 +1361,39 @@ mod tests {
         let ids: Vec<i64> = page.groups[0].files.iter().map(|f| f.id).collect();
         assert_eq!(ids, vec![1, 2]);
         assert_eq!(page.groups[0].wasted, 12);
+    }
+
+    #[test]
+    fn system_files_are_marked_in_duplicates_and_left_out_of_the_biggest_own_files() {
+        let t = tempfile::Builder::new().prefix("arkiv-sys").tempdir().unwrap();
+        let _g = isolated_store(t.path());
+        let d = t.path().join("files");
+        fs::create_dir_all(&d).unwrap();
+        for n in ["a.dll", "b.dll", "holiday.txt"] {
+            fs::write(d.join(n), b"same-content").unwrap();
+        }
+        with_store_mut(|s| {
+            s.drives.push(crate::volume::DriveInfo {
+                id: 1,
+                mount_path: Some(d.to_string_lossy().to_string()),
+                ..Default::default()
+            });
+            for (i, n) in ["a.dll", "b.dll", "holiday.txt"].iter().enumerate() {
+                let mut r = row(i as i64 + 1, &d.join(n), 12);
+                r.ext = n.rsplit('.').next().map(String::from);
+                r.parent_path = String::new();
+                s.files.push(r);
+            }
+        });
+        let page = find_duplicates(None);
+        assert_eq!(page.groups[0].count, 3, "nothing is dropped by the engine");
+        let stats = calculate_stats();
+        assert_eq!(stats.largest.len(), 3);
+        // The test folder of Windows runners is itself inside AppData.
+        if !d.to_string_lossy().to_lowercase().contains("appdata") {
+            assert_eq!(page.groups[0].system_ids, vec![1, 2]);
+            assert_eq!(stats.largest_own.iter().map(|f| f.id).collect::<Vec<_>>(), vec![3]);
+        }
     }
 
     #[test]

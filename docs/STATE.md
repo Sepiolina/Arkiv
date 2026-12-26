@@ -343,6 +343,13 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **App icon.** All sizes come from `public/arkiv.svg` with `npm run icons`; the `.icns` now goes up to 1024 px.
 - **Linux + NVIDIA.** `main.rs` sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when NVIDIA's own driver is loaded, unless it is already set.
 
+## 2s. Easier clean up (December 2026)
+
+- **One button.** The Duplicates tab leads with "You can free X" and **Clean up for me**: pick (`pickExtras`) → review dialog → trash. The new `best` keep rule prefers tagged, cleanly named copies outside landing folders (Downloads, Desktop, Inbox, Temp…), then the oldest. It picks **per drive**, so a backup on another drive is never called an extra, and leaves sets alone that already have a pick. Smart select, Folders, Preview, status/location/size filters and the colour bar moved behind **More options** (remembered).
+- **Leave out system and app files** (`systemFilter.ts`, on by default, shared by Duplicates and What takes space). The engine decides (`crates/arkiv-core/src/system_files.rs`): by file type (dll, sys, …; not exe/msi), by place (Windows, Program Files, AppData, `/usr`, `~/Library`, hidden folders, `node_modules`…), and by folder contents, like Organize does (an `.exe` next to 2+ DLLs, or a project file such as `package.json`; never Downloads, Desktop, a home folder or a drive's top folder). `DupGroup.system_ids` marks the copies, `Stats.largest_own` is the top 50 without them. `leaveOutSystemFiles` trims the sets in the UI, so totals, picks and rules can't touch what is hidden; a set with fewer than two own copies disappears. With the filter off they are marked, never picked automatically, and the review dialog warns.
+- **Honest about space.** Trashed files still take space on their drive, so after a clean up the page says so and links to the trash (tab renamed *Trash & safe delete*, trash first).
+- **What takes space**: one sentence, one bar, type chips and a list with *Move to the trash…* per file (asks first).
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

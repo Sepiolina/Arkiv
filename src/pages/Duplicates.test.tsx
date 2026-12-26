@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { saveStoredFiles } from "../api";
@@ -42,8 +42,14 @@ const makeFile = (overrides: Partial<FileRow> & { id: number; name: string; size
 
 const wrap = (ui: React.ReactNode) => render(<ToastProvider>{ui}</ToastProvider>);
 
+/** Tools for people who want control are one click away. */
+const openOptions = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole("button", { name: /More options/i }));
+
 describe("Duplicates page", () => {
   beforeEach(() => {
+    localStorage.removeItem("arkiv_dup_more_options");
+    localStorage.removeItem("arkiv_leave_out_system_files");
     saveStoredFiles([
       makeFile({
         id: 1,
@@ -84,20 +90,20 @@ describe("Duplicates page", () => {
     const user = userEvent.setup();
     wrap(<Duplicates />);
 
-    expect(await screen.findByText("3 KB recoverable")).toBeInTheDocument();
-    expect(screen.getByText("photo.jpg")).toBeInTheDocument();
-    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(await screen.findByText("You can free 3 KB")).toBeInTheDocument();
+    expect(screen.getAllByText("photo.jpg").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("report.pdf").length).toBeGreaterThan(0);
 
     // Kind pill filter
     await user.click(screen.getByRole("button", { name: "PDFs (1)" }));
     expect(screen.queryByText("photo.jpg")).not.toBeInTheDocument();
-    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(screen.getAllByText("report.pdf").length).toBeGreaterThan(0);
 
     // Reset via All pill, then search
     await user.click(screen.getByRole("button", { name: "All (2)" }));
-    const search = screen.getByPlaceholderText(/Filter by name/i);
+    const search = screen.getByPlaceholderText(/Find by name/i);
     await user.type(search, "Downloads");
-    expect(screen.getByText("photo.jpg")).toBeInTheDocument();
+    expect(screen.getAllByText("photo.jpg").length).toBeGreaterThan(0);
     expect(screen.queryByText("report.pdf")).not.toBeInTheDocument();
   });
 
@@ -105,7 +111,9 @@ describe("Duplicates page", () => {
     const user = userEvent.setup();
     wrap(<Duplicates />);
 
-    await screen.findByText("3 KB recoverable");
+    await screen.findByText("You can free 3 KB");
+
+    await openOptions(user);
 
     // Smart select -> Keep oldest selects photo-copy.jpg (id 2) and report-final.pdf (id 4)
     await user.click(screen.getByRole("button", { name: /Smart select/i }));
@@ -137,7 +145,7 @@ describe("Duplicates page", () => {
     const user = userEvent.setup();
     wrap(<Duplicates />);
 
-    await screen.findByText("3 KB recoverable");
+    await screen.findByText("You can free 3 KB");
 
     await user.click(
       screen.getByRole("button", { name: /Keep only photo-copy\.jpg in \/Downloads/i })
@@ -149,13 +157,13 @@ describe("Duplicates page", () => {
     await user.click(within(bar).getByRole("button", { name: /Move to safe trash/i }));
 
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText(/Selected Files \(1\)/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Move 1 extra copy to the trash/i)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: /Move to trash/i }));
 
     // Photo duplicate group is optimistically removed, only PDF group remains
-    expect(await screen.findByText("1 KB recoverable")).toBeInTheDocument();
+    expect(await screen.findByText("You can free 1 KB")).toBeInTheDocument();
     expect(screen.queryByText("photo.jpg")).not.toBeInTheDocument();
-    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(screen.getAllByText("report.pdf").length).toBeGreaterThan(0);
     expect(await screen.findByRole("button", { name: /Undo/i })).toBeInTheDocument();
   });
 
@@ -164,7 +172,9 @@ describe("Duplicates page", () => {
     const user = userEvent.setup();
     wrap(<Duplicates />);
 
-    await screen.findByText("3 KB recoverable");
+    await screen.findByText("You can free 3 KB");
+
+    await openOptions(user);
 
     // Open Folders & drives cleanup panel
     await user.click(screen.getByRole("button", { name: /^Folders$/i }));
@@ -187,9 +197,63 @@ describe("Duplicates page", () => {
 
     // Ignore the active set ("Keep all") -> hides it from active list and creates Ignored (1) filter
     await user.click(within(inspector).getByRole("button", { name: /Keep all/i }));
-    expect(await screen.findByText("1 KB recoverable")).toBeInTheDocument();
+    expect(await screen.findByText("You can free 1 KB")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ignored (1)" })).toBeInTheDocument();
 
     localStorage.removeItem("arkiv_dup_ignored_hashes");
+  });
+
+  it("cleans up in two clicks, keeps the best copies and says how to get the space back", async () => {
+    const user = userEvent.setup();
+    const onOpenTrash = vi.fn();
+    wrap(<Duplicates onOpenTrash={onOpenTrash} />);
+
+    await screen.findByText("You can free 3 KB");
+    expect(screen.queryByRole("button", { name: /Smart select/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Clean up for me/i }));
+
+    // Nothing has happened yet: the choice is shown first.
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Move 2 extra copies to the trash/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("photo-copy.jpg")).toBeInTheDocument();
+    expect(within(dialog).queryByText("photo.jpg")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Move to trash/i }));
+
+    expect(await screen.findByText(/2 copies are in Arkiv's trash/i)).toBeInTheDocument();
+    expect(screen.getByText("All clean")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Go to the trash/i }));
+    expect(onOpenTrash).toHaveBeenCalled();
+  });
+
+  it("leaves out system files unless asked, and never picks them by itself", async () => {
+    saveStoredFiles([
+      makeFile({ id: 1, name: "photo.jpg", parentPath: "Pictures", size: 2048, kind: "image" }),
+      makeFile({ id: 2, name: "photo (1).jpg", parentPath: "Pictures", size: 2048, kind: "image" }),
+      makeFile({ id: 3, name: "core.dll", parentPath: "Games/A", size: 4096, kind: "other" }),
+      makeFile({ id: 4, name: "core.dll", parentPath: "Games/B", size: 4096, kind: "other" }),
+    ]);
+    const user = userEvent.setup();
+    wrap(<Duplicates />);
+
+    await screen.findByText("You can free 2 KB");
+    expect(screen.queryByText("core.dll")).not.toBeInTheDocument();
+    expect(screen.getByText("1 copy left out")).toBeInTheDocument();
+
+    const filter = screen.getByRole("switch", { name: /Leave out system and app files/i });
+    expect(filter).toBeChecked();
+    await user.click(filter);
+    expect(screen.getAllByText("core.dll").length).toBeGreaterThan(0);
+    expect(screen.getByText("You can free 2 KB")).toBeInTheDocument();
+
+    // Picked by hand: allowed, with a warning before anything happens.
+    await user.click(screen.getByRole("checkbox", { name: /Select core\.dll in \/Games\/A/i }));
+    const bar = screen.getByRole("region", { name: "Selected duplicates" });
+    await user.click(within(bar).getByRole("button", { name: /Move to safe trash/i }));
+    expect(screen.getByText(/1 file belongs to the system or to an app/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Leaving them out again also drops them from the selection.
+    await user.click(filter);
+    expect(screen.queryByRole("region", { name: "Selected duplicates" })).not.toBeInTheDocument();
   });
 });

@@ -104,6 +104,8 @@ export interface DupGroup {
   count: number;
   wasted: number;        // size * (count - 1)
   files: FileRow[];
+  /** Those of `files` that belong to the system or a program, not to the person. */
+  systemIds?: number[];
 }
 
 export interface DupProgress {
@@ -128,6 +130,8 @@ export interface Stats {
   totalBytes: number;
   byKind: KindStat[];
   largest: FileRow[];    // top 50
+  /** Top 50 without system and app files. */
+  largestOwn?: FileRow[];
 }
 
 export interface Root { id: number; volumeId: number; relPath: string; alias: string | null; mounted: boolean; }
