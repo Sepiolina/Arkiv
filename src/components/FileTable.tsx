@@ -8,9 +8,11 @@ import {
 } from "lucide-react";
 import { openFile, revealFile } from "../api";
 import { startFileDrag } from "../dnd";
-import { formatBytes, formatDate, getKindIcon } from "../format";
+import { formatBytes, formatDate } from "../format";
 import { FileRow, SortKey, Tag } from "../types";
+import { openLook } from "../quickLook";
 import { ErrorState } from "./ErrorState";
+import { FileThumb } from "./FileThumb";
 import { SkeletonTableRow, TopProgress } from "./Skeleton";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
@@ -175,7 +177,7 @@ export const FileTable: React.FC<FileTableProps> = ({
       {/* Virtual Table Body */}
       <div
         ref={parentRef}
-        className={`flex-1 overflow-auto divide-y divide-neutral-900/60 font-mono text-xs transition-opacity ${
+        className={`tabular-nums flex-1 overflow-auto divide-y divide-neutral-900/60 text-xs transition-opacity ${
           refreshing ? "opacity-60 pointer-events-none" : ""
         }`}
       >
@@ -234,7 +236,6 @@ export const FileTable: React.FC<FileTableProps> = ({
               );
             }
 
-            const Icon = getKindIcon(file.kind);
             const isSelected = selectedIds.has(file.id);
 
             return (
@@ -295,7 +296,12 @@ export const FileTable: React.FC<FileTableProps> = ({
 
                 {/* File Icon & Name */}
                 <div className="flex-1 flex items-center gap-2 px-2 min-w-0 overflow-hidden font-sans">
-                  <Icon className="w-4 h-4 shrink-0 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
+                  <FileThumb
+                    file={file}
+                    className="w-7 h-7 rounded"
+                    iconClassName="w-4 h-4 text-neutral-400 group-hover:text-emerald-400 transition-colors"
+                    onLook={file.hasThumb ? () => openLook(files, file) : undefined}
+                  />
                   <span className="truncate min-w-[5rem] shrink font-medium text-neutral-200" title={file.name}>
                     {file.name}
                   </span>
@@ -307,7 +313,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                         return (
                           <span
                             key={tid}
-                            className="flex items-center gap-1 min-w-[1.75rem] max-w-[110px] pl-1.5 pr-2 py-px rounded-full border border-neutral-700/80 bg-neutral-900 text-[10px] text-neutral-300"
+                            className="flex items-center gap-1 min-w-[1.75rem] max-w-[110px] pl-1.5 pr-2 py-px rounded-full border border-neutral-700/80 bg-neutral-900 text-[11px] text-neutral-300"
                             title={`${t.category ? `${t.category} / ` : ""}${t.name}`}
                           >
                             <span
@@ -320,7 +326,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                       })}
                       {file.tagIds.length > 2 && (
                         <span
-                          className="shrink-0 text-[10px] text-neutral-500 font-mono"
+                          className="tabular-nums shrink-0 text-[11px] text-neutral-500"
                           title={file.tagIds
                             .slice(2)
                             .map((tid) => tagById.get(tid)?.name)
@@ -333,12 +339,12 @@ export const FileTable: React.FC<FileTableProps> = ({
                     </div>
                   )}
                   {file.offline && (
-                    <span className="text-[11px] text-neutral-500 italic">
+                    <span className="text-[12px] text-neutral-500 italic">
                       (offline)
                     </span>
                   )}
                   {file.missing && (
-                    <span className="text-[11px] text-red-400 font-medium">
+                    <span className="text-[12px] text-red-400 font-medium">
                       (missing)
                     </span>
                   )}
@@ -347,7 +353,7 @@ export const FileTable: React.FC<FileTableProps> = ({
                 {showFolder && (
                 <>
                 {/* Parent Folder */}
-                <div className="w-44 @6xl:w-56 shrink-0 hidden @3xl:flex items-center px-2 text-neutral-500 truncate text-[11px]">
+                <div className="w-44 @6xl:w-56 shrink-0 hidden @3xl:flex items-center px-2 text-neutral-500 truncate text-[12px]">
                   {file.parentPath ? (
                     <button
                       type="button"
@@ -355,30 +361,30 @@ export const FileTable: React.FC<FileTableProps> = ({
                         e.stopPropagation();
                         onOpenFolder?.(file.parentPath);
                       }}
-                      className="truncate hover:text-emerald-400 hover:underline cursor-pointer text-left font-mono"
+                      className="tabular-nums truncate hover:text-emerald-400 hover:underline cursor-pointer text-left"
                       title={`Jump to folder: ${file.parentPath}`}
                     >
                       {file.parentPath}
                     </button>
                   ) : (
-                    <span className="text-neutral-600 font-mono">/ (root)</span>
+                    <span className="tabular-nums text-neutral-600">/ (root)</span>
                   )}
                 </div>
 
                 </>
                 )}
                 {/* Kind */}
-                <div className="w-20 shrink-0 hidden @5xl:flex items-center px-2 text-neutral-400 uppercase text-[10px] tracking-wider">
+                <div className="w-20 shrink-0 hidden @5xl:flex items-center px-2 text-neutral-400 uppercase text-[11px] tracking-wider">
                   {file.kind || "other"}
                 </div>
 
                 {/* Size */}
-                <div className="w-24 shrink-0 flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px] whitespace-nowrap">
+                <div className="w-24 shrink-0 flex items-center justify-end px-2 text-neutral-400 tabular-nums text-[12px] whitespace-nowrap">
                   {formatBytes(file.size)}
                 </div>
 
                 {/* Modified */}
-                <div className="w-40 shrink-0 hidden @xl:flex items-center justify-end px-2 text-neutral-400 font-mono tabular-nums text-[11px] whitespace-nowrap">
+                <div className="w-40 shrink-0 hidden @xl:flex items-center justify-end px-2 text-neutral-400 tabular-nums text-[12px] whitespace-nowrap">
                   {formatDate(file.mtimeNs)}
                 </div>
 

@@ -14,7 +14,6 @@ use crate::persist::{kind_from, kind_str};
 use crate::store::{with_store, with_store_mut, Store};
 use crate::system_files::SystemFiles;
 use crate::table::{file_from_row, FILE_COLS};
-use crate::thumbs::{generate_thumbnail, is_supported_image, ThumbnailConfig};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -237,7 +236,7 @@ fn online_volumes() -> HashMap<i64, bool> {
 
 fn decorate(mut f: FileRow, online: &HashMap<i64, bool>) -> FileRow {
     f.offline = !online.get(&f.volume_id).copied().unwrap_or(false);
-    f.has_thumb = is_supported_image(Path::new(&f.name));
+    f.has_thumb = crate::preview::may_have_thumb(&f.name);
     f
 }
 
@@ -1246,36 +1245,43 @@ fn file_path_by_id(file_id: i64) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Returns a `data:` URL with a cached JPEG thumbnail, or None for non-images.
+/// A small picture of a catalog file as a `data:` URL, or None when there is none.
 pub fn resolve_thumb_url(file_id: i64) -> Option<String> {
-    let path = file_path_by_id(file_id).ok()?;
-    if !is_supported_image(&path) {
-        return None;
+    let (file, private) = with_store(|s| (s.files.get(file_id), s.files.db().encrypted()));
+    let file = file?;
+    let dir = crate::preview::cache_dir();
+    static TIDIED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+    let mut tidied = TIDIED.lock().unwrap_or_else(|e| e.into_inner());
+    if *tidied != Some(private) {
+        *tidied = Some(private);
+        let dir = dir.clone();
+        std::thread::spawn(move || drop_kept_thumbs(&dir, private));
     }
-    let meta = fs::metadata(&path).ok()?;
-    if meta.len() > 200 * 1024 * 1024 {
-        return None;
+    drop(tidied);
+    // With a password on the catalog, no pictures of its files are left on the disk.
+    let cache = (!private).then_some(dir.as_path());
+    crate::preview::thumb_url(Path::new(&file.abs_path), cache, Some((file.size, file.mtime_ns)))
+}
+
+/// A large look at a catalog file.
+pub fn preview_file(file_id: i64) -> Result<crate::preview::FilePreview, String> {
+    Ok(crate::preview::preview(&file_path_by_id(file_id)?))
+}
+
+/// Remove kept pictures that are never used again: those made by earlier versions,
+/// or all of them. Only touches names Arkiv gives them ("<32 hex>_256px.jpg").
+fn drop_kept_thumbs(dir: &Path, all: bool) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let ours = name.to_str().and_then(|n| n.split_once('_')).is_some_and(|(key, rest)| {
+            key.len() == 32
+                && key.bytes().all(|b| b.is_ascii_hexdigit())
+                && (rest == "256px.jpg" || (all && rest.starts_with("v2_")))
+        });
+        if ours {
+            let _ = fs::remove_file(e.path());
+        }
     }
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let key = blake3::hash(format!("{}|{}|{}", path.display(), meta.len(), mtime).as_bytes())
-        .to_hex()
-        .to_string();
-    let config = ThumbnailConfig {
-        output_dir: crate::config::determine_data_dir().join("thumbs"),
-        max_dimension: 256,
-    };
-    let thumb = generate_thumbnail(&path, &key[..32], &config).ok()?;
-    let bytes = fs::read(&thumb.path).ok()?;
-    use base64::Engine;
-    Some(format!(
-        "data:image/jpeg;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
 }
 
 /// Open a catalog file with the system's default application.
@@ -1319,6 +1325,27 @@ pub fn reveal_file_in_explorer(file_id: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_pictures_are_cleared_without_touching_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let k = "0123456789abcdef0123456789abcdef";
+        let put = |n: &str| fs::write(dir.path().join(n), "x").unwrap();
+        let left = || {
+            let mut v: Vec<String> =
+                fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        put(&format!("{k}_256px.jpg"));
+        put(&format!("{k}_v2_320px.jpg"));
+        put("my_256px.jpg");
+        drop_kept_thumbs(dir.path(), false);
+        assert_eq!(left(), [format!("{k}_v2_320px.jpg"), "my_256px.jpg".into()]);
+        drop_kept_thumbs(dir.path(), true);
+        assert_eq!(left(), ["my_256px.jpg"]);
+    }
+
     use crate::store::test_support::isolated_store;
     use tempfile::tempdir;
 

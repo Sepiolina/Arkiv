@@ -85,7 +85,7 @@
 - **UI:** `LockScreen` + `CatalogGate` (app only mounts when readable), `CatalogSecurityPanel` in Settings › Storage.
 - **Measured at 300,000 files (release, 1 vCPU):** file 102 MB → 58 MB; cold start ~480 ms plain / ~630 ms encrypted (JSON: ~400 ms); save after a 1-file change ~90 ms plain / ~120 ms encrypted (JSON rewrote everything: ~320 ms), dominated by fingerprinting all rows rather than disk I/O; encrypting an existing 300k catalog takes ~1.2 s. Run `ARKIV_PERF_ENCRYPT=1 cargo test --release -p arkiv-core --test perf -- --ignored --nocapture`.
 - **Still in memory / still linear:** the full catalog is loaded into RAM and queries scan it; change detection is O(rows) per save. *(Change detection fixed in §2f.)* Next steps if catalogs reach millions of files: dirty-row tracking at the mutation sites (removes the O(n) save cost) and SQL-side queries for browse/search/duplicates (removes the RAM and scan cost). See `docs/storage-proposal.md`.
-- **Build:** needs a C compiler and Perl (OpenSSL is compiled from source). Not covered by encryption: thumbnails, `arkiv_config.json`, the files themselves.
+- **Build:** needs a C compiler and Perl (OpenSSL is compiled from source). Not covered by encryption: `arkiv_config.json`, the files themselves. (Thumbnails: see 2u.)
 
 ## 2f. Catalog phase 2, step 1: change tracking at the mutation sites (November 2026)
 
@@ -349,6 +349,24 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **Leave out system and app files** (`systemFilter.ts`, on by default, shared by Duplicates and What takes space). The engine decides (`crates/arkiv-core/src/system_files.rs`): by file type (dll, sys, …; not exe/msi), by place (Windows, Program Files, AppData, `/usr`, `~/Library`, hidden folders, `node_modules`…), and by folder contents, like Organize does (an `.exe` next to 2+ DLLs, or a project file such as `package.json`; never Downloads, Desktop, a home folder or a drive's top folder). `DupGroup.system_ids` marks the copies, `Stats.largest_own` is the top 50 without them. `leaveOutSystemFiles` trims the sets in the UI, so totals, picks and rules can't touch what is hidden; a set with fewer than two own copies disappears. With the filter off they are marked, never picked automatically, and the review dialog warns.
 - **Honest about space.** Trashed files still take space on their drive, so after a clean up the page says so and links to the trash (tab renamed *Trash & safe delete*, trash first).
 - **What takes space**: one sentence, one bar, type chips and a list with *Move to the trash…* per file (asks first).
+
+### 2t. Smooth screens
+- **Pages stay open** (`components/KeepAlive.tsx`): once visited, a page is hidden (`visibility` + `content-visibility`, `inert`), not closed, so scroll, filters and choices survive and switching draws nothing new. Not Secure folders and Settings (`NOT_KEPT` in `App.tsx`): nothing decrypted stays around. Clean up's tabs use the same component.
+- **Never stale:** `catalogVersion.ts` counts every backend command that isn't on its "only looks" list. `useCatalogChanged(reload)` runs at once on the page in view; a page in the background reloads once when the user returns, and only if the count moved. New read-only commands should be added to that list. `usePageShown` is for things outside the catalog (drives plugged in).
+- **Keys:** a page's window-level key handler must check `usePageActive()`. While a dialog is open, the app's own keys do nothing.
+- **Movement** lives in `index.css` ("Movement"): opacity and transform only, 110–180 ms, off with "reduce motion". Dialogs use `Overlay`, which also fades out (a lifeless copy; the real dialog is gone at once). No `backdrop-blur` and no `transition-all`: both stutter on slow graphics.
+- **Loading placeholders** appear only after 180 ms (`.late`). Lazy pages are preloaded and then draw without a placeholder (`lazyWithRetry(...).preload`).
+- **Theme** changes in one step with a cross-fade where the viewer can (`switchColors`); set before the first draw.
+- **Window** starts hidden and shows when the page has loaded (`show_main_window`, or after 4 s regardless).
+- **Display:** `text-xs` is 13px, nothing under 11px except the unread badge; typewriter font only for codes, keys and text fields that hold paths; page columns are `max-w-5xl mx-auto p-5` so titles line up.
+
+### 2u. Previews where you decide
+
+- **Engine** (`arkiv-core/src/preview.rs`): `thumb_url` (320 px, kept in `thumbs/`) and `preview` (large look: the file itself up to 6 MB, else 1600 px; text files: first 24 KB). `image` 0.25: EXIF orientation is applied, format is guessed from content, clear parts are put on white; TIFF and ICO added. Other kinds go through the system: `IShellItemImageFactory` on Windows (own STA thread, 8 s limit, thumbnail only), `qlmanage` on macOS, `ffmpegthumbnailer`/`ffmpeg`/`pdftoppm`/`heif-thumbnailer` on Linux. Never an error: no picture means an icon. Cloud-only files (Windows recall attributes) are not read.
+- `FileRow.has_thumb` now means "worth asking" (`may_have_thumb`, by name).
+- **Kept pictures:** file name is a hash of path, size and time (`<32 hex>_v2_320px.jpg`), written in one step. Found by the catalog's size and time when the drive is away. Removed when the file is trashed, overwritten and removed when it is shredded, and none are kept while the catalog is encrypted (existing ones are removed on the next request). Old `_256px.jpg` files are cleaned up.
+- **UI:** `FileThumb` (picture or icon in a box that never changes size; subscribes per file, so one picture arriving redraws one box), `FilePeek` (details: picture or start of the text), `QuickLook` (one per app, opened with `openLook(files, file, note)` from `src/quickLook.ts`; takes all keys while open, also over a dialog). `useSpaceToLook` adds Space to a page. Used in duplicates, the clean-up review, biggest files, trash/move/safe-delete windows, file lists, grid, details and Organize.
+- Pass `file` in `Confirm`/`ShredDialog` items to show its picture.
 
 ## 3. Upcoming Roadmap
 

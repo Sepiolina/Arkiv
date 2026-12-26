@@ -28,11 +28,12 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { FileThumb } from "../components/FileThumb";
 import { GroupPicture, PICTURE, groupPicture, nextPicture } from "../components/GroupPicture";
 import { Toggle } from "../components/Toggle";
 import { errorMessage, getConfig, isTauri, listTags, openDirectory, pickFolder, planTidy, setConfig, tidyPlaces, tidyRecover } from "../api";
 import { formatBytes } from "../format";
-import { useToast } from "../toast";
+import { useCatalogChanged, useToast } from "../toast";
 import { forgetTidy, startTidy, stopTidy, undoLastTidy, useTidy } from "../tidyStore";
 import type { Kind, StayReason, Tag, TidyGroup, TidyGroupPreview, TidyHow, TidyPlace, TidyPlan, TidyRequest } from "../types";
 
@@ -115,7 +116,7 @@ const splitList = (s: string) =>
 
 const card = "rounded-xl border border-neutral-800 bg-neutral-900/60";
 const chip = (on: boolean) =>
-  `px-2.5 py-1 rounded-full border text-[11px] transition-colors ${
+  `px-2.5 py-1 rounded-full border text-[12px] transition-colors ${
     on ? "border-emerald-500/70 bg-emerald-500/15 text-emerald-300" : "border-neutral-700 text-neutral-400 hover:text-neutral-200 hover:border-neutral-600"
   }`;
 
@@ -131,9 +132,24 @@ const StepTitle: React.FC<{ n: number; title: string; hint?: string }> = ({ n, t
   </div>
 );
 
+/** Files worth showing a small picture of. */
+const pictureKind = (name: string): Kind | null =>
+  /\.(jpe?g|jfif|png|gif|webp|bmp|tiff?|heic|heif|avif|svg)$/i.test(name)
+    ? "image"
+    : /\.(mp4|mov|mkv|avi|webm|m4v|wmv)$/i.test(name)
+    ? "video"
+    : /\.pdf$/i.test(name)
+    ? "pdf"
+    : null;
+
 const GroupCard: React.FC<{ g: TidyGroupPreview }> = ({ g }) => {
   const look = GROUP_LOOK[g.key] || GROUP_LOOK.group;
   const Icon = look.icon;
+  // The first names and ids belong together.
+  const pictures = g.sampleIds.flatMap((id, i) => {
+    const kind = pictureKind(g.samples[i] ?? "");
+    return kind ? [{ id, name: g.samples[i], kind, hasThumb: true, offline: false }] : [];
+  });
   return (
     <div className={`${card} p-3 flex gap-3 min-w-0`} data-testid="tidy-group">
       <div
@@ -147,13 +163,20 @@ const GroupCard: React.FC<{ g: TidyGroupPreview }> = ({ g }) => {
           <span className="text-sm font-semibold text-neutral-100 truncate">{g.name}</span>
           <span className="text-xs text-neutral-300 shrink-0 tabular-nums">{g.files.toLocaleString()}</span>
         </div>
-        <div className="text-[11px] text-neutral-500 truncate" title={g.samples.join(", ")}>
+        <div className="text-[12px] text-neutral-500 truncate" title={g.samples.join(", ")}>
           {g.samples.slice(0, 3).join(", ")}
           {g.files > 3 ? "…" : ""}
         </div>
-        <div className="text-[10px] text-neutral-600 font-mono truncate" title={g.folder}>
+        <div className="tabular-nums text-[11px] text-neutral-600 truncate" title={g.folder}>
           {g.folder} · {formatBytes(g.bytes)}
         </div>
+        {pictures.length > 0 && (
+          <div className="mt-2 flex gap-1.5" aria-hidden="true">
+            {pictures.map((p) => (
+              <FileThumb key={p.id} file={p} className="w-11 h-11 rounded-md" iconClassName="w-5 h-5 text-neutral-500" />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -193,6 +216,8 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const planSeq = useRef(0);
+  // Files, drives or tags changed: look again, with the same choices.
+  useCatalogChanged(() => setRefresh((n) => n + 1));
 
   // Load drives, tags and saved groups; repair a tidy a crash cut off.
   useEffect(() => {
@@ -298,7 +323,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
         });
     }, 250);
     return () => clearTimeout(t);
-  }, [request, groupsLoaded, usedGroups, tidy.running, tidy.result]);
+  }, [request, groupsLoaded, usedGroups, tidy.running, tidy.result, refresh]);
 
   const chooseFolder = async () => {
     const p = await pickFolder("Pick a folder to tidy");
@@ -360,11 +385,11 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
             aria-valuenow={pct}
             aria-label="Sorting progress"
           >
-            <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${pct}%` }} />
+            <div className="h-full bg-emerald-500 transition-[width] duration-300" style={{ width: `${pct}%` }} />
           </div>
-          <div className="text-[11px] text-neutral-500 truncate h-4">{p?.current}</div>
+          <div className="text-[12px] text-neutral-500 truncate h-4">{p?.current}</div>
           <div className="flex items-center justify-between gap-3">
-            <p className="text-[11px] text-neutral-500">You can use the rest of Arkiv meanwhile. If you stop, what is sorted stays sorted, and Undo puts it back.</p>
+            <p className="text-[12px] text-neutral-500">You can use the rest of Arkiv meanwhile. If you stop, what is sorted stays sorted, and Undo puts it back.</p>
             <button
               type="button"
               onClick={() => void stopTidy()}
@@ -420,7 +445,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     ? `${plural(report.moved, "file")} sorted. The rest stayed where they were.`
                     : `${isAre(report.moved, "file", "is", "are")} now in ${plural(folders, "folder")} inside “${baseName(report.dest)}”.`}
                 </div>
-                <ul className="mt-1 text-[11px] text-neutral-500 space-y-0.5">
+                <ul className="mt-1 text-[12px] text-neutral-500 space-y-0.5">
                   {report.renamed > 0 && <li>{plural(report.renamed, "file")} got a number, like “photo (2).jpg”, because the name was taken. Nothing was overwritten.</li>}
                   {report.removedFolders > 0 && <li>{plural(report.removedFolders, "empty folder")} tidied away.</li>}
                   {report.skipped > 0 && <li>{isAre(report.skipped, "file", "was", "were")} gone or changed since you looked, so left alone.</li>}
@@ -469,12 +494,12 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
             </button>
           </div>
           {!undone && report.moved > 0 && (
-            <p className="text-[11px] text-neutral-500">Changed your mind later? It's in History, where Undo works too.</p>
+            <p className="text-[12px] text-neutral-500">Changed your mind later? It's in History, where Undo works too.</p>
           )}
           {report.messages.length > 1 && (
-            <details className="text-[11px] text-neutral-500">
+            <details className="text-[12px] text-neutral-500">
               <summary className="cursor-pointer">Details</summary>
-              <ul className="mt-1 space-y-0.5 font-mono">
+              <ul className="tabular-nums mt-1 space-y-0.5">
                 {report.messages.map((m, i) => (
                   <li key={i} className="break-all">
                     {m}
@@ -549,10 +574,10 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     <HardDrive className={`w-7 h-7 shrink-0 ${on ? "text-emerald-400" : "text-neutral-500"}`} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-neutral-100 truncate">{p.name}</span>
-                      <span className="block text-[11px] text-neutral-400">
+                      <span className="block text-[12px] text-neutral-400">
                         {p.available ? `${plural(p.files, "file")} · ${formatBytes(p.bytes)}` : "Not plugged in"}
                       </span>
-                      <span className="block text-[10px] text-neutral-600 font-mono truncate" title={p.path}>
+                      <span className="tabular-nums block text-[11px] text-neutral-600 truncate" title={p.path}>
                         {p.path}
                       </span>
                     </span>
@@ -561,7 +586,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                 );
               })}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+            <div className="flex items-center gap-2 text-[12px] text-neutral-500">
               {inside ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-neutral-800 text-neutral-200">
                   <FolderOpen className="w-3.5 h-3.5" /> Only “{baseName(inside)}”
@@ -606,7 +631,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     <h.icon className="w-5 h-5" />
                   </span>
                   <span className="block mt-2 text-sm font-semibold text-neutral-100">{h.title}</span>
-                  <span className="block text-[11px] text-neutral-400">{noTags ? "Make some tags first" : h.text}</span>
+                  <span className="block text-[12px] text-neutral-400">{noTags ? "Make some tags first" : h.text}</span>
                 </button>
               );
             })}
@@ -646,7 +671,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                   );
                 })}
               </div>
-              {tagIds.length > 1 && <p className="text-[11px] text-neutral-500">A file with two of these tags goes to the one you picked first.</p>}
+              {tagIds.length > 1 && <p className="text-[12px] text-neutral-500">A file with two of these tags goes to the one you picked first.</p>}
               <Toggle on={everythingElse} onChange={setEverythingElse} label="Put files without these tags in “Everything else”" />
             </div>
           )}
@@ -692,15 +717,15 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     ))}
                   </div>
                   {plan.groups.length > 9 && (
-                    <button type="button" onClick={() => setShowAllGroups((v) => !v)} className="text-[11px] text-neutral-400 underline underline-offset-2 hover:text-neutral-200">
+                    <button type="button" onClick={() => setShowAllGroups((v) => !v)} className="text-[12px] text-neutral-400 underline underline-offset-2 hover:text-neutral-200">
                       {showAllGroups ? "Show fewer" : `Show all ${plan.groups.length} folders`}
                     </button>
                   )}
                   {plan.examples.length > 0 && (
-                    <div className="text-[11px] text-neutral-500 space-y-0.5">
+                    <div className="text-[12px] text-neutral-500 space-y-0.5">
                       <div>For example:</div>
                       {plan.examples.slice(0, 2).map((e) => (
-                        <div key={e.from} className="flex items-center gap-1.5 font-mono min-w-0">
+                        <div key={e.from} className="tabular-nums flex items-center gap-1.5 min-w-0">
                           <span className="truncate" title={e.from}>
                             {e.from}
                           </span>
@@ -713,7 +738,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                     </div>
                   )}
                   {plan.renamed > 0 && (
-                    <p className="text-[11px] text-neutral-500">
+                    <p className="text-[12px] text-neutral-500">
                       {isAre(plan.renamed, "file", "shares", "share")} a name with another file, so {plan.renamed === 1 ? "it gets" : "they get"} a number, like “photo (2).jpg”. Nothing is overwritten.
                     </p>
                   )}
@@ -727,7 +752,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                   </summary>
                   <ul className="mt-2 space-y-1.5">
                     {plan.staying.map((s) => (
-                      <li key={s.reason} className="text-[11px]">
+                      <li key={s.reason} className="text-[12px]">
                         <span className="text-neutral-200">
                           {STAY_TEXT[s.reason].title}: {s.files.toLocaleString()}
                         </span>{" "}
@@ -744,7 +769,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                   type="button"
                   onClick={() => setMoreOpen((v) => !v)}
                   aria-expanded={moreOpen}
-                  className="inline-flex items-center gap-1 text-[11px] text-neutral-400 hover:text-neutral-200"
+                  className="inline-flex items-center gap-1 text-[12px] text-neutral-400 hover:text-neutral-200"
                 >
                   {moreOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />} More options
                 </button>
@@ -781,7 +806,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
                   >
                     <Sparkles className="w-5 h-5" /> Tidy up {plural(plan.movingFiles, "file")}
                   </button>
-                  <p className="text-[11px] text-neutral-500">Nothing is deleted or overwritten. One click puts it all back.</p>
+                  <p className="text-[12px] text-neutral-500">Nothing is deleted or overwritten. One click puts it all back.</p>
                 </div>
               )}
             </div>
@@ -794,7 +819,7 @@ export const Organize: React.FC<OrganizeProps> = ({ onGoDrives }) => {
 
 const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div id="page-organize" className="flex-1 overflow-y-auto bg-neutral-950 text-neutral-200">
-    <div className="max-w-4xl mx-auto p-5 space-y-6">
+    <div className="max-w-5xl mx-auto p-5 space-y-6">
       <div>
         <h1 className="text-base font-semibold text-neutral-100">Organize a drive</h1>
         <p className="text-xs text-neutral-500">Sort files into a few big folders. You see everything first, and one click puts it all back.</p>
@@ -854,7 +879,7 @@ const GroupsEditor: React.FC<{
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
-          <div className="text-[11px] text-neutral-500">What goes in? (any of these)</div>
+          <div className="text-[12px] text-neutral-500">What goes in? (any of these)</div>
           <div className="flex flex-wrap gap-1.5">
             {KIND_CHOICES.map((k) => (
               <button key={k.kind} type="button" aria-pressed={g.kinds.includes(k.kind)} className={chip(g.kinds.includes(k.kind))} onClick={() => patch(i, { kinds: toggle(g.kinds, k.kind) })}>
@@ -884,13 +909,13 @@ const GroupsEditor: React.FC<{
         <button
           type="button"
           onClick={() => onChange([...groups, { name: "", icon: PICTURE.star, kinds: [], extensions: [], tagIds: [], words: [] }])}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-dashed border-neutral-600 text-[11px] text-neutral-300 hover:border-neutral-400"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-dashed border-neutral-600 text-[12px] text-neutral-300 hover:border-neutral-400"
         >
           <Plus className="w-3 h-3" /> Make a group
         </button>
       </div>
-      {groups.length === 0 && <p className="text-[11px] text-neutral-500">Tap a ready-made group above, or make your own.</p>}
-      {groups.length > 1 && <p className="text-[11px] text-neutral-500">If a file fits two groups, the one higher up wins.</p>}
+      {groups.length === 0 && <p className="text-[12px] text-neutral-500">Tap a ready-made group above, or make your own.</p>}
+      {groups.length > 1 && <p className="text-[12px] text-neutral-500">If a file fits two groups, the one higher up wins.</p>}
       {groups.length > 0 && <Toggle on={everythingElse} onChange={onEverythingElse} label="Put files that fit no group in “Everything else”" />}
     </div>
   );
@@ -906,7 +931,7 @@ const ListInput: React.FC<{ label: string; placeholder: string; value: string[];
   }, [value]);
   return (
     <label className="block">
-      <span className="block text-[11px] text-neutral-500">{label}</span>
+      <span className="block text-[12px] text-neutral-500">{label}</span>
       <input
         value={text}
         placeholder={placeholder}

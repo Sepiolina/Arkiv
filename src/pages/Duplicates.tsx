@@ -4,10 +4,10 @@ import React, {
   useDeferredValue,
   useEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
+import { usePageActive } from "../components/KeepAlive";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CheckCircle2,
@@ -57,7 +57,6 @@ import { ErrorState } from "../components/ErrorState";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { MoveModal } from "../components/MoveModal";
 import { ShredDialog, describeShred } from "../components/ShredDialog";
-import { Skeleton } from "../components/Skeleton";
 import { SystemFilesToggle } from "../components/SystemFilesToggle";
 import {
   GroupSort,
@@ -89,7 +88,8 @@ import {
 import { formatBytes, formatDate, formatEta, getKindIcon } from "../format";
 import { useLeaveOutSystemFiles } from "../systemFilter";
 import { MOD_KEY } from "../platform";
-import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
+import { openLook, useSpaceToLook } from "../quickLook";
+import { FileThumb } from "../components/FileThumb";
 import { describeReport, notifyCatalogChanged, useCatalogChanged, useToast } from "../toast";
 import type { DriveInfo, DupGroup, DupProgress, FileRow, Kind, Tag } from "../types";
 
@@ -154,8 +154,17 @@ const isSizeOnly = (g: DupGroup) => g.hash.startsWith("size-");
 
 const groupKind = (g: DupGroup): Kind => g.files[0]?.kind ?? "other";
 
-const thumbCandidateOf = (g: DupGroup): FileRow | undefined =>
-  g.files.find((f) => f.hasThumb && !f.offline && !f.missing);
+/** The copy that stands for the set: the best name, from a drive that is here if possible. */
+const faces = new WeakMap<DupGroup, FileRow>();
+const faceOf = (g: DupGroup): FileRow => {
+  let f = faces.get(g);
+  if (!f) {
+    const here = g.files.filter((x) => !x.offline && !x.missing);
+    f = pickKeeper(here.length ? here : g.files, "best");
+    faces.set(g, f);
+  }
+  return f;
+};
 
 const phaseLabel = (phase: DupProgress["phase"]): string => {
   switch (phase) {
@@ -202,8 +211,6 @@ interface GroupCardProps {
   expandedAllCopies: boolean;
   focused: boolean;
   ignored: boolean;
-  thumbUrl: string | null | undefined;
-  thumbLoading: boolean;
   driveById: Map<number, DriveInfo>;
   tagById: Map<number, Tag>;
   multiDrive: boolean;
@@ -216,6 +223,7 @@ interface GroupCardProps {
   onToggleIgnore: (hash: string) => void;
   onFocusGroup: (hash: string, openInspector?: boolean) => void;
   onInspect: (file: FileRow) => void;
+  onLook: (hash: string) => void;
 }
 
 const GroupCard = memo(
@@ -226,8 +234,6 @@ const GroupCard = memo(
     expandedAllCopies,
     focused,
     ignored,
-    thumbUrl,
-    thumbLoading,
     driveById,
     tagById,
     multiDrive,
@@ -240,10 +246,10 @@ const GroupCard = memo(
     onToggleIgnore,
     onFocusGroup,
     onInspect,
+    onLook,
   }: GroupCardProps) {
     const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
     const kind = groupKind(group);
-    const GroupIcon = getKindIcon(kind);
     // Named after the copy worth keeping, not after "photo (1).jpg".
     const primaryFile = useMemo(() => pickKeeper(group.files, "best"), [group.files]);
     const title = primaryFile?.name || "Duplicate file";
@@ -303,39 +309,13 @@ const GroupCard = memo(
               )}
             </button>
 
-            {thumbUrl ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFocusGroup(group.hash, true);
-                }}
-                title="Preview duplicate set"
-                className="w-10 h-10 rounded-lg overflow-hidden border border-neutral-700/80 bg-neutral-950 shrink-0 cursor-pointer hover:border-emerald-500/60 transition-colors"
-              >
-                <img
-                  src={thumbUrl}
-                  alt={title}
-                  loading="lazy"
-                  decoding="async"
-                  className="thumb-in w-full h-full object-cover"
-                />
-              </button>
-            ) : thumbLoading ? (
-              <Skeleton className="w-10 h-10 rounded-lg shrink-0" />
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFocusGroup(group.hash, true);
-                }}
-                title="Preview duplicate set"
-                className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 transition-all ${KIND_BADGE_STYLE[kind]}`}
-              >
-                <GroupIcon className="w-4 h-4" />
-              </button>
-            )}
+            <FileThumb
+              file={faceOf(group)}
+              className="w-14 h-14 rounded-lg"
+              emptyClassName={`border ${KIND_BADGE_STYLE[kind]}`}
+              iconClassName="w-6 h-6"
+              onLook={() => onLook(group.hash)}
+            />
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
@@ -343,17 +323,17 @@ const GroupCard = memo(
                   {title}
                 </span>
                 {checkedCount > 0 && (
-                  <span className="shrink-0 px-1.5 py-px rounded-full bg-red-950/70 border border-red-800/70 text-[10px] font-medium text-red-300 tabular-nums">
+                  <span className="shrink-0 px-1.5 py-px rounded-full bg-red-950/70 border border-red-800/70 text-[11px] font-medium text-red-300 tabular-nums">
                     {checkedCount}/{group.files.length} selected
                   </span>
                 )}
                 {ignored && (
-                  <span className="shrink-0 px-1.5 py-px rounded-full bg-amber-950/70 border border-amber-800/70 text-[10px] font-medium text-amber-300">
+                  <span className="shrink-0 px-1.5 py-px rounded-full bg-amber-950/70 border border-amber-800/70 text-[11px] font-medium text-amber-300">
                     Ignored
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-neutral-400 mt-0.5 tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-neutral-400 mt-0.5 tabular-nums">
                 <span>
                   {isSizeOnly(group)
                     ? `${group.count} files · same size only`
@@ -372,14 +352,14 @@ const GroupCard = memo(
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-            <span className="px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-800/70 text-[11px] font-semibold text-emerald-300 tabular-nums">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-800/70 text-[12px] font-semibold text-emerald-300 tabular-nums">
               Save {formatBytes(group.wasted)}
             </span>
             {checkedCount > 0 ? (
               <button
                 type="button"
                 onClick={() => onClearGroup(group)}
-                className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-800/60 hover:bg-neutral-800 text-[11px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+                className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-800/60 hover:bg-neutral-800 text-[12px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
               >
                 Clear
               </button>
@@ -388,7 +368,7 @@ const GroupCard = memo(
                 type="button"
                 onClick={() => onKeepOldestInGroup(group)}
                 title="Keep oldest copy and select the rest for removal"
-                className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-800/60 hover:bg-neutral-800 text-[11px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+                className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-800/60 hover:bg-neutral-800 text-[12px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
               >
                 Keep oldest
               </button>
@@ -505,44 +485,44 @@ const GroupCard = memo(
                         {file.name}
                       </span>
                       {isLastUnchecked && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-emerald-950/70 border border-emerald-800/70 text-[10px] font-medium text-emerald-300">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-emerald-950/70 border border-emerald-800/70 text-[11px] font-medium text-emerald-300">
                           Kept
                         </span>
                       )}
                       {isChecked && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-red-950/70 border border-red-800/70 text-[10px] font-medium text-red-300">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-red-950/70 border border-red-800/70 text-[11px] font-medium text-red-300">
                           Remove
                         </span>
                       )}
                       {isOldest && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-neutral-800 border border-neutral-700/80 text-[10px] text-neutral-400">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-neutral-800 border border-neutral-700/80 text-[11px] text-neutral-400">
                           Oldest
                         </span>
                       )}
                       {isNewest && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-neutral-800 border border-neutral-700/80 text-[10px] text-neutral-400">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-neutral-800 border border-neutral-700/80 text-[11px] text-neutral-400">
                           Newest
                         </span>
                       )}
                       {group.systemIds?.includes(file.id) && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[11px] text-amber-300">
                           System or app
                         </span>
                       )}
                       {copyName && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/50 border border-amber-800/60 text-[10px] text-amber-300">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/50 border border-amber-800/60 text-[11px] text-amber-300">
                           Copy name
                         </span>
                       )}
                       {file.offline && (
-                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                        <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[11px] text-amber-300">
                           Offline
                         </span>
                       )}
                       {fileTags.slice(0, 2).map((t) => (
                         <span
                           key={t.id}
-                          className="hidden sm:inline-flex items-center gap-1 shrink-0 px-1.5 py-px rounded-full bg-neutral-900 border border-neutral-700/80 text-[10px] text-neutral-300 max-w-[90px]"
+                          className="hidden sm:inline-flex items-center gap-1 shrink-0 px-1.5 py-px rounded-full bg-neutral-900 border border-neutral-700/80 text-[11px] text-neutral-300 max-w-[90px]"
                           title={`${t.category ? `${t.category} / ` : ""}${t.name}`}
                         >
                           <span
@@ -553,14 +533,14 @@ const GroupCard = memo(
                         </span>
                       ))}
                       {fileTags.length > 2 && (
-                        <span className="hidden sm:inline shrink-0 text-[10px] font-mono text-neutral-500">
+                        <span className="tabular-nums hidden sm:inline shrink-0 text-[11px] text-neutral-500">
                           +{fileTags.length - 2}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 truncate text-[11px] font-mono text-neutral-500 mt-0.5">
+                    <div className="tabular-nums flex items-center gap-1.5 truncate text-[12px] text-neutral-500 mt-0.5">
                       {multiDrive && (
-                        <span className="inline-flex items-center gap-0.5 px-1 py-px rounded bg-neutral-800/80 border border-neutral-700/70 text-[10px] font-sans text-neutral-300 shrink-0">
+                        <span className="inline-flex items-center gap-0.5 px-1 py-px rounded bg-neutral-800/80 border border-neutral-700/70 text-[11px] font-sans text-neutral-300 shrink-0">
                           <HardDrive className="w-2.5 h-2.5 text-neutral-400" />
                           {drive?.label || `Drive #${file.volumeId}`}
                         </span>
@@ -581,7 +561,7 @@ const GroupCard = memo(
                     </div>
                   </div>
 
-                  <span className="hidden md:block shrink-0 text-[11px] text-neutral-400 font-mono tabular-nums whitespace-nowrap">
+                  <span className="hidden md:block shrink-0 text-[12px] text-neutral-400 tabular-nums whitespace-nowrap">
                     {formatDate(file.mtimeNs)}
                   </span>
 
@@ -594,7 +574,7 @@ const GroupCard = memo(
                       title="Keep only this copy"
                       aria-label={`Keep only ${file.name} in ${folderOf(file)}`}
                       onClick={() => onKeepOnly(group, file.id)}
-                      className={`px-1.5 py-1 rounded-md text-[10px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                      className={`px-1.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                         isLastUnchecked
                           ? "text-emerald-400 bg-emerald-950/50 border border-emerald-800/60"
                           : "text-neutral-400 hover:text-emerald-300 hover:bg-emerald-950/40 border border-transparent"
@@ -641,7 +621,7 @@ const GroupCard = memo(
               <button
                 type="button"
                 onClick={() => onExpandCopies(group.hash)}
-                className="w-full py-2 px-3 text-center text-[11px] font-medium text-emerald-400 hover:text-emerald-300 hover:bg-neutral-800/40 transition-colors cursor-pointer"
+                className="w-full py-2 px-3 text-center text-[12px] font-medium text-emerald-400 hover:text-emerald-300 hover:bg-neutral-800/40 transition-colors cursor-pointer"
               >
                 Show {hiddenCount.toLocaleString()} more {hiddenCount === 1 ? "copy" : "copies"}
                 {hiddenCheckedCount > 0 && ` (${hiddenCheckedCount} selected)`}
@@ -658,8 +638,6 @@ const GroupCard = memo(
     prev.expandedAllCopies === next.expandedAllCopies &&
     prev.focused === next.focused &&
     prev.ignored === next.ignored &&
-    prev.thumbUrl === next.thumbUrl &&
-    prev.thumbLoading === next.thumbLoading &&
     prev.driveById === next.driveById &&
     prev.tagById === next.tagById &&
     prev.multiDrive === next.multiDrive &&
@@ -672,6 +650,7 @@ const GroupCard = memo(
     prev.onToggleIgnore === next.onToggleIgnore &&
     prev.onFocusGroup === next.onFocusGroup &&
     prev.onInspect === next.onInspect &&
+    prev.onLook === next.onLook &&
     prev.group.files.every((f) => prev.selected.has(f.id) === next.selected.has(f.id))
 );
 
@@ -751,10 +730,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     done: number;
     bytesDone: number;
   } | null>(null);
-
-  // Re-render when shared thumbnail cache delivers loaded previews.
-  const [, bumpThumbs] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => subscribeThumbs(bumpThumbs), []);
 
   const driveById = useMemo(() => {
     const m = new Map<number, DriveInfo>();
@@ -863,11 +838,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
   }, [fetchDuplicates]);
 
   // Reload if the catalog changed elsewhere (e.g. Undo in toast or History).
-  useCatalogChanged(() => {
-    if (suppressNextReloadRef.current) {
-      suppressNextReloadRef.current = false;
-      return;
-    }
+  useCatalogChanged((returning) => {
+    const own = suppressNextReloadRef.current;
+    suppressNextReloadRef.current = false;
+    if (own && !returning) return;
     setCleaned(null);
     void fetchDuplicates();
   });
@@ -1151,10 +1125,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     estimateSize: (i) => {
       const g = visibleGroups[i];
       if (!g) return 120;
-      if (collapsedHashes.has(g.hash)) return 72;
+      if (collapsedHashes.has(g.hash)) return 88;
       const capped = !expandedCopyHashes.has(g.hash) && g.files.length > EXPAND_THRESHOLD;
       const rows = capped ? MAX_COLLAPSED_COPIES + 1 : g.files.length;
-      return 62 + rows * 48 + 12;
+      return 78 + rows * 48 + 12;
     },
     overscan: 4,
     getItemKey: (i) => visibleGroups[i]?.hash ?? `group-${i}`,
@@ -1174,24 +1148,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
   }, [deferredFilter, kindFilter, triageFilter, locationFilter, minSize, folderFilter, sortBy]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
-
-  // Request at most 1 thumbnail per visible virtualized image group (+ focused inspector group).
-  const firstVisIdx = virtualItems.length ? virtualItems[0].index : 0;
-  const lastVisIdx = virtualItems.length ? virtualItems[virtualItems.length - 1].index : -1;
-  useEffect(() => {
-    const ids: number[] = [];
-    for (let i = firstVisIdx; i <= lastVisIdx; i++) {
-      const g = visibleGroups[i];
-      if (!g) continue;
-      const candidate = thumbCandidateOf(g);
-      if (candidate) ids.push(candidate.id);
-    }
-    if (inspectorOpen && focusedGroup) {
-      const c = thumbCandidateOf(focusedGroup);
-      if (c && !ids.includes(c.id)) ids.push(c.id);
-    }
-    if (ids.length > 0) requestThumbs(ids);
-  }, [firstVisIdx, lastVisIdx, visibleGroups, inspectorOpen, focusedGroup]);
 
   const handleToggleFile = useCallback((group: DupGroup, fileId: number) => {
     setSelectedFileIds((prev) => {
@@ -1281,6 +1237,25 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     if (openInspector) setInspectorOpen(true);
   }, []);
 
+  /** The big look, stepping from set to set. */
+  const lookAtGroup = useCallback(
+    (hash: string) => {
+      const byFace = new Map(visibleGroups.map((g) => [faceOf(g).id, g]));
+      const group = visibleGroups.find((g) => g.hash === hash);
+      if (!group) return;
+      setFocusedHash(hash);
+      openLook(visibleGroups.map(faceOf), faceOf(group), (f) => {
+        const g = byFace.get(f.id);
+        if (!g) return undefined;
+        return isSizeOnly(g)
+          ? `${g.count} files of the same size`
+          : `${g.count} identical copies · keeping one saves ${formatBytes(g.wasted)}`;
+      });
+    },
+    [visibleGroups]
+  );
+  useSpaceToLook(() => focusedGroup && lookAtGroup(focusedGroup.hash));
+
   const stepFocus = useCallback(
     (delta: number) => {
       if (visibleGroups.length === 0) return;
@@ -1294,9 +1269,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
   );
 
   // Page-scoped keyboard triage shortcuts (guarded against inputs, modals, and hidden tab).
+  const pageActive = usePageActive();
   useEffect(() => {
+    if (!pageActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!containerRef.current || containerRef.current.offsetParent === null) return;
       if (reviewTrashOpen || moveModalOpen || shredOpen || !!detailFile) return;
       if (document.querySelector('[role="dialog"]')) return;
 
@@ -1356,6 +1332,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    pageActive,
     reviewTrashOpen,
     moveModalOpen,
     shredOpen,
@@ -1563,9 +1540,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
     return null;
   })();
 
-  const inspectorThumbCand = focusedGroup ? thumbCandidateOf(focusedGroup) : undefined;
-  const inspectorThumbCached = inspectorThumbCand ? getCachedThumb(inspectorThumbCand.id) : null;
-  const inspectorThumbLoading = inspectorThumbCand !== undefined && inspectorThumbCached === undefined;
 
   return (
     <div
@@ -1610,7 +1584,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             </p>
             {hasSizeOnly && (
               <span
-                className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-800/70 text-[11px] text-amber-300"
+                className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-800/70 text-[12px] text-amber-300"
                 title="The desktop app compares what is inside the files."
               >
                 Preview: matched by size only
@@ -1732,7 +1706,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     <X className="w-3.5 h-3.5" />
                   </button>
                 ) : (
-                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[11px] font-mono text-neutral-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
                     /
                   </kbd>
                 )}
@@ -1744,7 +1718,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                 <button
                   type="button"
                   onClick={() => setKindFilter("all")}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-full text-[12px] font-medium border transition-colors cursor-pointer ${
                     kindFilter === "all"
                       ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
                       : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
@@ -1758,7 +1732,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     type="button"
                     onClick={() => setKindFilter(kindFilter === k ? "all" : k)}
                     title={`${KIND_LABELS[k]}: ${formatBytes(info.wasted)} recoverable`}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-full text-[12px] font-medium border transition-colors cursor-pointer ${
                       kindFilter === k
                         ? "bg-emerald-950/70 border-emerald-800/80 text-emerald-300"
                         : "bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700"
@@ -1771,7 +1745,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             )}
 
             {folderFilter && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-[11px] font-mono text-emerald-300 max-w-[200px]">
+              <span className="tabular-nums inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-[12px] text-emerald-300 max-w-[200px]">
                 <span className="truncate" title={folderFilter}>
                   {folderFilter}
                 </span>
@@ -1789,7 +1763,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium tabular-nums cursor-pointer"
+                className="text-[12px] text-emerald-400 hover:text-emerald-300 font-medium tabular-nums cursor-pointer"
               >
                 {visibleGroups.length.toLocaleString()} of {activeGroups.length.toLocaleString()} shown · Show all
               </button>
@@ -1843,10 +1817,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                 role="menu"
                 className="absolute left-0 mt-1.5 w-72 max-h-[60vh] overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl py-1.5 z-30 text-xs"
               >
-                <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
                   <span>Auto-select copies</span>
                   {strategyPreview && (
-                    <span className="font-mono normal-case text-emerald-400/90 tabular-nums">
+                    <span className="normal-case text-emerald-400/90 tabular-nums">
                       {hasActiveFilters
                         ? `${strategyPreview.targetCount} shown · ${formatBytes(strategyPreview.bytes)}`
                         : `${strategyPreview.files} · ${formatBytes(strategyPreview.bytes)}`}
@@ -1864,14 +1838,14 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     className="w-full px-3 py-1.5 text-left hover:bg-neutral-800 transition-colors cursor-pointer"
                   >
                     <div className="font-medium text-neutral-200">{item.label}</div>
-                    <div className="text-[11px] text-neutral-500">{item.hint}</div>
+                    <div className="text-[12px] text-neutral-500">{item.hint}</div>
                   </button>
                 ))}
 
                 {topFolders.length > 0 && (
                   <>
                     <div className="my-1.5 border-t border-neutral-800" />
-                    <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                    <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
                       <span>By folder (keeps ≥ 1 copy)</span>
                       <button
                         type="button"
@@ -1893,10 +1867,10 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                         className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-neutral-800 transition-colors cursor-pointer"
                         title={`Select duplicates in ${item.folder}`}
                       >
-                        <span className="truncate font-mono text-[11px] text-neutral-300">
+                        <span className="tabular-nums truncate text-[12px] text-neutral-300">
                           {item.folder}
                         </span>
-                        <span className="shrink-0 text-[10px] text-neutral-500 tabular-nums">
+                        <span className="shrink-0 text-[11px] text-neutral-500 tabular-nums">
                           {item.removableFiles} · {formatBytes(item.removableBytes)}
                         </span>
                       </button>
@@ -1973,7 +1947,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
 
             {/* Triage status pills */}
             <div
-              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px]"
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[12px]"
               role="group"
               aria-label="Filter by review status"
             >
@@ -2068,7 +2042,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
               );
             })}
           </div>
-          <div className="hidden lg:flex items-center gap-2.5 text-[10px] text-neutral-400 shrink-0 tabular-nums">
+          <div className="hidden lg:flex items-center gap-2.5 text-[11px] text-neutral-400 shrink-0 tabular-nums">
             {kindCounts.slice(0, 4).map(([k, info]) => (
               <button
                 key={k}
@@ -2097,17 +2071,17 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
               <div className="hidden sm:flex items-center gap-2 w-40 shrink-0">
                 <div className="h-1.5 flex-1 rounded-full bg-neutral-800 overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500 rounded-full transition-all duration-150"
+                    className="h-full bg-emerald-500 rounded-full transition-[width] duration-150"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
-                <span className="text-[11px] font-mono text-emerald-300 tabular-nums w-9 text-right">
+                <span className="text-[12px] text-emerald-300 tabular-nums w-9 text-right">
                   {progressPct}%
                 </span>
               </div>
             )}
             {progressRateAndEta && (
-              <span className="hidden md:inline text-[11px] font-mono text-neutral-400 tabular-nums shrink-0">
+              <span className="hidden md:inline text-[12px] text-neutral-400 tabular-nums shrink-0">
                 {progressRateAndEta.rate}
                 {progressRateAndEta.eta ? ` · ETA ${progressRateAndEta.eta}` : ""}
               </span>
@@ -2116,7 +2090,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
           <button
             type="button"
             onClick={handleStopScan}
-            className="flex items-center gap-1 px-2 py-1 rounded-md border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-[11px] text-neutral-200 transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2 py-1 rounded-md border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-[12px] text-neutral-200 transition-colors cursor-pointer shrink-0"
           >
             <Square className="w-3 h-3" />
             Stop
@@ -2176,7 +2150,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                   <div className="h-2 w-full rounded-full bg-neutral-800 overflow-hidden">
                     {progressPct !== null ? (
                       <div
-                        className="h-full bg-emerald-500 rounded-full transition-all duration-150"
+                        className="h-full bg-emerald-500 rounded-full transition-[width] duration-150"
                         style={{ width: `${progressPct}%` }}
                       />
                     ) : (
@@ -2184,7 +2158,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     )}
                   </div>
                   {progress && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-400 tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-neutral-400 tabular-nums">
                       <span>
                         {progress.total > 0
                           ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()} files`
@@ -2297,9 +2271,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                 {virtualItems.map((virtualRow) => {
                   const group = visibleGroups[virtualRow.index];
                   if (!group) return null;
-                  const thumbCand = thumbCandidateOf(group);
-                  const cached = thumbCand ? getCachedThumb(thumbCand.id) : null;
-                  const thumbLoading = thumbCand !== undefined && cached === undefined;
                   return (
                     <div
                       key={virtualRow.key}
@@ -2321,8 +2292,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                         expandedAllCopies={expandedCopyHashes.has(group.hash)}
                         focused={inspectorOpen && focusedGroup?.hash === group.hash}
                         ignored={ignoredHashes.has(group.hash)}
-                        thumbUrl={cached}
-                        thumbLoading={thumbLoading}
                         driveById={driveById}
                         tagById={tagById}
                         multiDrive={multiDrive}
@@ -2335,6 +2304,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                         onToggleIgnore={handleToggleIgnore}
                         onFocusGroup={handleFocusGroup}
                         onInspect={setDetailFile}
+                        onLook={lookAtGroup}
                       />
                     </div>
                   );
@@ -2351,8 +2321,6 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             totalGroups={visibleGroups.length}
             selected={selectedFileIds}
             ignored={ignoredHashes.has(focusedGroup.hash)}
-            thumbUrl={inspectorThumbCached}
-            thumbLoading={inspectorThumbLoading}
             driveById={driveById}
             tagById={tagById}
             multiDrive={multiDrive}
@@ -2365,6 +2333,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             onClearGroup={handleClearGroup}
             onToggleIgnore={handleToggleIgnore}
             onInspectFile={setDetailFile}
+            onLook={lookAtGroup}
           />
         )}
       </div>
@@ -2374,7 +2343,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
         <div
           role="region"
           aria-label="Selected duplicates"
-          className="px-4 py-2.5 border-t border-red-900/50 bg-neutral-900/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)]"
+          className="px-4 py-2.5 border-t border-red-900/50 bar-in bg-neutral-900 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)]"
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
             <span className="font-semibold text-neutral-100 tabular-nums">
@@ -2392,15 +2361,15 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
             >
               <div className="h-1.5 flex-1 rounded-full bg-neutral-800 overflow-hidden">
                 <div
-                  className="h-full bg-emerald-500 rounded-full transition-all duration-150"
+                  className="h-full bg-emerald-500 rounded-full transition-[width] duration-150"
                   style={{ width: `${selectionPct}%` }}
                 />
               </div>
-              <span className="text-[10px] font-mono text-neutral-500 tabular-nums">
+              <span className="text-[11px] text-neutral-500 tabular-nums">
                 {Math.round(selectionPct)}%
               </span>
             </div>
-            <span className="hidden sm:inline text-[11px] text-neutral-500">
+            <span className="hidden sm:inline text-[12px] text-neutral-500">
               At least 1 copy kept per set
             </span>
           </div>
@@ -2444,7 +2413,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     <FolderInput className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <div>
                       <div className="font-medium">Move to folder…</div>
-                      <div className="text-[10px] text-neutral-500">Quarantine copies for later</div>
+                      <div className="text-[11px] text-neutral-500">Quarantine copies for later</div>
                     </div>
                   </button>
                   <button
@@ -2459,7 +2428,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
                     <Flame className="w-3.5 h-3.5 text-red-400 shrink-0" />
                     <div>
                       <div className="font-medium">Safe delete permanently…</div>
-                      <div className="text-[10px] text-neutral-500">Overwrite &amp; destroy (no undo)</div>
+                      <div className="text-[11px] text-neutral-500">Overwrite &amp; destroy (no undo)</div>
                     </div>
                   </button>
                 </div>
@@ -2513,7 +2482,7 @@ export const Duplicates: React.FC<DuplicatesProps> = ({ onOpenTrash }) => {
         title={`Safely delete ${selectedFileIds.size.toLocaleString()} duplicate ${
           selectedFileIds.size === 1 ? "copy" : "copies"
         }?`}
-        items={selectedFilesList.map((f) => ({ name: f.name, size: f.size }))}
+        items={selectedFilesList.map((f) => ({ name: f.name, size: f.size, file: f }))}
         summary={{ files: selectedFileIds.size, bytes: selectedBytes }}
         run={(method, onProgress) => shredFiles(Array.from(selectedFileIds), method, onProgress)}
         onClose={() => setShredOpen(false)}

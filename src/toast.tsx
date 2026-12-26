@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, Loader2, Undo2, X } from "lucide-react";
 import { errorMessage, undoBatch } from "./api";
+import { bumpCatalogVersion, catalogVersion } from "./catalogVersion";
+import { canAnimate } from "./platform";
+import { usePageActive } from "./components/KeepAlive";
 
 /**
  * App-wide notifications.
@@ -15,17 +18,39 @@ import { errorMessage, undoBatch } from "./api";
  */
 
 export const CATALOG_CHANGED = "arkiv-catalog-changed";
-export const notifyCatalogChanged = () => window.dispatchEvent(new Event(CATALOG_CHANGED));
+export const notifyCatalogChanged = () => {
+  bumpCatalogVersion();
+  window.dispatchEvent(new Event(CATALOG_CHANGED));
+};
 
-/** Re-run `reload` whenever another part of the app changed the catalog (e.g. an undo). */
-export const useCatalogChanged = (reload: () => void) => {
+/**
+ * Re-run `reload` whenever another part of the app changed the catalog (e.g. an
+ * undo). A page in the background waits: it reloads once when the user comes
+ * back (`returning`), and only if something changed meanwhile.
+ */
+export const useCatalogChanged = (reload: (returning: boolean) => void) => {
   const ref = useRef(reload);
   ref.current = reload;
+  const active = usePageActive();
+  const seen = useRef(catalogVersion());
+  const wasActive = useRef(active);
   useEffect(() => {
-    const h = () => ref.current();
+    if (!active) {
+      wasActive.current = false;
+      return;
+    }
+    if (!wasActive.current && seen.current !== catalogVersion()) {
+      seen.current = catalogVersion();
+      ref.current(true);
+    }
+    wasActive.current = true;
+    const h = () => {
+      seen.current = catalogVersion();
+      ref.current(false);
+    };
     window.addEventListener(CATALOG_CHANGED, h);
     return () => window.removeEventListener(CATALOG_CHANGED, h);
-  }, []);
+  }, [active]);
 };
 
 export type ToastTone = "success" | "error" | "info";
@@ -37,6 +62,7 @@ interface ToastItem {
   ms: number;
   undoBatch?: string;
   state?: "undoing" | "undone";
+  leaving?: boolean;
 }
 export interface ToastHistoryEntry {
   id: number;
@@ -91,10 +117,13 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   itemsRef.current = items;
 
   const dismiss = useCallback((id: number) => {
-    setItems((prev) => prev.filter((t) => t.id !== id));
     const t = timers.current.get(id);
     if (t) clearTimeout(t);
     timers.current.delete(id);
+    const remove = () => setItems((prev) => prev.filter((x) => x.id !== id));
+    if (!canAnimate()) return remove();
+    setItems((prev) => prev.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+    setTimeout(remove, 140);
   }, []);
 
   const schedule = useCallback(
@@ -134,7 +163,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Dedupe identical visible toasts that don't have an Undo button.
       if (!opts.undoBatch) {
         const existing = itemsRef.current.find(
-          (t) => !t.undoBatch && t.tone === tone && t.message === message
+          (t) => !t.leaving && !t.undoBatch && t.tone === tone && t.message === message
         );
         if (existing) {
           setItems((prev) =>
@@ -230,9 +259,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             <div
               key={t.id}
               role={t.tone === "error" ? "alert" : "status"}
-              onMouseEnter={() => schedule(t.id, 60000)}
-              onMouseLeave={() => schedule(t.id, t.ms)}
-              className={`toast-in pointer-events-auto w-full flex items-center gap-3 pl-3.5 pr-2 py-2 rounded-lg border shadow-2xl text-xs ${
+              onMouseEnter={() => !t.leaving && schedule(t.id, 60000)}
+              onMouseLeave={() => !t.leaving && schedule(t.id, t.ms)}
+              className={`${t.leaving ? "toast-out" : "toast-in"} pointer-events-auto w-full flex items-center gap-3 pl-3.5 pr-2 py-2 rounded-lg border shadow-2xl text-xs ${
                 t.tone === "error"
                   ? "bg-red-950 border-red-800 text-red-100"
                   : "bg-neutral-800 border-neutral-700 text-neutral-100"
@@ -248,7 +277,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               <span className="flex-1 min-w-0 break-words">
                 {t.message}
                 {t.count > 1 && (
-                  <span className="ml-1.5 font-mono tabular-nums text-neutral-400">
+                  <span className="ml-1.5 tabular-nums text-neutral-400">
                     ×{t.count}
                   </span>
                 )}

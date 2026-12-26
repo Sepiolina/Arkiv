@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use commands::*;
 
@@ -69,6 +69,20 @@ fn avoid_blank_window_on_nvidia() {
     }
 }
 
+/// Show the main window, once. Later calls do nothing, so a window the user
+/// minimized meanwhile stays that way.
+fn show_main_window(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 fn main() {
     // Before anything starts a thread or a window.
     #[cfg(target_os = "linux")]
@@ -92,7 +106,19 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let _ = APP.set(app.handle().clone());
+            // The window appears once the page is there, not empty or half drawn.
+            // If that never happens, show it anyway so there is something to see.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                show_main_window(&handle);
+            });
             Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                show_main_window(webview.app_handle());
+            }
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -121,6 +147,7 @@ fn main() {
             cancel_duplicates,
             get_stats,
             get_thumb,
+            preview_file,
             open_file,
             reveal_file,
             list_tags,

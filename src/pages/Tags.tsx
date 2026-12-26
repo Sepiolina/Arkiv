@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lookAtChosen, useSpaceToLook } from "../quickLook";
+import { usePageActive } from "../components/KeepAlive";
 import {
   ChevronRight,
   FolderTree,
@@ -50,6 +52,8 @@ type View =
 interface TagsPageProps {
   /** Tags to open with (e.g. "show across all folders" from Browse). */
   initialTagIds?: number[];
+  /** Changes each time another page asks for these tags, also for the same ones. */
+  initialNonce?: number;
   /** Jump to a file's folder in Browse. */
   onOpenFolder?: (volumeId: number, folderPath: string) => void;
 }
@@ -69,7 +73,7 @@ const KINDS: { value: Kind | ""; label: string }[] = [
 const GENERAL = "";
 const categoryLabel = (c: string) => c || "General";
 
-export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) => {
+export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, initialNonce, onOpenFolder }) => {
   const [tags, setTags] = useState<Tag[]>([]);
   const [view, setView] = useState<View>(() =>
     initialTagIds && initialTagIds.length ? { kind: "tags", ids: initialTagIds, mode: "any" } : { kind: "overview" }
@@ -153,7 +157,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
   useEffect(() => {
     if (initialTagIds && initialTagIds.length) setView({ kind: "tags", ids: initialTagIds, mode: "any" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialKey]);
+  }, [initialKey, initialNonce]);
 
   const viewFilters = (): Filters | null => {
     const base = { ...emptyFilters(), kind: kind || null };
@@ -393,7 +397,10 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
 
   // Keyboard: Ctrl/⌘+A, Esc, Delete
   const anyDialog = addTagsOpen || removeTagsOpen || organizeOpen || confirmTrashOpen || managerOpen;
+  const pageActive = usePageActive();
+  useSpaceToLook(() => lookAtChosen(files, selectedIds));
   useEffect(() => {
+    if (!pageActive) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
@@ -490,7 +497,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
                       return n;
                     })
                   }
-                  className="w-full flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-neutral-500 hover:text-neutral-300"
+                  className="w-full flex items-center gap-1 px-1.5 py-1 text-[12px] font-medium text-neutral-500 hover:text-neutral-300"
                 >
                   <ChevronRight className={`w-3 h-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
                   <span className="flex-1 text-left truncate">{categoryLabel(cat)}</span>
@@ -518,7 +525,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
                       >
                         <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: t.color || "#10b981" }} />
                         <span className="flex-1 min-w-0 truncate text-left">{t.name}</span>
-                        <span className="text-[11px] text-neutral-500 tabular-nums">{t.count ?? 0}</span>
+                        <span className="text-[12px] text-neutral-500 tabular-nums">{t.count ?? 0}</span>
                       </button>
                     );
                   })}
@@ -584,7 +591,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
                             setView((v) => (v.kind === "tags" ? { ...v, mode: v.mode === "any" ? "all" : "any" } : v))
                           }
                           title="Switch between files with any of these tags and files with all of them"
-                          className="px-1.5 py-0.5 rounded text-[11px] font-medium text-amber-300 hover:bg-neutral-800"
+                          className="px-1.5 py-0.5 rounded text-[12px] font-medium text-amber-300 hover:bg-neutral-800"
                         >
                           {view.mode === "all" ? "and" : "or"}
                         </button>
@@ -612,7 +619,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
                   );
                 })}
                 {activeTagIds.length === 1 && (
-                  <span className="text-[11px] text-neutral-500 ml-1">Ctrl-click another tag to combine</span>
+                  <span className="text-[12px] text-neutral-500 ml-1">Ctrl-click another tag to combine</span>
                 )}
               </>
             )}
@@ -694,11 +701,11 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
               <button
                 type="button"
                 onClick={() => handleSelectAll(false)}
-                className="text-neutral-400 hover:text-neutral-200 text-[11px] underline"
+                className="text-neutral-400 hover:text-neutral-200 text-[12px] underline"
               >
                 Clear
               </button>
-              <span className="hidden lg:inline text-[11px] text-neutral-500">Drag onto a tag on the left to add it</span>
+              <span className="hidden lg:inline text-[12px] text-neutral-500">Drag onto a tag on the left to add it</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="relative">
@@ -941,7 +948,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, onOpenFolder }) =
         isDestructive
         iconType="destructive"
         itemsCount={selectedIds.size}
-        itemsPreview={selectedFiles.map((f) => ({ name: f.name, size: f.size }))}
+        itemsPreview={selectedFiles.map((f) => ({ name: f.name, size: f.size, file: f }))}
         onConfirm={handleTrash}
         onCancel={() => setConfirmTrashOpen(false)}
       />
@@ -994,7 +1001,7 @@ const RailButton: React.FC<{
   >
     <span className={active ? "text-emerald-400" : "text-neutral-500"}>{icon}</span>
     <span className="flex-1 text-left">{label}</span>
-    {count !== undefined && <span className="text-[11px] text-neutral-500 tabular-nums">{count.toLocaleString()}</span>}
+    {count !== undefined && <span className="text-[12px] text-neutral-500 tabular-nums">{count.toLocaleString()}</span>}
   </button>
 );
 
@@ -1089,7 +1096,7 @@ const Overview: React.FC<{
               >
                 <span className="absolute left-0 top-0 bottom-0 w-1" style={{ backgroundColor: t.color || "#10b981" }} />
                 <span className="w-full truncate text-sm text-neutral-100">{t.name}</span>
-                <span className="text-[11px] text-neutral-500 tabular-nums">
+                <span className="text-[12px] text-neutral-500 tabular-nums">
                   {(t.count ?? 0).toLocaleString()} {t.count === 1 ? "file" : "files"}
                 </span>
               </button>

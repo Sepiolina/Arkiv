@@ -1,4 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { lookAtChosen, useSpaceToLook } from "../quickLook";
+import { Overlay } from "../components/Overlay";
+import { usePageActive, usePageShown } from "../components/KeepAlive";
 import {
   Archive,
   CheckCircle2,
@@ -162,30 +165,33 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const [filterTagMode, setFilterTagMode] = useState<"any" | "all">("any");
   const [browseTagFilterOpen, setBrowseTagFilterOpen] = useState(false);
 
-  // Initial loads
+  // Drives, folders and tags: at first, and when the user comes back here.
+  const volumeRef = useRef(selectedVolumeId);
+  volumeRef.current = selectedVolumeId;
+  const loadPlaces = async (first: boolean) => {
+    try {
+      const [allDrives, allRoots, allTags] = await Promise.all([listDrives(), listRoots(), listTags()]);
+      setDrives(allDrives);
+      setRoots(allRoots);
+      setTags(allTags);
+      if (first && jumpTo) return;
+      // Coming back: stay where the user was, unless that is gone or there was nothing yet.
+      const gone = !allDrives.some((d) => d.id === volumeRef.current);
+      if (!first && !gone && (roots.length > 0 || allRoots.length === 0)) return;
+      // Prefer a volume that actually contains indexed folders.
+      const withRoots = allDrives.find((d) => allRoots.some((r) => r.volumeId === d.id));
+      const initial = withRoots || allDrives[0];
+      if (!initial || initial.id === volumeRef.current) return;
+      setSelectedVolumeId(initial.id);
+      if (!first) setCurrentPath("");
+    } catch (err) {
+      flash(`Failed to load volumes: ${errorMessage(err)}`, 8000);
+    }
+  };
   useEffect(() => {
-    const fetchInit = async () => {
-      try {
-        const [allDrives, allRoots, allTags] = await Promise.all([
-          listDrives(),
-          listRoots(),
-          listTags(),
-        ]);
-        setDrives(allDrives);
-        setRoots(allRoots);
-        setTags(allTags);
-        // Prefer a volume that actually contains indexed folders.
-        const withRoots = allDrives.find((d) => allRoots.some((r) => r.volumeId === d.id));
-        const initial = withRoots || allDrives[0];
-        if (initial && !jumpTo) {
-          setSelectedVolumeId(initial.id);
-        }
-      } catch (err) {
-        flash(`Failed to load volumes: ${errorMessage(err)}`, 8000);
-      }
-    };
-    fetchInit();
+    void loadPlaces(true);
   }, []);
+  usePageShown(() => void loadPlaces(false));
 
   // Jump requests from other pages (e.g. "open folder" on the Tags page).
   useEffect(() => {
@@ -201,7 +207,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const requestSeq = useRef(0);
 
   // Fetch directory files
-  const loadFiles = async (reset = true) => {
+  const loadFiles = async (reset = true, returning = false) => {
     if (!reset && (isLoadingMore || cursor === null)) return;
     const seq = reset ? ++requestSeq.current : requestSeq.current;
     if (reset) {
@@ -219,6 +225,11 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       if (seq !== requestSeq.current) return; // stale
       if (reset) {
         setFiles(res.rows);
+        // Files that went away while the user was elsewhere must not stay picked.
+        if (returning) {
+          const listed = new Set(res.rows.map((f) => f.id));
+          setSelectedIds((prev) => new Set([...prev].filter((id) => listed.has(id))));
+        }
         setFolders(res.folders ?? null);
         setDirStats(
           typeof res.total === "number" ? { total: res.total, bytes: res.totalBytes ?? 0 } : null
@@ -251,8 +262,8 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   }, [selectedVolumeId, currentPath, sortKey, sortOrder]);
 
   // An undo (from a toast) changed the catalog: refresh what's on screen.
-  useCatalogChanged(() => {
-    loadFiles(true);
+  useCatalogChanged((returning) => {
+    loadFiles(true, returning);
     listTags().then(setTags).catch(() => {});
   });
 
@@ -371,7 +382,10 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   };
 
   // Keyboard shortcut listener for Ctrl+A and Escape
+  const pageActive = usePageActive();
+  useSpaceToLook(() => lookAtChosen(displayedFiles, selectedIds));
   useEffect(() => {
+    if (!pageActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -459,6 +473,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    pageActive,
     displayedFiles,
     selectedIds.size,
     contextMenu.open,
@@ -895,7 +910,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               <X className="w-3 h-3" />
             </button>
           ) : (
-            <kbd className="absolute right-2 px-1 rounded border border-neutral-700 text-[10px] text-neutral-500 font-sans pointer-events-none">
+            <kbd className="absolute right-2 px-1 rounded border border-neutral-700 text-[11px] text-neutral-500 font-sans pointer-events-none">
               /
             </kbd>
           )}
@@ -1026,16 +1041,16 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
       {/* Active Tag Filter Bar */}
       {filterTagIds.length > 0 && (
-        <div className="h-8 px-4 bg-emerald-950/50 border-b border-emerald-800/80 flex items-center justify-between text-xs text-emerald-200 shrink-0 animate-in fade-in duration-150">
+        <div className="h-8 px-4 bg-emerald-950/50 border-b border-emerald-800/80 flex items-center justify-between text-xs text-emerald-200 shrink-0">
           <div className="flex items-center gap-2 overflow-x-auto">
-            <span className="text-[11px] text-neutral-400">Filtering by tags:</span>
+            <span className="text-[12px] text-neutral-400">Filtering by tags:</span>
             {filterTagIds.map((tid) => {
               const tagObj = tags.find((t) => t.id === tid);
               if (!tagObj) return null;
               return (
                 <div
                   key={tid}
-                  className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-900 border border-emerald-700 text-[11px] text-emerald-300 shrink-0"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-900 border border-emerald-700 text-[12px] text-emerald-300 shrink-0"
                 >
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -1059,22 +1074,22 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                 type="button"
                 id="btn-toggle-browse-tag-mode"
                 onClick={() => setFilterTagMode((prev) => (prev === "all" ? "any" : "all"))}
-                className="px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider font-semibold border bg-neutral-900 border-neutral-700 text-amber-300 hover:text-amber-200 cursor-pointer"
+                className="tabular-nums px-2 py-0.5 rounded text-[12px] font-medium border bg-neutral-900 border-neutral-700 text-amber-300 hover:text-amber-200 cursor-pointer"
                 title={`Currently matching ${filterTagMode === "all" ? "ALL tags (AND)" : "ANY tag (OR)"}`}
               >
-                {filterTagMode === "all" ? "Match: ALL (AND)" : "Match: ANY (OR)"}
+                {filterTagMode === "all" ? "Has all of these" : "Has any of these"}
               </button>
             )}
           </div>
 
           <div className="flex items-center gap-3 ml-2 shrink-0">
-            <span className="hidden xl:inline text-[11px] text-neutral-500">In this folder only</span>
+            <span className="hidden xl:inline text-[12px] text-neutral-500">In this folder only</span>
             {onShowTagsEverywhere && (
               <button
                 type="button"
                 id="btn-tags-everywhere"
                 onClick={() => onShowTagsEverywhere(filterTagIds)}
-                className="text-[11px] font-medium text-emerald-300 hover:text-emerald-100 cursor-pointer"
+                className="text-[12px] font-medium text-emerald-300 hover:text-emerald-100 cursor-pointer"
               >
                 Show in all folders
               </button>
@@ -1082,7 +1097,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
             <button
               type="button"
               onClick={() => setFilterTagIds([])}
-              className="text-[11px] text-neutral-400 hover:text-neutral-200 cursor-pointer"
+              className="text-[12px] text-neutral-400 hover:text-neutral-200 cursor-pointer"
             >
               Clear tags
             </button>
@@ -1099,7 +1114,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
           <button
             type="button"
             onClick={() => handleSelectAll(false)}
-            className="px-1.5 py-0.5 rounded text-[11px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/60"
+            className="px-1.5 py-0.5 rounded text-[12px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/60"
             title="Clear selection (Esc)"
           >
             Clear
@@ -1244,7 +1259,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       {activeDrive && activeDrive.connected === false && (
         <div
           role="status"
-          className="px-4 py-2 border-b border-neutral-800 bg-neutral-900/70 text-[11px] text-neutral-300 flex items-center gap-2"
+          className="px-4 py-2 border-b border-neutral-800 bg-neutral-900/70 text-[12px] text-neutral-300 flex items-center gap-2"
         >
           <HardDrive className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
           <span>
@@ -1277,6 +1292,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
         {folders && (
           <FolderStrip
             folders={folders}
+            alone={files.length === 0 && folders.length > 0}
             currentPath={currentPath}
             onNavigate={setCurrentPath}
             onDropFiles={handleDropOnFolder}
@@ -1301,8 +1317,8 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
             onRetry={() => loadFiles(true)}
           />
         ) : files.length === 0 && folders && folders.length > 0 ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
-            No files directly in this folder. Open a sub-folder above.
+          <div className="shrink-0 py-3 text-center text-xs text-neutral-500">
+            No files directly in this folder. Open one of the folders above.
           </div>
         ) : files.length === 0 && roots.length === 0 ? (
           <Empty
@@ -1479,7 +1495,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
       {/* Archive Modal */}
       {archiveModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none">
+        <Overlay aria-label="Create archive">
           <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
             <h3 className="text-sm font-semibold text-neutral-100">Create Compressed Archive</h3>
             <p className="text-xs text-neutral-400">
@@ -1509,7 +1525,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               </button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Organize (sort into folders) */}
@@ -1530,7 +1546,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
       {/* Selective Folder Scan Modal */}
       {selectiveScanModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none">
+        <Overlay aria-label="Scan one folder">
           <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4 shadow-xl">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-neutral-800 border border-neutral-700 flex items-center justify-center text-emerald-400">
@@ -1538,7 +1554,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-neutral-100">Selective Folder Scan</h3>
-                <p className="text-[11px] text-neutral-400">
+                <p className="text-[12px] text-neutral-400">
                   Targeted incremental indexing for a specific directory
                 </p>
               </div>
@@ -1570,14 +1586,14 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
 
               {/* Quick path selectors */}
               <div className="space-y-1.5">
-                <div className="text-[10px] text-neutral-500 uppercase tracking-wider font-mono">
+                <div className="tabular-nums text-[11px] text-neutral-500 uppercase tracking-wider">
                   Quick Picks:
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSelectiveSubpath("")}
-                    className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[11px] text-neutral-300 font-mono"
+                    className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[12px] text-neutral-300"
                   >
                     / (Root)
                   </button>
@@ -1585,7 +1601,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                     <button
                       type="button"
                       onClick={() => setSelectiveSubpath(currentPath)}
-                      className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[11px] text-emerald-400 font-mono"
+                      className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[12px] text-emerald-400"
                     >
                       {currentPath} (Current)
                     </button>
@@ -1600,7 +1616,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                         onClick={() =>
                           setSelectiveSubpath(currentPath ? `${currentPath}/${f.name}` : f.name)
                         }
-                        className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[11px] text-neutral-400 font-mono"
+                        className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[12px] text-neutral-400"
                       >
                         {f.name}
                       </button>
@@ -1608,7 +1624,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
                 </div>
               </div>
 
-              <div className="p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-2">
+              <div className="p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 text-[12px] text-neutral-400 flex items-center gap-2">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>Arkiv's home directory and active storage location are automatically exempted from this scan.</span>
               </div>
@@ -1633,7 +1649,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
               </button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Tag Manager Modal */}
@@ -1757,7 +1773,7 @@ const Menu: React.FC<{ onClose: () => void; align?: "left" | "right"; children: 
     <div
       ref={ref}
       role="menu"
-      className={`absolute top-full mt-1.5 z-50 min-w-[230px] p-1 rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl ${
+      className={`menu-in absolute top-full mt-1.5 z-50 min-w-[230px] p-1 rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl ${
         align === "right" ? "right-0" : "left-0"
       }`}
     >
@@ -1784,8 +1800,8 @@ const MenuItem: React.FC<{
     <span className="mt-0.5 text-neutral-400">{icon}</span>
     <span className="flex-1 min-w-0">
       <span className="block">{label}</span>
-      {hint && <span className="block text-[11px] text-neutral-500">{hint}</span>}
+      {hint && <span className="block text-[12px] text-neutral-500">{hint}</span>}
     </span>
-    {shortcut && <kbd className="mt-0.5 text-[10px] text-neutral-500 font-sans">{shortcut}</kbd>}
+    {shortcut && <kbd className="mt-0.5 text-[11px] text-neutral-500 font-sans">{shortcut}</kbd>}
   </button>
 );

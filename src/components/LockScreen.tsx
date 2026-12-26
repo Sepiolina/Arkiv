@@ -117,14 +117,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </div>
 
           {capsLock && (
-            <p className="flex items-center gap-1.5 text-[11px] text-amber-400">
+            <p className="flex items-center gap-1.5 text-[12px] text-amber-400">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Caps Lock is on
             </p>
           )}
 
           {totpRequired && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-[12px]">
                 <label
                   htmlFor="lock-totp-code"
                   className="text-neutral-400 flex items-center gap-1"
@@ -188,7 +188,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           {busy ? "Unlocking…" : cooldown > 0 ? `Wait ${cooldown}s` : "Unlock"}
         </button>
 
-        {path && <p className="text-[10px] text-neutral-600 text-center break-all">{path}</p>}
+        {path && <p className="text-[11px] text-neutral-600 text-center break-all">{path}</p>}
       </form>
     </div>
   );

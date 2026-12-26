@@ -183,7 +183,7 @@ export const CatalogSecurityPanel: React.FC = () => {
           )}
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">Catalog encryption</h3>
-            <p className="text-[11px] text-neutral-400">
+            <p className="text-[12px] text-neutral-400">
               {status.encrypted
                 ? "Encrypted at rest (AES-256). File names, paths, tags and hashes are unreadable without the passphrase."
                 : "Your catalog is stored unencrypted. Anyone with access to the data folder can read your file list."}
@@ -238,7 +238,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-neutral-200">2-step verification (offline TOTP)</div>
-                  <div className="text-[11px] text-neutral-400">
+                  <div className="text-[12px] text-neutral-400">
                     {status.totpEnabled
                       ? `Active · ${status.recoveryCodesRemaining ?? 0} recovery code${status.recoveryCodesRemaining === 1 ? "" : "s"} left`
                       : "Require a 6-digit authenticator code alongside your passphrase."}
@@ -251,7 +251,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSetupTotpOpen(true)}
-                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
+                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[12px] font-medium"
                 >
                   Set up offline 2FA
                 </button>
@@ -263,7 +263,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                       setMessage(null);
                       setMode("regenRecovery");
                     }}
-                    className="px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-[11px] font-medium inline-flex items-center gap-1"
+                    className="px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-[12px] font-medium inline-flex items-center gap-1"
                   >
                     <RefreshCw className="w-3 h-3" /> New recovery codes
                   </button>
@@ -273,7 +273,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                       setMessage(null);
                       setMode("disableTotp");
                     }}
-                    className="px-2.5 py-1 rounded-md bg-neutral-900 border border-neutral-800 hover:border-red-500/50 text-red-300 text-[11px] font-medium"
+                    className="px-2.5 py-1 rounded-md bg-neutral-900 border border-neutral-800 hover:border-red-500/50 text-red-300 text-[12px] font-medium"
                   >
                     Disable 2FA
                   </button>
@@ -287,13 +287,13 @@ export const CatalogSecurityPanel: React.FC = () => {
               <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
               <div>
                 <div className="text-xs font-medium text-neutral-200">Auto-lock & quick lock</div>
-                <div className="text-[11px] text-neutral-400">
-                  Press <kbd className="px-1 py-0.5 rounded bg-neutral-800 text-[10px] font-mono">Ctrl+Shift+L</kbd>{" "}
+                <div className="text-[12px] text-neutral-400">
+                  Press <kbd className="px-1 py-0.5 rounded bg-neutral-800 text-[11px] font-mono">Ctrl+Shift+L</kbd>{" "}
                   anytime to lock everything immediately.
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-300">
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-neutral-300">
               <label className="flex items-center gap-1.5">
                 <span className="text-neutral-400">Lock after idle:</span>
                 <select
@@ -304,7 +304,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                     setAutoLockMin(n);
                     setCatalogAutoLockMinutes(n);
                   }}
-                  className="px-2 py-1 rounded bg-neutral-900 border border-neutral-700 text-[11px] text-neutral-200"
+                  className="px-2 py-1 rounded bg-neutral-900 border border-neutral-700 text-[12px] text-neutral-200"
                 >
                   <option value={5}>5 min</option>
                   <option value={15}>15 min</option>
@@ -387,7 +387,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                   <div className="flex-1 h-1 rounded bg-neutral-800 overflow-hidden">
                     <div className={`h-full ${strength.tone}`} style={{ width: `${strength.pct}%` }} />
                   </div>
-                  <span className="text-[10px] text-neutral-400 w-14 text-right">{strength.label}</span>
+                  <span className="text-[11px] text-neutral-400 w-14 text-right">{strength.label}</span>
                 </div>
               )}
               <input
@@ -400,15 +400,15 @@ export const CatalogSecurityPanel: React.FC = () => {
                 className={field}
               />
               {next.length > 0 && tooShort && (
-                <p className="text-[11px] text-amber-400">Use at least {MIN_PASSPHRASE} characters.</p>
+                <p className="text-[12px] text-amber-400">Use at least {MIN_PASSPHRASE} characters.</p>
               )}
               {confirm.length > 0 && mismatch && (
-                <p className="text-[11px] text-amber-400">The passphrases do not match.</p>
+                <p className="text-[12px] text-amber-400">The passphrases do not match.</p>
               )}
             </>
           )}
           {mode === "enable" && (
-            <label className="flex items-start gap-2 text-[11px] text-neutral-300 cursor-pointer">
+            <label className="flex items-start gap-2 text-[12px] text-neutral-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={understood}
@@ -422,13 +422,13 @@ export const CatalogSecurityPanel: React.FC = () => {
             </label>
           )}
           {mode === "enable" && status.plaintextLeftovers.length > 0 && (
-            <p className="text-[11px] text-neutral-400">
+            <p className="text-[12px] text-neutral-400">
               {status.plaintextLeftovers.length} unencrypted older catalog file
               {status.plaintextLeftovers.length === 1 ? "" : "s"} will be securely deleted.
             </p>
           )}
           {mode === "remove" && (
-            <p className="text-[11px] text-amber-400">
+            <p className="text-[12px] text-amber-400">
               The catalog will be stored unencrypted on disk again (and any catalog 2FA settings will be removed).
             </p>
           )}
@@ -473,7 +473,7 @@ export const CatalogSecurityPanel: React.FC = () => {
                   setTimeout(() => setCopiedRecovery(false), 2500);
                 }
               }}
-              className="inline-flex items-center gap-1 text-[11px] text-neutral-300 hover:text-white"
+              className="inline-flex items-center gap-1 text-[12px] text-neutral-300 hover:text-white"
             >
               {copiedRecovery ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
               {copiedRecovery ? "Copied" : "Copy"}
@@ -495,7 +495,7 @@ export const CatalogSecurityPanel: React.FC = () => {
         </p>
       )}
 
-      <p className="text-[10px] text-neutral-600">
+      <p className="text-[11px] text-neutral-600">
         Covers the catalog only. Thumbnails, the settings file and your files on disk are not encrypted by this (use
         Secure folders or "Create archive" with a password for files).
       </p>

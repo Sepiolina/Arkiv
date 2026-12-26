@@ -65,6 +65,15 @@ export interface FileRow {
   tagIds?: number[];
 }
 
+export interface FilePreview {
+  /** `data:` URL */
+  image?: string | null;
+  width?: number | null;
+  height?: number | null;
+  text?: string | null;
+  textCut: boolean;
+}
+
 export interface FolderEntry {
   name: string;
   /** Volume-relative path of the folder. */

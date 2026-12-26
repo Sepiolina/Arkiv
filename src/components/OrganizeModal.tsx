@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   ArrowDown,
   ArrowUp,
@@ -213,11 +214,8 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby="organize-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
       onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="w-full max-w-4xl max-h-[88vh] flex flex-col bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden">
@@ -263,7 +261,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                       <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${active ? "text-emerald-400" : "text-neutral-500"}`} />
                       <span className="min-w-0">
                         <span className="block text-xs font-medium">{r.label}</span>
-                        <span className="block text-[11px] text-neutral-500 truncate">{r.hint}</span>
+                        <span className="block text-[12px] text-neutral-500 truncate">{r.hint}</span>
                       </span>
                     </button>
                   );
@@ -276,9 +274,9 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                 <div>
                   <div className="flex items-baseline justify-between mb-1.5">
                     <span className="text-xs font-medium text-neutral-300">Tag folders, in priority order</span>
-                    <span className="text-[11px] text-neutral-500">{priority.length} chosen</span>
+                    <span className="text-[12px] text-neutral-500">{priority.length} chosen</span>
                   </div>
-                  <p className="text-[11px] text-neutral-500 mb-2">
+                  <p className="text-[12px] text-neutral-500 mb-2">
                     A file with several of these tags goes into the first one's folder.
                   </p>
                   <ol className="space-y-1">
@@ -290,7 +288,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                           key={id}
                           className="flex items-center gap-2 pl-2 pr-1 py-1 rounded-md bg-neutral-950/60 border border-neutral-800 text-xs"
                         >
-                          <span className="w-4 text-[10px] text-neutral-500 tabular-nums text-right">{idx + 1}</span>
+                          <span className="w-4 text-[11px] text-neutral-500 tabular-nums text-right">{idx + 1}</span>
                           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: t.color || "#10b981" }} />
                           <span className="flex-1 min-w-0 truncate text-neutral-200">
                             {nestByCategory && t.category ? (
@@ -298,7 +296,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                             ) : null}
                             {t.name}
                           </span>
-                          <span className="text-[11px] text-neutral-500 tabular-nums">{tagUsage.get(id) || 0}</span>
+                          <span className="text-[12px] text-neutral-500 tabular-nums">{tagUsage.get(id) || 0}</span>
                           <button
                             type="button"
                             onClick={() => movePriority(idx, -1)}
@@ -361,7 +359,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                   />
                   <span>
                     Group tag folders by category
-                    <span className="block text-[11px] text-neutral-500">e.g. Places/Oslo instead of Oslo</span>
+                    <span className="block text-[12px] text-neutral-500">e.g. Places/Oslo instead of Oslo</span>
                   </span>
                 </label>
 
@@ -375,7 +373,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                     />
                     <span>
                       Collect files without these tags
-                      <span className="block text-[11px] text-neutral-500">Otherwise they stay where they are</span>
+                      <span className="block text-[12px] text-neutral-500">Otherwise they stay where they are</span>
                     </span>
                   </label>
                   {collectUntagged && (
@@ -413,7 +411,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                 placeholder="organized"
                 className="w-full px-2.5 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-xs font-mono text-neutral-100 focus:outline-hidden focus:border-emerald-500"
               />
-              <p className="mt-1 text-[11px] text-neutral-500">
+              <p className="mt-1 text-[12px] text-neutral-500">
                 Relative to each file's indexed folder. Leave empty to sort in place, or type a full path.
               </p>
             </div>
@@ -433,7 +431,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                 </span>
               ) : null}
             </div>
-            <div className="flex-1 min-h-[220px] overflow-y-auto p-3 space-y-1 font-mono text-[11px]">
+            <div className="tabular-nums flex-1 min-h-[220px] overflow-y-auto p-3 space-y-1 text-[12px]">
               {planError ? (
                 <div className="m-2 p-3 rounded-lg border border-amber-800/70 bg-amber-950/40 text-amber-200 font-sans text-xs">
                   {planError}
@@ -493,7 +491,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                             <span className="tabular-nums text-neutral-300">{items.length}</span> skipped:{" "}
                             {SKIP_TEXT[status] || status}
                           </summary>
-                          <ul className="mt-1 ml-4 font-mono text-[11px] space-y-0.5">
+                          <ul className="tabular-nums mt-1 ml-4 text-[12px] space-y-0.5">
                             {items.slice(0, 100).map((it) => (
                               <li key={it.fileId} className="truncate text-neutral-500" title={it.from}>
                                 {fileById.get(it.fileId)?.name || splitPath(it.from).pop()}
@@ -516,7 +514,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-neutral-800 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-neutral-500">You can undo this from Settings › History.</span>
+          <span className="text-[12px] text-neutral-500">You can undo this from Settings › History.</span>
           <div className="flex gap-2">
             <button
               type="button"
@@ -537,6 +535,6 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

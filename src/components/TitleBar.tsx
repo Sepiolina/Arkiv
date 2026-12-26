@@ -109,13 +109,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     <header
       id="app-titlebar"
       data-tauri-drag-region
-      onDoubleClick={inTauri || onToggleMaximize ? handleToggleMaximize : undefined}
-      className="h-9 shrink-0 select-none flex items-center justify-between gap-2 bg-neutral-900/95 backdrop-blur-md border-b border-neutral-800/90 text-neutral-300 z-40"
+      // In the app, the drag region itself maximizes on double-click. Doing it here too would undo that at once.
+      onDoubleClick={!inTauri && onToggleMaximize ? handleToggleMaximize : undefined}
+      className="h-9 shrink-0 select-none flex items-center justify-between gap-2 bg-neutral-900 border-b border-neutral-800/90 text-neutral-300 z-40"
     >
       {/* Left: Brand & current page */}
       <div
         data-tauri-drag-region
-        className="flex items-center gap-2 pl-3 min-w-0 shrink-0"
+        className="flex items-center gap-2 pl-3 min-w-0 shrink-0 sm:w-52"
       >
         <div
           data-tauri-drag-region
@@ -131,12 +132,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </span>
         {pageLabel && (
           <>
-            <span data-tauri-drag-region className="text-neutral-600 text-[11px]" aria-hidden="true">
+            <span data-tauri-drag-region className="text-neutral-600 text-[12px]" aria-hidden="true">
               /
             </span>
             <span
               data-tauri-drag-region
-              className="text-[11px] font-medium text-neutral-400 truncate max-w-[160px]"
+              className="text-[12px] font-medium text-neutral-400 truncate max-w-[160px]"
             >
               {pageLabel}
             </span>
@@ -156,11 +157,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             onMouseDown={stopDrag}
             onClick={onOpenCommandPalette}
             title="Open command palette (Ctrl+K)"
-            className="hidden sm:flex items-center gap-2 h-6 px-3 w-full max-w-xs rounded-md bg-neutral-950/70 hover:bg-neutral-800/80 border border-neutral-800 hover:border-neutral-700 text-[11px] text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
+            className="hidden sm:flex items-center gap-2 h-6 px-3 w-full max-w-xs rounded-md bg-neutral-950/70 hover:bg-neutral-800/80 border border-neutral-800 hover:border-neutral-700 text-[12px] text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
           >
             <Search className="w-3 h-3 shrink-0 text-neutral-500" />
             <span className="truncate flex-1 text-left">Jump to page or action…</span>
-            <kbd className="px-1.5 py-px rounded bg-neutral-900 border border-neutral-700/80 text-[9px] font-mono text-neutral-500 shrink-0">
+            <kbd className="px-1.5 py-px rounded bg-neutral-900 border border-neutral-700/80 text-[11px] font-mono text-neutral-500 shrink-0">
               Ctrl K
             </kbd>
           </button>

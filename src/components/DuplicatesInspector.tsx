@@ -23,7 +23,7 @@ import {
 } from "../duplicatesUtils";
 import { formatBytes, formatDate, getKindIcon } from "../format";
 import type { DriveInfo, DupGroup, FileRow, Kind, Tag } from "../types";
-import { Skeleton } from "./Skeleton";
+import { FileThumb } from "./FileThumb";
 
 interface DuplicatesInspectorProps {
   group: DupGroup;
@@ -31,8 +31,6 @@ interface DuplicatesInspectorProps {
   totalGroups: number;
   selected: Set<number>;
   ignored: boolean;
-  thumbUrl: string | null | undefined;
-  thumbLoading: boolean;
   driveById: Map<number, DriveInfo>;
   tagById: Map<number, Tag>;
   multiDrive: boolean;
@@ -45,6 +43,7 @@ interface DuplicatesInspectorProps {
   onClearGroup: (group: DupGroup) => void;
   onToggleIgnore: (hash: string) => void;
   onInspectFile: (file: FileRow) => void;
+  onLook: (hash: string) => void;
 }
 
 export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
@@ -53,8 +52,6 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
   totalGroups,
   selected,
   ignored,
-  thumbUrl,
-  thumbLoading,
   driveById,
   tagById,
   multiDrive,
@@ -67,12 +64,12 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
   onClearGroup,
   onToggleIgnore,
   onInspectFile,
+  onLook,
 }) => {
   const [copiedHash, setCopiedHash] = useState(false);
 
-  const primary = group.files[0];
+  const primary = group.files.find((f) => !f.offline && !f.missing) ?? group.files[0];
   const kind: Kind = primary?.kind ?? "other";
-  const KindIcon = getKindIcon(kind);
   const isSizeOnly = group.hash.startsWith("size-");
   const checkedCount = group.files.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0);
   const pathHighlights = useMemo(() => computePathHighlights(group.files), [group.files]);
@@ -115,7 +112,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
-          <span className="text-[11px] font-mono text-neutral-400 tabular-nums px-1">
+          <span className="text-[12px] text-neutral-400 tabular-nums px-1">
             {groupIndex + 1} / {totalGroups}
           </span>
           <button
@@ -135,7 +132,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
             type="button"
             onClick={() => onToggleIgnore(group.hash)}
             title={ignored ? "Restore set from ignored list (H)" : "Keep all copies and hide this set (H)"}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${
+            className={`px-2 py-1 rounded-md text-[12px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${
               ignored
                 ? "bg-amber-950/60 border-amber-800 text-amber-300"
                 : "bg-neutral-900 border-neutral-700/80 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800"
@@ -158,25 +155,17 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
 
       {/* Preview Hero */}
       <div className="p-3 border-b border-neutral-800/80 shrink-0 space-y-2.5">
-        <div className="w-full h-40 rounded-xl bg-neutral-950 border border-neutral-800/90 flex items-center justify-center overflow-hidden relative">
-          {thumbUrl ? (
-            <img
-              src={thumbUrl}
-              alt={primary?.name || "Preview"}
-              decoding="async"
-              className="thumb-in max-w-full max-h-full object-contain"
+        <div className="w-full h-56 rounded-xl bg-neutral-950 border border-neutral-800/90 overflow-hidden relative">
+          {primary && (
+            <FileThumb
+              file={primary}
+              fit="contain"
+              className="w-full h-full"
+              iconClassName="w-12 h-12 text-neutral-500"
+              onLook={() => onLook(group.hash)}
             />
-          ) : thumbLoading ? (
-            <Skeleton className="w-full h-full" />
-          ) : (
-            <div className="flex flex-col items-center gap-1.5 text-neutral-500">
-              <KindIcon className="w-10 h-10" />
-              <span className="text-[11px] uppercase tracking-wider font-mono">
-                {primary?.ext || kind}
-              </span>
-            </div>
           )}
-          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-neutral-900/90 border border-neutral-700/80 text-[10px] font-mono text-emerald-300 tabular-nums">
+          <span className="pointer-events-none absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-neutral-900/90 border border-neutral-700/80 text-[11px] text-emerald-300 tabular-nums">
             Save {formatBytes(group.wasted)}
           </span>
         </div>
@@ -185,7 +174,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
           <div className="text-xs font-semibold text-neutral-100 truncate" title={primary?.name}>
             {primary?.name || "Duplicate file"}
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-400 mt-0.5 tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-neutral-400 mt-0.5 tabular-nums">
             <span>{formatBytes(group.size)} each</span>
             <span className="text-neutral-600">·</span>
             <span>{group.files.length} copies</span>
@@ -196,7 +185,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
                   type="button"
                   onClick={() => void handleCopyHash()}
                   title="Copy content hash"
-                  className="inline-flex items-center gap-1 font-mono text-[10px] text-neutral-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                  className="tabular-nums inline-flex items-center gap-1 text-[11px] text-neutral-400 hover:text-emerald-300 transition-colors cursor-pointer"
                 >
                   {copiedHash ? (
                     <Check className="w-3 h-3 text-emerald-400" />
@@ -216,7 +205,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
             type="button"
             onClick={() => onKeepStrategy(group, "oldest")}
             title="Keep oldest copy in this set (E)"
-            className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[11px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+            className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[12px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
           >
             Keep oldest
           </button>
@@ -224,7 +213,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
             type="button"
             onClick={() => onKeepStrategy(group, "newest")}
             title="Keep newest copy in this set (N)"
-            className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[11px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+            className="px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[12px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
           >
             Keep newest
           </button>
@@ -232,7 +221,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
             type="button"
             onClick={() => onKeepStrategy(group, "cleanName")}
             title="Keep cleanest filename without (1) or Copy suffix (C)"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[11px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-neutral-700/80 bg-neutral-950/60 hover:bg-neutral-800 text-[12px] text-neutral-300 hover:text-neutral-100 transition-colors cursor-pointer"
           >
             <Sparkles className="w-3 h-3 text-emerald-400" />
             Clean name
@@ -242,7 +231,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
               type="button"
               onClick={() => onClearGroup(group)}
               title="Unselect all copies in this set (X)"
-              className="px-2 py-1 rounded-md text-[11px] text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors cursor-pointer ml-auto"
+              className="px-2 py-1 rounded-md text-[12px] text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors cursor-pointer ml-auto"
             >
               Reset
             </button>
@@ -252,7 +241,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
 
       {/* Copies breakdown */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 flex items-center justify-between">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 flex items-center justify-between">
           <span>Copies ({group.files.length})</span>
           <span>
             {checkedCount === 0
@@ -298,12 +287,12 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
                       {file.name}
                     </span>
                     {isLastUnchecked && (
-                      <span className="px-1.5 py-px rounded bg-emerald-950 border border-emerald-800 text-[10px] font-medium text-emerald-300">
+                      <span className="px-1.5 py-px rounded bg-emerald-950 border border-emerald-800 text-[11px] font-medium text-emerald-300">
                         Kept
                       </span>
                     )}
                     {isChecked && (
-                      <span className="px-1.5 py-px rounded bg-red-950 border border-red-800 text-[10px] font-medium text-red-300">
+                      <span className="px-1.5 py-px rounded bg-red-950 border border-red-800 text-[11px] font-medium text-red-300">
                         Remove
                       </span>
                     )}
@@ -316,7 +305,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
                     onKeepOnly(group, file.id);
                   }}
                   aria-label={`Inspector keep only ${file.name}`}
-                  className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${
+                  className={`shrink-0 px-2 py-0.5 rounded text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${
                     isLastUnchecked
                       ? "bg-emerald-950/70 border-emerald-700 text-emerald-300"
                       : "bg-neutral-900 border-neutral-700 text-neutral-300 hover:border-emerald-700 hover:text-emerald-300"
@@ -329,7 +318,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
 
               {/* Path with diff emphasis */}
               <div
-                className="text-[11px] font-mono break-all text-neutral-500"
+                className="tabular-nums text-[12px] break-all text-neutral-500"
                 title={file.absPath || file.relPath}
               >
                 {hl ? (
@@ -346,7 +335,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
               </div>
 
               {/* Badges row */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {multiDrive && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-px rounded bg-neutral-800 border border-neutral-700 text-neutral-300">
                     <HardDrive className="w-2.5 h-2.5 text-neutral-400" />
@@ -386,10 +375,10 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
 
               {/* Footer: date + quick file actions */}
               <div
-                className="flex items-center justify-between pt-1 border-t border-neutral-800/60 text-[10px] text-neutral-500"
+                className="flex items-center justify-between pt-1 border-t border-neutral-800/60 text-[11px] text-neutral-500"
                 onClick={(e) => e.stopPropagation()}
               >
-                <span className="font-mono tabular-nums">{formatDate(file.mtimeNs)}</span>
+                <span className="tabular-nums">{formatDate(file.mtimeNs)}</span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -425,7 +414,7 @@ export const DuplicatesInspector: React.FC<DuplicatesInspectorProps> = ({
       </div>
 
       {/* Keyboard cheat-sheet strip */}
-      <div className="px-3 py-2 border-t border-neutral-800 text-[10px] text-neutral-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 shrink-0">
+      <div className="px-3 py-2 border-t border-neutral-800 text-[11px] text-neutral-500 flex flex-wrap items-center gap-x-2.5 gap-y-1 shrink-0">
         <span>
           <kbd className="px-1 py-px rounded bg-neutral-800 border border-neutral-700 font-mono text-neutral-300">
             J

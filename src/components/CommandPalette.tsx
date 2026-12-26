@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   ArrowRightLeft,
   FolderLock,
@@ -133,11 +134,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-label="Command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] p-4 bg-black/60 backdrop-blur-xs"
+      align="top"
       onMouseDown={onClose}
     >
       <div
@@ -188,10 +187,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   <Icon className={`w-4 h-4 shrink-0 ${active ? "text-emerald-400" : "text-neutral-400"}`} />
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-medium truncate">{item.label}</div>
-                    {item.hint && <div className="text-[11px] text-neutral-500 truncate">{item.hint}</div>}
+                    {item.hint && <div className="text-[12px] text-neutral-500 truncate">{item.hint}</div>}
                   </div>
                   {item.shortcut && (
-                    <kbd className="px-1.5 py-0.5 rounded bg-neutral-950 border border-neutral-800 text-[10px] font-mono text-neutral-400 shrink-0">
+                    <kbd className="px-1.5 py-0.5 rounded bg-neutral-950 border border-neutral-800 text-[11px] font-mono text-neutral-400 shrink-0">
                       {item.shortcut}
                     </kbd>
                   )}
@@ -201,11 +200,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           )}
         </div>
 
-        <div className="px-4 py-2 border-t border-neutral-800 bg-neutral-950/60 flex items-center justify-between text-[10px] text-neutral-500">
+        <div className="px-4 py-2 border-t border-neutral-800 bg-neutral-950/60 flex items-center justify-between text-[11px] text-neutral-500">
           <span>↑↓ to navigate · Enter to run · Esc to close</span>
-          <span className="font-mono">Ctrl+K</span>
+          <span className="tabular-nums ">Ctrl+K</span>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

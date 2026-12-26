@@ -46,7 +46,7 @@ export const Empty: React.FC<EmptyProps> = ({
           {action.label}
         </button>
       )}
-      {note && <p className="text-[11px] text-neutral-500 max-w-sm mt-3 leading-relaxed">{note}</p>}
+      {note && <p className="text-[12px] text-neutral-500 max-w-sm mt-3 leading-relaxed">{note}</p>}
     </div>
   );
 };

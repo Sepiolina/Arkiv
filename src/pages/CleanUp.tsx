@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Copy, Flame, PieChart } from "lucide-react";
+import { KeepAlive } from "../components/KeepAlive";
 import { Duplicates } from "./Duplicates";
 import { SafeDelete } from "./SafeDelete";
 import { Stats } from "./Stats";
@@ -45,7 +46,7 @@ export const CleanUp: React.FC = () => {
 
   return (
     <div id="page-cleanup" className="flex-1 flex flex-col min-h-0 bg-neutral-950">
-      <div className="px-4 pt-3 pb-2 border-b border-neutral-800 flex flex-wrap items-end justify-between gap-3 shrink-0">
+      <div className="px-4 pt-3 pb-2 border-b border-neutral-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-base font-semibold text-neutral-100">Clean up</h1>
           <p className="text-xs text-neutral-500 [@media(max-height:560px)]:hidden">Get space back. Arkiv always asks first, and you can undo it.</p>
@@ -76,21 +77,23 @@ export const CleanUp: React.FC = () => {
         </div>
       </div>
 
-      {visited.has("duplicates") && (
-        <div className={view === "duplicates" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
-          <Duplicates onOpenTrash={() => choose("shred")} />
-        </div>
-      )}
-      {visited.has("space") && (
-        <div className={view === "space" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
-          <Stats />
-        </div>
-      )}
-      {visited.has("shred") && (
-        <div className={view === "shred" ? "flex-1 flex flex-col min-h-0" : "hidden"}>
-          <SafeDelete />
-        </div>
-      )}
+      <div className="relative flex-1 min-h-0">
+        {visited.has("duplicates") && (
+          <KeepAlive active={view === "duplicates"}>
+            <Duplicates onOpenTrash={() => choose("shred")} />
+          </KeepAlive>
+        )}
+        {visited.has("space") && (
+          <KeepAlive active={view === "space"}>
+            <Stats />
+          </KeepAlive>
+        )}
+        {visited.has("shred") && (
+          <KeepAlive active={view === "shred"}>
+            <SafeDelete />
+          </KeepAlive>
+        )}
+      </div>
     </div>
   );
 };

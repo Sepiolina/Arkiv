@@ -10,6 +10,7 @@ pub mod rules;
 pub mod scan;
 pub mod shred;
 pub mod persist;
+pub mod preview;
 pub mod store;
 pub mod system_files;
 pub mod table;
@@ -42,7 +43,7 @@ pub use organize::{
 pub use query::{
     add_scanned_files_to_catalog, browse_files, calculate_stats, determine_kind, find_duplicates,
     find_duplicates_with_progress, get_catalog_files, open_file_externally, open_path_with_system,
-    resolve_thumb_url, reveal_file_in_explorer, search_files, DupGroup, DupPage, DupProgress,
+    preview_file, resolve_thumb_url, reveal_file_in_explorer, search_files, DupGroup, DupPage, DupProgress,
     FilePage, FileRow, Filters, Kind, KindStat, Stats,
 };
 pub use scan::{

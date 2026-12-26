@@ -45,7 +45,7 @@ export const TableSkeleton: React.FC<{ rows?: number; showCheckbox?: boolean }> 
     role="status"
     aria-busy="true"
     aria-label="Loading files"
-    className="@container flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none"
+    className="late @container flex-1 flex flex-col min-h-0 bg-neutral-950 border border-neutral-800/80 rounded-lg overflow-hidden select-none"
   >
     <span className="sr-only">Loading files…</span>
     <div className="h-9 px-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center shrink-0">
@@ -92,7 +92,7 @@ export const GridSkeleton: React.FC<{ count?: number }> = ({ count = 12 }) => (
     role="status"
     aria-busy="true"
     aria-label="Loading files"
-    className="flex-1 min-h-0 overflow-hidden p-3 bg-neutral-950 border border-neutral-800/80 rounded-lg select-none"
+    className="late flex-1 min-h-0 overflow-hidden p-3 bg-neutral-950 border border-neutral-800/80 rounded-lg select-none"
   >
     <span className="sr-only">Loading files…</span>
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
@@ -111,7 +111,7 @@ export const ListSkeleton: React.FC<{ rows?: number; label?: string }> = ({
     role="status"
     aria-busy="true"
     aria-label={label}
-    className="flex flex-col gap-2 w-full select-none"
+    className="late flex flex-col gap-2 w-full select-none"
   >
     <span className="sr-only">{label}…</span>
     {Array.from({ length: rows }, (_, i) => (
@@ -131,7 +131,7 @@ export const ListSkeleton: React.FC<{ rows?: number; label?: string }> = ({
 );
 
 export const PageSkeleton: React.FC = () => (
-  <div className="flex-1 flex flex-col min-h-0 p-3 gap-3 bg-neutral-950">
+  <div className="late flex-1 flex flex-col min-h-0 p-3 gap-3 bg-neutral-950">
     <div
       aria-hidden="true"
       className="h-10 rounded-lg border border-neutral-800/80 bg-neutral-900/60 px-3 flex items-center gap-3 shrink-0"

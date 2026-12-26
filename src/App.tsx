@@ -3,6 +3,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HealthBanner } from "./components/HealthBanner";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { KeepAlive } from "./components/KeepAlive";
 import { NAV_GROUPS, Sidebar } from "./components/Sidebar";
 import { PageSkeleton } from "./components/Skeleton";
 import { StatusBar } from "./components/StatusBar";
@@ -18,24 +19,21 @@ import { isTauri, lockAllSecurity, prepareUnplug } from "./api";
 import { lazyWithRetry } from "./lazyWithRetry";
 import { Page } from "./types";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
+import { QuickLook } from "./components/QuickLook";
 import { ToastProvider, useToast } from "./toast";
 
 // Code-split heavy secondary pages to reduce initial bundle parse time on cold start.
-const loadCleanUp = () => import("./pages/CleanUp");
-const loadCompare = () => import("./pages/Compare");
-const loadSettings = () => import("./pages/Settings");
-const loadVault = () => import("./pages/Vault");
-const loadTransfer = () => import("./pages/Transfer");
-const loadOrganize = () => import("./pages/Organize");
-const loadHistory = () => import("./pages/History");
 
-const CleanUp = lazyWithRetry(() => loadCleanUp().then((m) => ({ default: m.CleanUp })));
-const Compare = lazyWithRetry(() => loadCompare().then((m) => ({ default: m.Compare })));
-const Settings = lazyWithRetry(() => loadSettings().then((m) => ({ default: m.Settings })));
-const Vault = lazyWithRetry(() => loadVault().then((m) => ({ default: m.Vault })));
-const Transfer = lazyWithRetry(() => loadTransfer().then((m) => ({ default: m.Transfer })));
-const Organize = lazyWithRetry(() => loadOrganize().then((m) => ({ default: m.Organize })));
-const History = lazyWithRetry(() => loadHistory().then((m) => ({ default: m.History })));
+const CleanUp = lazyWithRetry(() => import("./pages/CleanUp"), (m) => m.CleanUp);
+const Compare = lazyWithRetry(() => import("./pages/Compare"), (m) => m.Compare);
+const Settings = lazyWithRetry(() => import("./pages/Settings"), (m) => m.Settings);
+const Vault = lazyWithRetry(() => import("./pages/Vault"), (m) => m.Vault);
+const Transfer = lazyWithRetry(() => import("./pages/Transfer"), (m) => m.Transfer);
+const Organize = lazyWithRetry(() => import("./pages/Organize"), (m) => m.Organize);
+const History = lazyWithRetry(() => import("./pages/History"), (m) => m.History);
+
+/** These start fresh each time: Settings re-reads everything, and nothing decrypted stays around. */
+const NOT_KEPT: ReadonlySet<Page> = new Set<Page>(["vault", "settings"]);
 
 /** Number keys follow the sidebar order ("o" for Organize, added later). */
 export const PAGE_KEYS: Record<string, Page> = {
@@ -71,12 +69,15 @@ function MainLayout({
   onTitleBarChange: (slot: TitleBarSlot) => void;
 }) {
   const [page, setPage] = useState<Page>("browse");
+  // Pages stay open once visited, so going back is instant and nothing is lost.
+  const [opened, setOpened] = useState<readonly Page[]>(["browse"]);
+  if (!opened.includes(page)) setOpened([...opened, page]);
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Cross-page navigation: Browse → Tags (with tags preselected) and Tags → Browse (a folder).
-  const [tagsInitial, setTagsInitial] = useState<number[] | undefined>(undefined);
+  const [tagsInitial, setTagsInitial] = useState<{ ids: number[]; nonce: number } | null>(null);
   const [browseJump, setBrowseJump] = useState<{ volumeId: number; path: string; nonce: number } | null>(null);
   const [transferPreset, setTransferPreset] = useState<{ source: string; nonce: number } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -111,13 +112,7 @@ function MainLayout({
   // Prefetch lazily-loaded page chunks while idle after mount.
   useEffect(() => {
     const prefetch = () => {
-      void loadCleanUp().catch(() => {});
-      void loadCompare().catch(() => {});
-      void loadSettings().catch(() => {});
-      void loadVault().catch(() => {});
-      void loadTransfer().catch(() => {});
-      void loadOrganize().catch(() => {});
-      void loadHistory().catch(() => {});
+      for (const p of [CleanUp, Compare, Settings, Vault, Transfer, Organize, History]) void p.preload().catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void) => number;
@@ -155,10 +150,13 @@ function MainLayout({
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // While a dialog is open, only its own keys count.
+      const dialogOpen = !paletteOpen && !shortcutsOpen && !!document.querySelector('[aria-modal="true"]');
+
       // Command Palette (Ctrl+K / Cmd+K) works even when an input is focused.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPaletteOpen((prev) => !prev);
+        if (!dialogOpen) setPaletteOpen((prev) => !prev);
         return;
       }
 
@@ -188,11 +186,13 @@ function MainLayout({
         return;
       }
 
-      if (isInput || paletteOpen) return;
+      if (isInput || paletteOpen || dialogOpen) return;
 
       if (e.key === "?" || (e.shiftKey && e.key === "/")) {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
+      } else if (shortcutsOpen) {
+        return;
       } else if (e.key === "[" || (e.ctrlKey && e.key.toLowerCase() === "b")) {
         e.preventDefault();
         toggleSidebarCollapse();
@@ -200,7 +200,9 @@ function MainLayout({
         toggleTheme();
       } else if (e.key === "/") {
         // Focus the current page's filter box, if it has one.
-        const box = document.querySelector<HTMLInputElement>("[data-page-filter]");
+        const box = Array.from(document.querySelectorAll<HTMLInputElement>("[data-page-filter]")).find(
+          (el) => !el.closest("[data-page-hidden]"),
+        );
         if (box) {
           e.preventDefault();
           box.focus();
@@ -215,64 +217,39 @@ function MainLayout({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [shortcutsOpen, paletteOpen, toggleTheme, toggleSidebarCollapse, handleLockAll]);
 
-  const renderPageContent = () => {
-    switch (page) {
-      case "browse":
-        return (
-          <Browse
-            jumpTo={browseJump}
-            onShowTagsEverywhere={(ids) => {
-              setTagsInitial(ids);
-              setPage("tags");
-            }}
-          />
-        );
-      case "tags":
-        return (
-          <Tags
-            initialTagIds={tagsInitial}
-            onOpenFolder={(volumeId, path) => {
-              setBrowseJump({ volumeId, path, nonce: Date.now() });
-              setPage("browse");
-            }}
-          />
-        );
-      case "search":
-        return <Search />;
-      case "organize":
-        return <Organize onGoDrives={() => setPage("drives")} />;
-      case "cleanup":
-        return <CleanUp />;
-      case "compare":
-        return <Compare />;
-      case "drives":
-        return (
-          <Drives
-            onOpen={(volumeId, path) => {
-              setBrowseJump({ volumeId, path, nonce: Date.now() });
-              setPage("browse");
-            }}
-            onTransfer={(source) => {
-              setTransferPreset({ source, nonce: Date.now() });
-              setPage("transfer");
-            }}
-          />
-        );
-      case "transfer":
-        return <Transfer preset={transferPreset} onWipeDrive={() => setPage("drives")} />;
-      case "vault":
-        return <Vault />;
-      case "history":
-        return <History />;
-      case "settings":
-        return <Settings />;
-      default:
-        return null;
-    }
+  // Made once, so switching pages doesn't redraw the ones in the background.
+  const openFolder = useCallback((volumeId: number, path: string) => {
+    setBrowseJump({ volumeId, path, nonce: Date.now() });
+    setPage("browse");
+  }, []);
+  const showTags = useCallback((ids: number[]) => {
+    setTagsInitial({ ids, nonce: Date.now() });
+    setPage("tags");
+  }, []);
+  const copyFrom = useCallback((source: string) => {
+    setTransferPreset({ source, nonce: Date.now() });
+    setPage("transfer");
+  }, []);
+  const goDrives = useCallback(() => setPage("drives"), []);
+  const pages: Record<Page, React.ReactNode> = {
+    browse: useMemo(() => <Browse jumpTo={browseJump} onShowTagsEverywhere={showTags} />, [browseJump, showTags]),
+    tags: useMemo(
+      () => <Tags initialTagIds={tagsInitial?.ids} initialNonce={tagsInitial?.nonce} onOpenFolder={openFolder} />,
+      [tagsInitial, openFolder],
+    ),
+    search: useMemo(() => <Search />, []),
+    organize: useMemo(() => <Organize onGoDrives={goDrives} />, [goDrives]),
+    cleanup: useMemo(() => <CleanUp />, []),
+    compare: useMemo(() => <Compare />, []),
+    drives: useMemo(() => <Drives onOpen={openFolder} onTransfer={copyFrom} />, [openFolder, copyFrom]),
+    transfer: useMemo(() => <Transfer preset={transferPreset} onWipeDrive={goDrives} />, [transferPreset, goDrives]),
+    vault: useMemo(() => <Vault />, []),
+    history: useMemo(() => <History />, []),
+    settings: useMemo(() => <Settings />, []),
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-neutral-950 text-neutral-100 font-sans transition-colors duration-150">
+    <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-neutral-950 text-neutral-100 font-sans">
       {/* Main split: Sidebar + current page */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar
@@ -285,13 +262,17 @@ function MainLayout({
         />
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-neutral-950">
           <HealthBanner onOpenSettings={() => setPage("settings")} />
-          <ErrorBoundary key={page} label={PAGE_LABELS[page]}>
-            <Suspense fallback={<PageSkeleton />}>
-              <div key={page} className="page-enter flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-                {renderPageContent()}
-              </div>
-            </Suspense>
-          </ErrorBoundary>
+          <div className="relative flex-1 min-h-0 min-w-0">
+            {opened
+              .filter((p) => p === page || !NOT_KEPT.has(p))
+              .map((p) => (
+                <KeepAlive key={p} active={p === page}>
+                  <ErrorBoundary label={PAGE_LABELS[p]} resetKey={p === page}>
+                    <Suspense fallback={<PageSkeleton />}>{pages[p]}</Suspense>
+                  </ErrorBoundary>
+                </KeepAlive>
+              ))}
+          </div>
         </main>
       </div>
 
@@ -318,6 +299,8 @@ function MainLayout({
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      <QuickLook />
     </div>
   );
 }
@@ -332,7 +315,7 @@ function AppShell() {
 
   return (
     <div
-      className={`flex flex-col h-screen w-screen overflow-hidden bg-neutral-950 text-neutral-100 font-sans transition-colors duration-150 ${
+      className={`flex flex-col h-screen w-screen overflow-hidden bg-neutral-950 text-neutral-100 font-sans ${
         inTauri && !isMaximized ? "border border-neutral-800/90" : ""
       }`}
     >

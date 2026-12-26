@@ -195,6 +195,11 @@ fn shred_file_with(p: &Path, method: ShredMethod, progress: &mut dyn FnMut(u64))
     if !md.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
     }
+    // The small picture Arkiv kept of it must go too.
+    if let Some(picture) = crate::preview::kept_picture_of(p, &md) {
+        overwrite(&picture, method, &mut |_| {})?;
+        fs::remove_file(&picture)?;
+    }
     make_writable(p);
     let len = overwrite(p, method, progress)?;
     let hidden = random_sibling(p);

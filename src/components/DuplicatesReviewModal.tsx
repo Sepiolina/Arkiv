@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,7 +16,9 @@ import {
   folderOf,
 } from "../duplicatesUtils";
 import { formatBytes } from "../format";
+import { openLook } from "../quickLook";
 import type { DupGroup, FileRow, Tag } from "../types";
+import { FileThumb } from "./FileThumb";
 
 interface DuplicatesReviewModalProps {
   open: boolean;
@@ -102,11 +105,8 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
   const hiddenFilesCount = selectedFiles.length - shownFiles.length;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby="dup-review-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs select-none"
       onClick={() => !isTrashing && onCancel()}
     >
       <div
@@ -144,7 +144,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
           {/* Safety summary pill bar */}
           <div className="grid grid-cols-3 gap-2">
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
-              <div className="text-[10px] uppercase tracking-wider text-neutral-500">
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500">
                 Space to get back
               </div>
               <div className="text-sm font-semibold text-emerald-400 tabular-nums mt-0.5">
@@ -152,7 +152,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
               </div>
             </div>
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
-              <div className="text-[10px] uppercase tracking-wider text-neutral-500">
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500">
                 Goes to the trash
               </div>
               <div className="text-sm font-semibold text-red-300 tabular-nums mt-0.5">
@@ -160,7 +160,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
               </div>
             </div>
             <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800">
-              <div className="text-[10px] uppercase tracking-wider text-neutral-500">
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500">
                 Copies that stay
               </div>
               <div className="text-sm font-semibold text-neutral-100 tabular-nums mt-0.5 flex items-center gap-1">
@@ -187,7 +187,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                     {tagPlan.uniqueTagIds.length === 1 ? "tag" : "tags"} to kept copies before trashing
                   </span>
                 </div>
-                <p className="text-[11px] text-neutral-400 leading-relaxed">
+                <p className="text-[12px] text-neutral-400 leading-relaxed">
                   {tagPlan.affectedGroups}{" "}
                   {tagPlan.affectedGroups === 1 ? "set has" : "sets have"} tags on files you&apos;re removing that aren&apos;t on the kept copy.
                 </p>
@@ -197,7 +197,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                     return (
                       <span
                         key={tid}
-                        className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-neutral-900 border border-neutral-700 text-[10px] text-neutral-300"
+                        className="inline-flex items-center gap-1 px-1.5 py-px rounded-full bg-neutral-900 border border-neutral-700 text-[11px] text-neutral-300"
                       >
                         <span
                           className="w-1.5 h-1.5 rounded-full"
@@ -217,14 +217,14 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             <div className="flex items-center justify-between gap-2.5 p-3 rounded-lg bg-amber-950/40 border border-amber-800/70 text-amber-200">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                <span className="text-[11px]">
+                <span className="text-[12px]">
                   {offlineSelectedCount} selected {offlineSelectedCount === 1 ? "file is" : "files are"} on an offline drive and will be skipped.
                 </span>
               </div>
               <button
                 type="button"
                 onClick={onDeselectOffline}
-                className="shrink-0 px-2 py-1 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-700 text-[11px] font-medium text-amber-100 cursor-pointer"
+                className="shrink-0 px-2 py-1 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-700 text-[12px] font-medium text-amber-100 cursor-pointer"
               >
                 Deselect offline
               </button>
@@ -236,7 +236,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
             <div className="flex items-center justify-between gap-2.5 p-3 rounded-lg bg-amber-950/40 border border-amber-800/70 text-amber-200">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                <span className="text-[11px]">
+                <span className="text-[12px]">
                   {systemSelectedCount.toLocaleString()}{" "}
                   {systemSelectedCount === 1 ? "file belongs" : "files belong"} to the system or to an app. An app may stop
                   working without {systemSelectedCount === 1 ? "it" : "them"}.
@@ -245,7 +245,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
               <button
                 type="button"
                 onClick={onDeselectSystem}
-                className="shrink-0 px-2 py-1 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-700 text-[11px] font-medium text-amber-100 cursor-pointer"
+                className="shrink-0 px-2 py-1 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-700 text-[12px] font-medium text-amber-100 cursor-pointer"
               >
                 Leave them out
               </button>
@@ -255,14 +255,14 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
           {/* View toggle + list */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-neutral-300">
+              <span className="text-[12px] font-semibold text-neutral-300">
                 What goes
               </span>
               <div className="flex items-center gap-1 p-0.5 rounded-md bg-neutral-950 border border-neutral-800">
                 <button
                   type="button"
                   onClick={() => setView("files")}
-                  className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
                     view === "files"
                       ? "bg-neutral-800 text-neutral-100"
                       : "text-neutral-400 hover:text-neutral-200"
@@ -273,7 +273,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setView("folders")}
-                  className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
                     view === "folders"
                       ? "bg-neutral-800 text-neutral-100"
                       : "text-neutral-400 hover:text-neutral-200"
@@ -284,7 +284,7 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg border border-neutral-800 bg-neutral-950 divide-y divide-neutral-800/70 max-h-56 overflow-y-auto">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950 divide-y divide-neutral-800/70 max-h-72 overflow-y-auto">
               {view === "folders" ? (
                 folderBreakdown.map((item) => (
                   <div
@@ -293,11 +293,11 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <Folder className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                      <span className="font-mono text-[11px] text-neutral-200 truncate" title={item.folder}>
+                      <span className="tabular-nums text-[12px] text-neutral-200 truncate" title={item.folder}>
                         {item.folder}
                       </span>
                     </div>
-                    <span className="shrink-0 font-mono text-[11px] text-neutral-400 tabular-nums">
+                    <span className="shrink-0 text-[12px] text-neutral-400 tabular-nums">
                       {item.count.toLocaleString()} · {formatBytes(item.bytes)}
                     </span>
                   </div>
@@ -309,16 +309,22 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                       key={file.id}
                       className="px-3 py-2 flex items-center justify-between gap-3"
                     >
+                      <FileThumb
+                        file={file}
+                        className="w-11 h-11 rounded-md"
+                        iconClassName="w-5 h-5 text-neutral-500"
+                        onLook={() => openLook(selectedFiles.map((x) => x.file), file, () => "An identical copy stays")}
+                      />
                       <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-medium text-neutral-200 truncate">
+                        <div className="text-[12px] font-medium text-neutral-200 truncate">
                           {file.name}
                         </div>
-                        <div className="text-[10px] font-mono text-neutral-500 truncate">
+                        <div className="tabular-nums text-[11px] text-neutral-500 truncate">
                           {folderOf(file)}
                         </div>
                         {keptSample && (
                           <div
-                            className="text-[10px] font-mono text-emerald-400/80 truncate"
+                            className="tabular-nums text-[11px] text-emerald-400/80 truncate"
                             title={`${folderOf(keptSample)}/${keptSample.name}`}
                           >
                             <CheckCircle2 className="w-2.5 h-2.5 inline" /> stays: {keptSample.name} in{" "}
@@ -326,13 +332,13 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
                           </div>
                         )}
                       </div>
-                      <span className="shrink-0 font-mono text-[11px] text-neutral-400 tabular-nums">
+                      <span className="shrink-0 text-[12px] text-neutral-400 tabular-nums">
                         {formatBytes(file.size)}
                       </span>
                     </div>
                   ))}
                   {hiddenFilesCount > 0 && (
-                    <div className="px-3 py-2 text-center text-[11px] text-neutral-500">
+                    <div className="px-3 py-2 text-center text-[12px] text-neutral-500">
                       …and {hiddenFilesCount.toLocaleString()} more files
                     </div>
                   )}
@@ -367,6 +373,6 @@ export const DuplicatesReviewModal: React.FC<DuplicatesReviewModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

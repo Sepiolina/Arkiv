@@ -66,8 +66,11 @@ fn usb_ssd_to_notebook() {
     // 2. Start, and press Stop (from another thread, like the UI does) once
     //    a few hundred files are done.
     let log_path = pc.join(LOG);
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let copy_over = over.clone();
     let stopper = std::thread::spawn(move || {
-        for _ in 0..20_000 {
+        // For as long as the copy runs, however slow the computer is.
+        while !copy_over.load(std::sync::atomic::Ordering::SeqCst) {
             let lines = fs::read_to_string(&log_path).map(|s| s.lines().count()).unwrap_or(0);
             if lines >= 300 {
                 transfer::cancel();
@@ -76,8 +79,10 @@ fn usb_ssd_to_notebook() {
             std::thread::sleep(std::time::Duration::from_micros(200));
         }
     });
-    let r = transfer::run_transfer(&o, &mut |_| {}).unwrap();
+    let r = transfer::run_transfer(&o, &mut |_| {});
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
     stopper.join().unwrap();
+    let r = r.unwrap();
     assert!(r.cancelled);
     assert!(r.copied_files < files);
     let after_stop = r.copied_files;

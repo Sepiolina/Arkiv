@@ -160,7 +160,7 @@ export const TagInput: React.FC<TagInputProps> = ({
                 {t.category && <span className="text-neutral-500">{t.category} / </span>}
                 {t.name}
               </span>
-              <span className="text-[11px] text-neutral-500 tabular-nums">{t.count ?? 0}</span>
+              <span className="text-[12px] text-neutral-500 tabular-nums">{t.count ?? 0}</span>
             </li>
           ))}
           {canCreate && (

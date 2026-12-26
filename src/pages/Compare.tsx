@@ -1,4 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "../components/Overlay";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
@@ -28,7 +29,7 @@ import {
   pickLocalDirectory,
 } from "../api";
 import { formatBytes, formatDate } from "../format";
-import { useToast } from "../toast";
+import { useCatalogChanged, useToast } from "../toast";
 import { CompareResult, DiffStatus, DriveInfo, FileRow, Root } from "../types";
 
 const escapeHtml = (s: string) =>
@@ -80,13 +81,22 @@ export const Compare: React.FC = () => {
   }, [activePickerTarget]);
 
   useEffect(() => {
-    const loadPrereqs = async () => {
+    void loadPrereqs(true);
+  }, []);
+  // The catalog changed while the user was elsewhere: fresh lists, same choices.
+  useCatalogChanged((returning) => {
+    void loadPrereqs(false);
+    if (returning) setResult(null); // compared before the change
+  });
+
+  const loadPrereqs = async (first: boolean) => {
       try {
         const [r, d] = await Promise.all([listRoots(), listDrives()]);
         setRoots(r);
         setDrives(d);
         const stored = getStoredFiles();
         setCatalogFiles(stored);
+        if (!first && roots.length > 0) return;
 
         if (r.length >= 2) {
           setFolderA(r[0].relPath);
@@ -101,9 +111,7 @@ export const Compare: React.FC = () => {
       } catch (err) {
         console.error("Failed to load roots for comparison:", err);
       }
-    };
-    loadPrereqs();
-  }, []);
+  };
 
   // Distinct catalog directory paths
   const catalogDirectories = useMemo(() => {
@@ -420,9 +428,9 @@ export const Compare: React.FC = () => {
             <GitCompare className="w-4 h-4" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-neutral-100">Folder Comparison & Diff</h1>
-            <p className="text-[11px] text-neutral-400">
-              Deep binary and structural diffing between directories or drives
+            <h1 className="text-base font-semibold text-neutral-100">Compare folders</h1>
+            <p className="text-[12px] text-neutral-400">
+              See what is different between two folders or drives.
             </p>
           </div>
         </div>
@@ -464,14 +472,14 @@ export const Compare: React.FC = () => {
             {/* Presets only when 2 or more real cataloged roots exist */}
             {roots.length >= 2 && (
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-[11px] text-neutral-400">Roots:</span>
+                <span className="text-[12px] text-neutral-400">Roots:</span>
                 <button
                   type="button"
                   onClick={() => {
                     setFolderA(roots[0].relPath);
                     setFolderB(roots[1].relPath);
                   }}
-                  className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[11px] text-neutral-300 font-mono cursor-pointer transition-colors"
+                  className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[12px] text-neutral-300 cursor-pointer transition-colors"
                 >
                   {roots[0].alias || roots[0].relPath} ↔ {roots[1].alias || roots[1].relPath}
                 </button>
@@ -546,15 +554,15 @@ export const Compare: React.FC = () => {
               </div>
 
               {/* Status & Preview Badge */}
-              <div className="pt-1 flex items-center justify-between text-[11px]">
+              <div className="pt-1 flex items-center justify-between text-[12px]">
                 {folderA ? (
                   countA > 0 ? (
-                    <span className="flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-900/60 px-2.5 py-0.5 rounded-md font-mono">
+                    <span className="tabular-nums flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-900/60 px-2.5 py-0.5 rounded-md">
                       <Check className="w-3 h-3 text-emerald-400" />
                       <span>{countA} file(s) indexed in catalog</span>
                     </span>
                   ) : (
-                    <span className="text-neutral-400 bg-neutral-900 border border-neutral-800 px-2.5 py-0.5 rounded-md font-mono truncate max-w-[260px]">
+                    <span className="tabular-nums text-neutral-400 bg-neutral-900 border border-neutral-800 px-2.5 py-0.5 rounded-md truncate max-w-[260px]">
                       Ready for comparison
                     </span>
                   )
@@ -562,7 +570,7 @@ export const Compare: React.FC = () => {
                   <span className="text-neutral-500 italic">No folder chosen yet</span>
                 )}
                 {folderA && (
-                  <span className="text-[10px] text-neutral-500 font-mono">Folder A</span>
+                  <span className="tabular-nums text-[11px] text-neutral-500">Folder A</span>
                 )}
               </div>
             </div>
@@ -574,7 +582,7 @@ export const Compare: React.FC = () => {
                 id="btn-swap-folders"
                 onClick={handleSwap}
                 title="Swap Folder A and Folder B"
-                className="group p-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-neutral-100 transition-all shadow-sm cursor-pointer hover:rotate-180 duration-300"
+                className="group p-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 hover:text-neutral-100 transition-colors shadow-sm cursor-pointer hover:rotate-180 duration-300"
               >
                 <ArrowLeftRight className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
               </button>
@@ -645,15 +653,15 @@ export const Compare: React.FC = () => {
               </div>
 
               {/* Status & Preview Badge */}
-              <div className="pt-1 flex items-center justify-between text-[11px]">
+              <div className="pt-1 flex items-center justify-between text-[12px]">
                 {folderB ? (
                   countB > 0 ? (
-                    <span className="flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-900/60 px-2.5 py-0.5 rounded-md font-mono">
+                    <span className="tabular-nums flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-900/60 px-2.5 py-0.5 rounded-md">
                       <Check className="w-3 h-3 text-emerald-400" />
                       <span>{countB} file(s) indexed in catalog</span>
                     </span>
                   ) : (
-                    <span className="text-neutral-400 bg-neutral-900 border border-neutral-800 px-2.5 py-0.5 rounded-md font-mono truncate max-w-[260px]">
+                    <span className="tabular-nums text-neutral-400 bg-neutral-900 border border-neutral-800 px-2.5 py-0.5 rounded-md truncate max-w-[260px]">
                       Ready for comparison
                     </span>
                   )
@@ -661,7 +669,7 @@ export const Compare: React.FC = () => {
                   <span className="text-neutral-500 italic">No folder chosen yet</span>
                 )}
                 {folderB && (
-                  <span className="text-[10px] text-neutral-500 font-mono">Folder B</span>
+                  <span className="tabular-nums text-[11px] text-neutral-500">Folder B</span>
                 )}
               </div>
             </div>
@@ -689,7 +697,7 @@ export const Compare: React.FC = () => {
               id="btn-run-compare"
               onClick={handleRunCompare}
               disabled={comparing || !folderA.trim() || !folderB.trim()}
-              className="flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white shadow-md shadow-emerald-950 transition-all cursor-pointer"
+              className="flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white shadow-md shadow-emerald-950 transition-colors cursor-pointer"
             >
               <FolderSync className={`w-4 h-4 ${comparing ? "animate-spin" : ""}`} />
               <span>{comparing ? "Comparing Folders..." : "Run Folder Comparison"}</span>
@@ -699,11 +707,8 @@ export const Compare: React.FC = () => {
 
         {/* Catalog Folder Picker Modal */}
         {activePickerTarget && (
-          <div
-            role="dialog"
-            aria-modal="true"
+          <Overlay
             onClick={() => setActivePickerTarget(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -732,7 +737,7 @@ export const Compare: React.FC = () => {
                   <div className="text-xs font-medium text-neutral-200">
                     Browse from Computer
                   </div>
-                  <div className="text-[11px] text-neutral-400">
+                  <div className="text-[12px] text-neutral-400">
                     Select any local directory on this machine
                   </div>
                 </div>
@@ -767,7 +772,7 @@ export const Compare: React.FC = () => {
                 {/* Catalog Roots */}
                 {filteredPickerRoots.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                       Cataloged Roots ({filteredPickerRoots.length})
                     </div>
                     <div className="space-y-1">
@@ -788,13 +793,13 @@ export const Compare: React.FC = () => {
                                 {r.alias || r.relPath}
                               </span>
                               {r.alias && (
-                                <span className="text-[10px] text-neutral-500 font-mono ml-2">
+                                <span className="tabular-nums text-[11px] text-neutral-500 ml-2">
                                   ({r.relPath})
                                 </span>
                               )}
                             </div>
                           </div>
-                          <span className="text-[11px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
+                          <span className="text-[12px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
                             Select →
                           </span>
                         </div>
@@ -806,7 +811,7 @@ export const Compare: React.FC = () => {
                 {/* Storage Drives */}
                 {filteredPickerDrives.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                       Storage Volumes & Drives ({filteredPickerDrives.length})
                     </div>
                     <div className="space-y-1">
@@ -829,13 +834,13 @@ export const Compare: React.FC = () => {
                                   {d.label || d.uuid}
                                 </span>
                                 {d.mountPath && (
-                                  <span className="text-[10px] text-neutral-500 font-mono ml-2">
+                                  <span className="tabular-nums text-[11px] text-neutral-500 ml-2">
                                     ({d.mountPath})
                                   </span>
                                 )}
                               </div>
                             </div>
-                            <span className="text-[11px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
+                            <span className="text-[12px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
                               Select →
                             </span>
                           </div>
@@ -848,7 +853,7 @@ export const Compare: React.FC = () => {
                 {/* Discovered Directory Paths */}
                 {filteredPickerDirs.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                       Discovered Catalog Folders ({filteredPickerDirs.length})
                     </div>
                     <div className="space-y-1">
@@ -864,11 +869,11 @@ export const Compare: React.FC = () => {
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                            <span className="text-xs font-mono text-neutral-300 truncate">
+                            <span className="tabular-nums text-xs text-neutral-300 truncate">
                               {dir}
                             </span>
                           </div>
-                          <span className="text-[11px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
+                          <span className="text-[12px] text-neutral-400 group-hover:text-emerald-400 font-medium shrink-0">
                             Select →
                           </span>
                         </div>
@@ -897,7 +902,7 @@ export const Compare: React.FC = () => {
                 </button>
               </div>
             </div>
-          </div>
+          </Overlay>
         )}
 
         {error && (
@@ -919,9 +924,9 @@ export const Compare: React.FC = () => {
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
-                <div className="text-[10px] uppercase font-mono text-neutral-400">All Items</div>
+                <div className="tabular-nums text-[11px] uppercase text-neutral-400">All Items</div>
                 <div className="text-lg font-semibold text-neutral-100">{result.items.length}</div>
-                <div className="text-[10px] text-neutral-500">Across both folders</div>
+                <div className="text-[11px] text-neutral-500">Across both folders</div>
               </button>
 
               <button
@@ -932,11 +937,11 @@ export const Compare: React.FC = () => {
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
-                <div className="text-[10px] uppercase font-mono text-emerald-400">Identical</div>
+                <div className="tabular-nums text-[11px] uppercase text-emerald-400">Identical</div>
                 <div className="text-lg font-semibold text-emerald-400">
                   {result.summary.identical}
                 </div>
-                <div className="text-[10px] text-neutral-500">Matching hash & size</div>
+                <div className="text-[11px] text-neutral-500">Matching hash & size</div>
               </button>
 
               <button
@@ -947,11 +952,11 @@ export const Compare: React.FC = () => {
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
-                <div className="text-[10px] uppercase font-mono text-amber-400">Modified</div>
+                <div className="tabular-nums text-[11px] uppercase text-amber-400">Modified</div>
                 <div className="text-lg font-semibold text-amber-400">
                   {result.summary.modified}
                 </div>
-                <div className="text-[10px] text-neutral-500">Differing size or hash</div>
+                <div className="text-[11px] text-neutral-500">Differing size or hash</div>
               </button>
 
               <button
@@ -962,9 +967,9 @@ export const Compare: React.FC = () => {
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
-                <div className="text-[10px] uppercase font-mono text-blue-400">Only in A</div>
+                <div className="tabular-nums text-[11px] uppercase text-blue-400">Only in A</div>
                 <div className="text-lg font-semibold text-blue-400">{result.summary.onlyA}</div>
-                <div className="text-[10px] text-neutral-500">Missing in B</div>
+                <div className="text-[11px] text-neutral-500">Missing in B</div>
               </button>
 
               <button
@@ -975,9 +980,9 @@ export const Compare: React.FC = () => {
                     : "bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700"
                 }`}
               >
-                <div className="text-[10px] uppercase font-mono text-purple-400">Only in B</div>
+                <div className="tabular-nums text-[11px] uppercase text-purple-400">Only in B</div>
                 <div className="text-lg font-semibold text-purple-400">{result.summary.onlyB}</div>
-                <div className="text-[10px] text-neutral-500">Missing in A</div>
+                <div className="text-[11px] text-neutral-500">Missing in A</div>
               </button>
             </div>
 
@@ -1009,14 +1014,14 @@ export const Compare: React.FC = () => {
                     <X className="w-3.5 h-3.5" />
                   </button>
                 ) : (
-                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[10px] font-mono text-neutral-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                  <kbd className="hidden sm:inline-flex items-center px-1 py-px rounded border border-neutral-700 bg-neutral-800 text-[11px] font-mono text-neutral-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
                     /
                   </kbd>
                 )}
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs text-neutral-500 font-mono">
+                <span className="tabular-nums text-xs text-neutral-500">
                   {filteredItems.length} of {result.items.length} items
                 </span>
 
@@ -1057,7 +1062,7 @@ export const Compare: React.FC = () => {
 
             {/* Diff Comparison Table */}
             <div className="bg-neutral-900/70 border border-neutral-800 rounded-xl overflow-hidden">
-              <div className="grid grid-cols-[1.5fr_100px_1.5fr] text-[11px] font-semibold text-neutral-400 bg-neutral-800/60 px-4 py-2.5 border-b border-neutral-800">
+              <div className="grid grid-cols-[1.5fr_100px_1.5fr] text-[12px] font-semibold text-neutral-400 bg-neutral-800/60 px-4 py-2.5 border-b border-neutral-800">
                 <div className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-500" />
                   <span className="truncate">Folder A: {result.pathA}</span>
@@ -1103,45 +1108,45 @@ export const Compare: React.FC = () => {
                         >
                           {/* Left: Folder A details */}
                           <div className="min-w-0 pr-3">
-                            <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
+                            <div className="tabular-nums text-neutral-200 truncate">{item.relPath}</div>
                             {item.sizeA !== null ? (
-                              <div className="text-[10px] text-neutral-500 flex items-center gap-2 mt-0.5 tabular-nums">
+                              <div className="text-[11px] text-neutral-500 flex items-center gap-2 mt-0.5 tabular-nums">
                                 <span>{formatBytes(item.sizeA)}</span>
                                 <span>•</span>
                                 <span>{formatDate(item.mtimeA || 0)}</span>
                                 {item.hashA && (
-                                  <span className="font-mono text-neutral-600 truncate max-w-[120px]">
+                                  <span className="tabular-nums text-neutral-600 truncate max-w-[120px]">
                                     {item.hashA.substring(0, 10)}...
                                   </span>
                                 )}
                               </div>
                             ) : (
-                              <div className="text-[10px] text-neutral-600 italic">Not present in A</div>
+                              <div className="text-[11px] text-neutral-600 italic">Not present in A</div>
                             )}
                           </div>
 
                           {/* Center: Status Indicator */}
                           <div className="flex items-center justify-center">
                             {item.status === "identical" && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                              <div className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-400">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                                 <span>Identical</span>
                               </div>
                             )}
                             {item.status === "modified" && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+                              <div className="flex items-center gap-1.5 text-[12px] font-medium text-amber-400">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                                 <span>Modified</span>
                               </div>
                             )}
                             {item.status === "only_in_a" && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-blue-400">
+                              <div className="flex items-center gap-1.5 text-[12px] font-medium text-blue-400">
                                 <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
                                 <span>Only in A</span>
                               </div>
                             )}
                             {item.status === "only_in_b" && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-purple-400">
+                              <div className="flex items-center gap-1.5 text-[12px] font-medium text-purple-400">
                                 <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
                                 <span>Only in B</span>
                               </div>
@@ -1150,11 +1155,11 @@ export const Compare: React.FC = () => {
 
                           {/* Right: Folder B details */}
                           <div className="min-w-0 pl-3 text-right">
-                            <div className="font-mono text-neutral-200 truncate">{item.relPath}</div>
+                            <div className="tabular-nums text-neutral-200 truncate">{item.relPath}</div>
                             {item.sizeB !== null ? (
-                              <div className="text-[10px] text-neutral-500 flex items-center gap-2 justify-end mt-0.5 tabular-nums">
+                              <div className="text-[11px] text-neutral-500 flex items-center gap-2 justify-end mt-0.5 tabular-nums">
                                 {item.hashB && (
-                                  <span className="font-mono text-neutral-600 truncate max-w-[120px]">
+                                  <span className="tabular-nums text-neutral-600 truncate max-w-[120px]">
                                     {item.hashB.substring(0, 10)}...
                                   </span>
                                 )}
@@ -1164,7 +1169,7 @@ export const Compare: React.FC = () => {
                                 <span>{formatBytes(item.sizeB)}</span>
                               </div>
                             ) : (
-                              <div className="text-[10px] text-neutral-600 italic">Not present in B</div>
+                              <div className="text-[11px] text-neutral-600 italic">Not present in B</div>
                             )}
                           </div>
                         </div>

@@ -26,6 +26,8 @@
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
+        "visible": false,
+        "backgroundColor": "#08090b",
         "label": "main"
       }
     ]

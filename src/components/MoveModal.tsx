@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   AlertCircle,
   ArrowRight,
@@ -70,14 +71,11 @@ export const MoveModal: React.FC<MoveModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs select-none"
+    <Overlay
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -90,7 +88,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
               <h3 className="text-sm font-semibold text-neutral-100">
                 Move {selectedFiles.length} {selectedFiles.length === 1 ? "Item" : "Items"}
               </h3>
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-[12px] text-neutral-400">
                 Select a target directory or type a custom destination folder
               </p>
             </div>
@@ -110,7 +108,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-neutral-300 flex items-center justify-between">
               <span>Target Destination Folder:</span>
-              <span className="text-[11px] text-neutral-500 font-mono">
+              <span className="tabular-nums text-[12px] text-neutral-500">
                 {cleanDest ? `/${cleanDest}` : "/ (Root Directory)"}
               </span>
             </label>
@@ -121,7 +119,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                 value={destPath}
                 onChange={(e) => setDestPath(e.target.value)}
                 placeholder="e.g. Documents/Projects or leave empty for root"
-                className="w-full pl-9 pr-3 py-2 bg-neutral-950 border border-neutral-700/80 rounded-lg text-xs font-mono text-neutral-100 placeholder:text-neutral-600 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-all"
+                className="w-full pl-9 pr-3 py-2 bg-neutral-950 border border-neutral-700/80 rounded-lg text-xs font-mono text-neutral-100 placeholder:text-neutral-600 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-colors"
                 autoFocus
               />
             </div>
@@ -129,14 +127,14 @@ export const MoveModal: React.FC<MoveModalProps> = ({
 
           {/* Quick folder chips */}
           <div className="space-y-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-mono">
+            <div className="tabular-nums text-[11px] uppercase tracking-wider text-neutral-500">
               Quick Pick Destinations:
             </div>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setDestPath("")}
-                className={`px-2 py-1 rounded-md border text-[11px] font-mono transition-colors cursor-pointer ${
+                className={`tabular-nums px-2 py-1 rounded-md border text-[12px] transition-colors cursor-pointer ${
                   cleanDest === ""
                     ? "bg-emerald-950/60 border-emerald-500/70 text-emerald-300"
                     : "bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700/80 text-neutral-300"
@@ -152,7 +150,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                     parts.pop();
                     setDestPath(parts.join("/"));
                   }}
-                  className="px-2 py-1 rounded-md border bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700/80 text-neutral-300 text-[11px] font-mono transition-colors cursor-pointer"
+                  className="tabular-nums px-2 py-1 rounded-md border bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700/80 text-neutral-300 text-[12px] transition-colors cursor-pointer"
                   title="Move to parent folder"
                 >
                   .. (Parent)
@@ -168,7 +166,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                       key={folder}
                       type="button"
                       onClick={() => setDestPath(folder)}
-                      className={`px-2 py-1 rounded-md border text-[11px] font-mono transition-colors cursor-pointer ${
+                      className={`tabular-nums px-2 py-1 rounded-md border text-[12px] transition-colors cursor-pointer ${
                         isCurrent
                           ? "bg-emerald-950/60 border-emerald-500/70 text-emerald-300"
                           : "bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700/80 text-neutral-300"
@@ -183,7 +181,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
 
           {/* Files Preview */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-neutral-500 font-mono">
+            <div className="tabular-nums flex items-center justify-between text-[11px] uppercase tracking-wider text-neutral-500">
               <span>Items to Move ({selectedFiles.length}):</span>
               <span>Total: {formatBytes(selectedFiles.reduce((acc, f) => acc + f.size, 0))}</span>
             </div>
@@ -203,7 +201,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                       <Icon className="w-4 h-4 text-neutral-400 shrink-0" />
                       <div className="min-w-0">
                         <div className="font-medium text-neutral-200 truncate">{f.name}</div>
-                        <div className="text-[11px] font-mono text-neutral-500 flex items-center gap-1 truncate">
+                        <div className="tabular-nums text-[12px] text-neutral-500 flex items-center gap-1 truncate">
                           <span className="truncate">{f.parentPath || "/"}</span>
                           <ArrowRight className="w-3 h-3 text-neutral-600 shrink-0" />
                           <span className="text-emerald-400 truncate font-semibold">
@@ -214,12 +212,12 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                     </div>
 
                     <div className="shrink-0 flex items-center gap-2">
-                      <span className="text-[11px] font-mono text-neutral-400 tabular-nums">
+                      <span className="text-[12px] text-neutral-400 tabular-nums">
                         {formatBytes(f.size)}
                       </span>
                       {isAlreadyThere && (
                         <span
-                          className="flex items-center gap-1 text-[10px] text-amber-400 bg-amber-950/40 border border-amber-800/60 px-1.5 py-0.5 rounded"
+                          className="flex items-center gap-1 text-[11px] text-amber-400 bg-amber-950/40 border border-amber-800/60 px-1.5 py-0.5 rounded"
                           title="This item is already located in the destination folder"
                         >
                           <AlertCircle className="w-3 h-3" />
@@ -236,7 +234,7 @@ export const MoveModal: React.FC<MoveModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-5 py-3 border-t border-neutral-800 flex items-center justify-between bg-neutral-900/90 shrink-0">
-          <div className="text-[11px] text-neutral-400">
+          <div className="text-[12px] text-neutral-400">
             Moved files can be undone via Settings.
           </div>
           <div className="flex items-center gap-2">
@@ -271,6 +269,6 @@ export const MoveModal: React.FC<MoveModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

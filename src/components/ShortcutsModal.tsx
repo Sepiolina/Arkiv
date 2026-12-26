@@ -1,4 +1,5 @@
 import React from "react";
+import { Overlay } from "./Overlay";
 import { Command, Keyboard, X } from "lucide-react";
 import { MOD_KEY } from "../platform";
 
@@ -26,6 +27,7 @@ const SHORTCUTS: ShortcutItem[] = [
   { keys: ["9"], description: "History (undo)", category: "Navigation" },
   { keys: ["0"], description: "Settings", category: "Navigation" },
   { keys: ["["], description: "Show or hide the sidebar", category: "Navigation" },
+  { keys: ["Space"], description: "Look at the chosen file up close (arrows: next, previous)", category: "Actions" },
   { keys: ["Shift", "Click"], description: "Range select multiple files", category: "Actions" },
   { keys: [MOD_KEY, "A"], description: "Select all files in current view", category: "Actions" },
   { keys: ["Right", "Click"], description: "Context menu (Delete, Rename, Move, Details)", category: "Actions" },
@@ -51,14 +53,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
   const categories: Array<ShortcutItem["category"]> = ["Navigation", "Actions", "General"];
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none"
+    <Overlay
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/90">
@@ -68,7 +67,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
             </div>
             <div>
               <h3 className="text-sm font-semibold text-neutral-100">Keyboard Shortcuts</h3>
-              <p className="text-[11px] text-neutral-400">Quick keys for catalog management</p>
+              <p className="text-[12px] text-neutral-400">Quick keys for catalog management</p>
             </div>
           </div>
           <button
@@ -85,7 +84,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
             const items = SHORTCUTS.filter((s) => s.category === cat);
             return (
               <div key={cat} className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                   {cat}
                 </div>
                 <div className="space-y-1.5">
@@ -99,7 +98,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
                         {item.keys.map((k) => (
                           <kbd
                             key={k}
-                            className="px-2 py-0.5 rounded bg-neutral-800 border border-neutral-700 text-neutral-200 font-mono text-[11px] min-w-[20px] text-center shadow-xs"
+                            className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 border border-neutral-700 text-neutral-200 text-[12px] min-w-[20px] text-center shadow-xs"
                           >
                             {k}
                           </kbd>
@@ -113,6 +112,6 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
           })}
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

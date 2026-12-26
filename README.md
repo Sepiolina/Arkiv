@@ -171,6 +171,8 @@ How it is protected:
 
 **Leave out system and app files** is on unless you switch it off. It hides DLLs and other system file types, Windows and its folders, installed programs, app data, hidden files, and everything inside a program's folder or a code project, because deleting those can break things. Installers such as `setup.exe` in ordinary folders are still listed. With the switch off these files are shown and marked, but **Clean up for me** still never picks them.
 
+**See before you decide.** Every set, list and "are you sure?" window shows what the files look like. Click a picture, or press **Space**, to see it large with its size in pixels; the arrow keys go to the next one. Pictures (also sideways phone photos) and the beginning of text files work everywhere. For videos, PDFs, iPhone photos (HEIC) and Office files Arkiv shows the picture your system makes: Explorer's on Windows, Quick Look's on a Mac, and on Linux those of `ffmpegthumbnailer`/`ffmpeg`, `pdftoppm` and `heif-thumbnailer` when installed. When there is none, you see an icon. Files that are only in the cloud are never downloaded for a preview.
+
 **More options** has the tools for picking yourself: other rules for which copy to keep, rules per folder and drive, a side-by-side preview, and filters.
 
 **What takes space** shows your files by type and the 50 biggest, with the same switch.
@@ -249,7 +251,7 @@ Inside the data folder:
 - `arkiv_catalog.db` – the catalog (volumes, folders, file index, tags, undo history) as a SQLite database, optionally encrypted. Each change is committed in a transaction as it happens; if the file is ever unreadable it is renamed to `arkiv_catalog.corrupt-<time>.db` instead of being discarded. Catalogs from earlier versions are upgraded in place on first start. (`-wal`/`-shm` files beside it are SQLite's journal and are encrypted too.)
 - `arkiv_store.migrated.json` – only present if you upgraded from an older version: the previous JSON catalog, kept after import. It is **unencrypted**, so enabling encryption securely deletes it.
 - `arkiv_config.json` – settings.
-- `thumbs/` – cached image thumbnails (not covered by catalog encryption).
+- `thumbs/` – small preview pictures, kept so lists show them at once. With catalog encryption on, none are kept.
 - `trash/` – fallback safe trash. Normally trashed files go to a hidden `.arkiv_trash` folder on the **same drive** (fast, no copying); it is skipped by scans. Restore from **History**.
 
 ### Using Arkiv on a USB stick or external SSD
@@ -274,7 +276,7 @@ Inside the data folder:
 Settings › Storage › **Catalog encryption** turns it on, changes the passphrase, locks the catalog, or removes encryption.
 
 - **What is protected:** the catalog database and its journal: every file name, path, tag, hash and the undo history. Cipher: SQLCipher 4 (AES-256-CBC, HMAC-SHA512 per page, PBKDF2-HMAC-SHA512 with 256,000 rounds, random per-database salt). While locked, the app shows a lock screen and the backend refuses to read or change anything.
-- **What is not:** your files themselves, thumbnails and the settings file. Use *Create archive* with a password for file contents.
+- **What is not:** your files themselves and the settings file. (Preview pictures are not kept on disk while encryption is on.) Use *Create archive* with a password for file contents.
 - **Passphrase:** at least 8 characters. It is **not recoverable**: if it is lost the catalog cannot be opened (your files are untouched and can be scanned again into a new catalog). It is never written to disk; a locked or closed app holds no key.
 - **Enabling** rewrites the catalog into a new file, verifies it, swaps it in, overwrites the old file with zeros and removes it, and does the same for leftover plaintext copies. Overwriting is best effort: SSDs and journaling or snapshotting file systems can keep old blocks, so for strong guarantees also use full-disk encryption (BitLocker, FileVault, LUKS).
 - **Portable/USB mode** works unchanged: the encrypted database travels with the data folder.

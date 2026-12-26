@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   AlertTriangle,
   ArrowRight,
@@ -274,14 +275,11 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
   if (!open || files.length === 0) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs select-none"
+    <Overlay
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -293,11 +291,11 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
             <div>
               <h3 className="text-sm font-semibold text-neutral-100 flex items-center gap-2">
                 <span>Batch Rename Files</span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 border border-neutral-700">
+                <span className="tabular-nums text-[12px] px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 border border-neutral-700">
                   {files.length} selected
                 </span>
               </h3>
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-[12px] text-neutral-400">
                 Apply numbering patterns, prefix/suffix additions, or replacements across all items
               </p>
             </div>
@@ -319,7 +317,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               type="button"
               id="tab-mode-numbering"
               onClick={() => setMode("numbering")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 mode === "numbering"
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "bg-neutral-800 text-neutral-300 hover:bg-neutral-750 hover:text-white"
@@ -333,7 +331,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               type="button"
               id="tab-mode-prefix-suffix"
               onClick={() => setMode("prefix_suffix")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 mode === "prefix_suffix"
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "bg-neutral-800 text-neutral-300 hover:bg-neutral-750 hover:text-white"
@@ -347,7 +345,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               type="button"
               id="tab-mode-replace"
               onClick={() => setMode("replace")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 mode === "replace"
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "bg-neutral-800 text-neutral-300 hover:bg-neutral-750 hover:text-white"
@@ -361,7 +359,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               type="button"
               id="tab-mode-case"
               onClick={() => setMode("case")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 mode === "case"
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "bg-neutral-800 text-neutral-300 hover:bg-neutral-750 hover:text-white"
@@ -432,7 +430,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               {/* Numeric Pattern Parameters */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                 <div>
-                  <label className="text-[11px] text-neutral-400 block mb-1">Start At</label>
+                  <label className="text-[12px] text-neutral-400 block mb-1">Start At</label>
                   <input
                     type="number"
                     id="input-start-number"
@@ -445,7 +443,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-neutral-400 block mb-1">Increment Step</label>
+                  <label className="text-[12px] text-neutral-400 block mb-1">Increment Step</label>
                   <input
                     type="number"
                     id="input-step-number"
@@ -458,7 +456,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-neutral-400 block mb-1">Padding Digits</label>
+                  <label className="text-[12px] text-neutral-400 block mb-1">Padding Digits</label>
                   <select
                     id="select-padding-digits"
                     value={paddingDigits}
@@ -473,7 +471,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-neutral-400 block mb-1">Separator</label>
+                  <label className="text-[12px] text-neutral-400 block mb-1">Separator</label>
                   <select
                     id="select-separator"
                     value={separator}
@@ -490,9 +488,9 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               </div>
 
               {/* Numbering Format Preview Pill */}
-              <div className="text-[11px] text-neutral-400 flex items-center justify-between pt-1 border-t border-neutral-800/80">
+              <div className="text-[12px] text-neutral-400 flex items-center justify-between pt-1 border-t border-neutral-800/80">
                 <span>Pattern Format Pattern:</span>
-                <span className="font-mono text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/80">
+                <span className="tabular-nums text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/80">
                   {numberingScheme === "custom_name"
                     ? `${customBaseName || "file"}${separator}${formatNumber(startNumber, paddingDigits)}.ext`
                     : numberingPos === "suffix"
@@ -520,7 +518,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                     placeholder="e.g. 2026_ or Draft_"
                     className="w-full px-2.5 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-xs text-neutral-200 focus:outline-hidden focus:border-emerald-500 font-mono"
                   />
-                  <span className="text-[10px] text-neutral-500 mt-1 block">
+                  <span className="text-[11px] text-neutral-500 mt-1 block">
                     Placed at the very beginning of the filename
                   </span>
                 </div>
@@ -537,7 +535,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                     placeholder="e.g. _v2 or _backup"
                     className="w-full px-2.5 py-1.5 rounded bg-neutral-800 border border-neutral-700 text-xs text-neutral-200 focus:outline-hidden focus:border-emerald-500 font-mono"
                   />
-                  <span className="text-[10px] text-neutral-500 mt-1 block">
+                  <span className="text-[11px] text-neutral-500 mt-1 block">
                     Placed before the file extension (e.g. Name_v2.pdf)
                   </span>
                 </div>
@@ -621,7 +619,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                     }`}
                   >
                     <div className="text-xs font-semibold">{opt.label}</div>
-                    <div className="text-[10px] opacity-75 font-mono truncate">{opt.sample}</div>
+                    <div className="tabular-nums text-[11px] opacity-75 truncate">{opt.sample}</div>
                   </button>
                 ))}
               </div>
@@ -639,13 +637,13 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                 className="rounded bg-neutral-800 border-neutral-700 text-emerald-600 focus:ring-0 cursor-pointer"
               />
               <span className="font-medium text-neutral-200">Preserve file extensions</span>
-              <span className="text-[10px] text-neutral-400">
+              <span className="text-[11px] text-neutral-400">
                 (Prevents modifying .png, .pdf, etc.)
               </span>
             </label>
 
             {preserveExt && (
-              <div className="flex items-center gap-2 text-[11px]">
+              <div className="flex items-center gap-2 text-[12px]">
                 <span className="text-neutral-400">Extension case:</span>
                 <select
                   value={extCase}
@@ -668,20 +666,20 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               <span className="text-xs font-semibold text-neutral-200">
                 Live Rename Preview ({previewList.length} files)
               </span>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/60">
+              <span className="tabular-nums text-[12px] text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/60">
                 {conflictReport.changedCount} will be renamed
               </span>
             </div>
 
             {/* Quick status summary */}
             {conflictReport.hasDuplicates && (
-              <span className="text-[11px] text-red-400 bg-red-950/80 border border-red-800 px-2 py-0.5 rounded flex items-center gap-1">
+              <span className="text-[12px] text-red-400 bg-red-950/80 border border-red-800 px-2 py-0.5 rounded flex items-center gap-1">
                 <AlertTriangle className="w-3 h-3" />
                 Duplicate names detected
               </span>
             )}
             {conflictReport.hasInvalid && (
-              <span className="text-[11px] text-red-400 bg-red-950/80 border border-red-800 px-2 py-0.5 rounded flex items-center gap-1">
+              <span className="text-[12px] text-red-400 bg-red-950/80 border border-red-800 px-2 py-0.5 rounded flex items-center gap-1">
                 <AlertTriangle className="w-3 h-3" />
                 Invalid name format
               </span>
@@ -716,7 +714,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
           )}
 
           {/* Preview Table */}
-          <div className="flex-1 min-h-[140px] max-h-56 overflow-y-auto rounded-lg border border-neutral-800 divide-y divide-neutral-800/80 bg-neutral-900/80 text-xs font-mono">
+          <div className="tabular-nums flex-1 min-h-[140px] max-h-56 overflow-y-auto rounded-lg border border-neutral-800 divide-y divide-neutral-800/80 bg-neutral-900/80 text-xs">
             {previewList.map((item, idx) => {
               const hasConflict =
                 previewList.filter(
@@ -735,7 +733,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1 truncate">
-                    <span className="text-[10px] text-neutral-500 w-5 text-right shrink-0">
+                    <span className="text-[11px] text-neutral-500 w-5 text-right shrink-0">
                       {idx + 1}.
                     </span>
                     <span className="text-neutral-400 truncate max-w-[200px]" title={item.originalName}>
@@ -757,7 +755,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
                   </div>
 
                   {/* Badges */}
-                  <div className="shrink-0 flex items-center gap-1.5 text-[10px]">
+                  <div className="shrink-0 flex items-center gap-1.5 text-[11px]">
                     {hasConflict && (
                       <span className="px-1.5 py-0.5 rounded bg-red-950 text-red-400 border border-red-800">
                         duplicate
@@ -788,7 +786,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-neutral-800 flex items-center justify-between bg-neutral-900/90 shrink-0">
-          <div className="text-[11px] text-neutral-400">
+          <div className="text-[12px] text-neutral-400">
             Recorded in operation log · Undo available in Settings
           </div>
 
@@ -806,7 +804,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
               id="btn-batch-rename-apply"
               disabled={!conflictReport.canApply || isSubmitting}
               onClick={() => handleSubmit()}
-              className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white font-medium shadow-xs transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white font-medium shadow-xs transition-colors cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -825,6 +823,6 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useReducer, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Check, Copy, ExternalLink, FolderOpen, MousePointerClick, Pencil, Trash2, X } from "lucide-react";
 import { openFile, revealFile } from "../api";
-import { formatBytes, formatDate, getKindIcon } from "../format";
-import { getCachedThumb, requestThumbs, subscribeThumbs } from "../thumbLoader";
+import { formatBytes, formatDate } from "../format";
 import { FileRow, Kind, Tag } from "../types";
+import { FilePeek } from "./FilePeek";
 import { TagInput } from "./TagInput";
 
 interface InspectorPanelProps {
@@ -112,7 +112,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           type="button"
                           onClick={() => onAddTag(tag, ids)}
                           title={`Add "${tag.name}" to the other ${files.length - fileIds.length}`}
-                          className="text-[10px] tabular-nums text-neutral-500 hover:text-emerald-300"
+                          className="text-[11px] tabular-nums text-neutral-500 hover:text-emerald-300"
                         >
                           {fileIds.length}/{files.length}
                         </button>
@@ -142,7 +142,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               placeholder={files.length > 1 ? `Tag all ${files.length} files` : "Add a tag"}
             />
             {present.some((p) => p.fileIds.length < files.length) && (
-              <p className="mt-2 text-[11px] text-neutral-500">
+              <p className="mt-2 text-[12px] text-neutral-500">
                 Dashed tags are on some of the files. Click the count to add to the rest.
               </p>
             )}
@@ -209,7 +209,7 @@ const EmptyState: React.FC = () => (
   <div className="px-5 py-10 text-center">
     <MousePointerClick className="w-7 h-7 mx-auto text-neutral-600" />
     <p className="mt-3 text-xs text-neutral-300">Select a file to see its details and tags</p>
-    <ul className="mt-4 space-y-1.5 text-[11px] text-neutral-500 text-left max-w-[15rem] mx-auto">
+    <ul className="mt-4 space-y-1.5 text-[12px] text-neutral-500 text-left max-w-[15rem] mx-auto">
       <li>Shift-click or Ctrl-click to select several, then tag them all at once.</li>
       <li>Double-click a file to open it.</li>
       <li>Drag files onto a folder to move them.</li>
@@ -218,15 +218,7 @@ const EmptyState: React.FC = () => (
 );
 
 const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void }> = ({ file, onOpenFolder }) => {
-  const [, bump] = useReducer((x: number) => x + 1, 0);
   const [copied, setCopied] = useState<"path" | "hash" | null>(null);
-  useEffect(() => subscribeThumbs(bump), []);
-  useEffect(() => {
-    if (file.hasThumb && !file.offline && !file.missing) requestThumbs([file.id]);
-  }, [file.id, file.hasThumb, file.offline, file.missing]);
-
-  const thumb = getCachedThumb(file.id);
-  const Icon = getKindIcon(file.kind);
   const fullPath = file.absPath || (file.parentPath ? `${file.parentPath}/${file.name}` : file.name);
 
   const copy = async (what: "path" | "hash", value: string) => {
@@ -241,13 +233,7 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
 
   return (
     <div className="px-4 pt-4 pb-3 space-y-4">
-      <div className="aspect-[4/3] rounded-lg border border-neutral-800 bg-neutral-950 flex items-center justify-center overflow-hidden">
-        {thumb ? (
-          <img src={thumb} alt="" className="w-full h-full object-contain" />
-        ) : (
-          <Icon className="w-12 h-12 text-neutral-600" />
-        )}
-      </div>
+      <FilePeek file={file} className="w-full aspect-[4/3]" />
 
       <div>
         <h2 className="text-sm font-medium text-neutral-100 break-all leading-snug select-text">{file.name}</h2>
@@ -268,12 +254,12 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
                 type="button"
                 onClick={() => onOpenFolder(file)}
                 title="Go to this folder"
-                className="min-w-0 text-left font-mono text-[11px] text-neutral-200 break-all hover:text-emerald-300 hover:underline"
+                className="tabular-nums min-w-0 text-left text-[12px] text-neutral-200 break-all hover:text-emerald-300 hover:underline"
               >
                 {file.parentPath || "/"}
               </button>
             ) : (
-              <span className="min-w-0 font-mono text-[11px] text-neutral-200 break-all">{file.parentPath || "/"}</span>
+              <span className="tabular-nums min-w-0 text-[12px] text-neutral-200 break-all">{file.parentPath || "/"}</span>
             )}
             <button
               type="button"
@@ -298,7 +284,7 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
           <div>
             <dt className="text-neutral-500">Content hash</dt>
             <dd className="mt-0.5 flex items-center gap-1.5">
-              <span className="min-w-0 truncate font-mono text-[11px] text-neutral-400" title={file.contentHash}>
+              <span className="min-w-0 truncate font-mono text-[12px] text-neutral-400" title={file.contentHash}>
                 {file.contentHash}
               </span>
               <button
@@ -335,7 +321,7 @@ const ManyFiles: React.FC<{ files: FileRow[] }> = ({ files }) => {
         <p className="mt-0.5 text-xs text-neutral-400">{kinds.join(", ")}</p>
         {folders > 1 && <p className="mt-0.5 text-xs text-neutral-500">From {folders} folders</p>}
       </div>
-      <ul className="space-y-0.5 text-[11px] font-mono text-neutral-400">
+      <ul className="tabular-nums space-y-0.5 text-[12px] text-neutral-400">
         {files.slice(0, 6).map((f) => (
           <li key={f.id} className="truncate" title={f.name}>
             {f.name}

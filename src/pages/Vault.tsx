@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "../components/Overlay";
 import {
   AlertTriangle,
   ChevronRight,
@@ -144,11 +145,8 @@ const Modal: React.FC<{
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby={labelId}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
       onMouseDown={onClose}
     >
       <div
@@ -168,7 +166,7 @@ const Modal: React.FC<{
         </div>
         <div className="p-5">{children}</div>
       </div>
-    </div>
+    </Overlay>
   );
 };
 
@@ -220,7 +218,7 @@ const PasswordInput: React.FC<{
           <div className="flex-1 h-1 rounded bg-neutral-800 overflow-hidden">
             <div className={`h-full ${s.tone}`} style={{ width: `${s.pct}%` }} />
           </div>
-          <span className="text-[10px] text-neutral-400 w-16 text-right">{s.label}</span>
+          <span className="text-[11px] text-neutral-400 w-16 text-right">{s.label}</span>
         </div>
       )}
     </div>
@@ -305,7 +303,7 @@ const Choice: React.FC<{ checked: boolean; onSelect: () => void; title: string; 
     <input type="radio" name={group} checked={checked} onChange={onSelect} className="mt-0.5 accent-emerald-500" />
     <span>
       <span className="block text-xs font-medium text-neutral-100">{title}</span>
-      <span className="block text-[11px] text-neutral-400">{detail}</span>
+      <span className="block text-[12px] text-neutral-400">{detail}</span>
     </span>
   </label>
 );
@@ -377,11 +375,11 @@ const CreateVaultModal: React.FC<{ onClose: () => void; onCreated: (v: VaultInfo
                 >
                   <FolderOpen className="w-3.5 h-3.5" /> {parent ? "Change…" : "Choose…"}
                 </button>
-                <span className="text-[11px] font-mono text-neutral-400 truncate" title={target || ""}>
+                <span className="tabular-nums text-[12px] text-neutral-400 truncate" title={target || ""}>
                   {target || "No location yet"}
                 </span>
               </div>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-[12px] text-neutral-500">
                 Put it on your USB stick or SSD to carry it with Arkiv. Only the encrypted files are stored there.
               </p>
             </div>
@@ -412,12 +410,12 @@ const CreateVaultModal: React.FC<{ onClose: () => void; onCreated: (v: VaultInfo
               <PasswordInput id="vault-pw2" label="Repeat password" value={pw2} onChange={setPw2} autoComplete="new-password" />
             </div>
             {pw && bits < 60 && !keyfile && (
-              <p className="text-[11px] text-amber-300">
+              <p className="text-[12px] text-amber-300">
                 Longer is stronger: four or five random words (“plank orbit maple sunny drift”) are hard to guess and easy to remember.
               </p>
             )}
             <KeyfilePicker value={keyfile} onChange={setKeyfile} allowCreate />
-            <p className="text-[11px] text-neutral-500 -mt-2">
+            <p className="text-[12px] text-neutral-500 -mt-2">
               With a key file, unlocking needs both the password and that file, like a physical key. Keep it away from the secure folder.
             </p>
           </div>
@@ -457,7 +455,7 @@ const CreateVaultModal: React.FC<{ onClose: () => void; onCreated: (v: VaultInfo
                 detail="Makes guessing your password far costlier. Unlocking takes a few seconds and needs 1 GB of free memory."
               />
             </fieldset>
-            <div className="flex gap-2 p-2.5 rounded-md border border-neutral-800 bg-neutral-950/60 text-[11px] text-neutral-400">
+            <div className="flex gap-2 p-2.5 rounded-md border border-neutral-800 bg-neutral-950/60 text-[12px] text-neutral-400">
               <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" />
               <span>
                 Quantum-resistant: every key is a 256-bit symmetric key. Quantum computers can at best halve that strength, which
@@ -562,7 +560,7 @@ const UnlockModal: React.FC<{ vault: VaultInfo; onClose: () => void; onUnlocked:
                   setUseRecovery((v) => !v);
                   setTotpCode("");
                 }}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300"
+                className="text-[12px] text-emerald-400 hover:text-emerald-300"
               >
                 {useRecovery ? "Use 6-digit code" : "Use recovery code"}
               </button>
@@ -589,7 +587,7 @@ const UnlockModal: React.FC<{ vault: VaultInfo; onClose: () => void; onUnlocked:
             {error}
           </p>
         )}
-        {busy && vault.kdfMemoryMib >= 1024 && <p className="text-[11px] text-neutral-500">Maximum protection: this takes a few seconds…</p>}
+        {busy && vault.kdfMemoryMib >= 1024 && <p className="text-[12px] text-neutral-500">Maximum protection: this takes a few seconds…</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={btn} onClick={onClose}>
             Cancel
@@ -651,7 +649,7 @@ const ManageVaultTotpModal: React.FC<{
           <p className="text-xs text-emerald-300">
             Generated 8 fresh recovery codes. Previous codes no longer work — save these offline now.
           </p>
-          <div className="grid grid-cols-2 gap-1.5 p-3 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-xs text-neutral-100">
+          <div className="tabular-nums grid grid-cols-2 gap-1.5 p-3 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-100">
             {newCodes.map((c) => (
               <div key={c} className="px-2 py-1 rounded bg-neutral-900 border border-neutral-800 text-center">
                 {c}
@@ -785,7 +783,7 @@ const ChangePasswordModal: React.FC<{ vault: VaultInfo; onClose: () => void; onD
           />
           Maximum password protection (1 GB, slower to unlock)
         </label>
-        <p className="text-[11px] text-neutral-500">Only the key is re-wrapped: this is instant, however many files the folder holds.</p>
+        <p className="text-[12px] text-neutral-500">Only the key is re-wrapped: this is instant, however many files the folder holds.</p>
         {error && (
           <p role="alert" className="text-xs text-red-400">
             {error}
@@ -816,7 +814,7 @@ const AddModal: React.FC<{
   return (
     <Modal title={`Encrypt ${sources.length === 1 ? "1 item" : `${sources.length} items`}`} icon={<FilePlus className="w-4 h-4 text-emerald-400" />} onClose={onClose}>
       <div className="space-y-4">
-        <ul className="max-h-32 overflow-y-auto text-[11px] font-mono text-neutral-400 space-y-0.5">
+        <ul className="tabular-nums max-h-32 overflow-y-auto text-[12px] text-neutral-400 space-y-0.5">
           {sources.slice(0, 50).map((s) => (
             <li key={s} className="truncate" title={s}>
               {s}
@@ -825,13 +823,13 @@ const AddModal: React.FC<{
           {sources.length > 50 && <li>…and {sources.length - 50} more</li>}
         </ul>
         <p className="text-xs text-neutral-300">
-          Into: <span className="font-mono text-neutral-100">{folder ? `/${folder}` : "the top level"}</span>. Folders keep their structure.
+          Into: <span className="tabular-nums text-neutral-100">{folder ? `/${folder}` : "the top level"}</span>. Folders keep their structure.
         </p>
         <label className="flex gap-2.5 p-3 rounded-md border border-neutral-800 text-xs text-neutral-200 cursor-pointer">
           <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} className="mt-0.5 accent-emerald-500" />
           <span>
             Remove the unencrypted originals afterwards
-            <span className="block text-[11px] text-neutral-500 mt-0.5">
+            <span className="block text-[12px] text-neutral-500 mt-0.5">
               Each file is checked in its encrypted form before its original is overwritten and deleted. On SSDs and USB sticks
               the drive itself may keep old copies in spare blocks, so for highly sensitive files, also encrypt the whole drive
               (BitLocker, FileVault, LUKS).
@@ -884,7 +882,7 @@ const PromptModal: React.FC<{
           {label}
         </label>
         <input id="vault-prompt" className={inputCls} value={v} onChange={(e) => setV(e.target.value)} autoFocus />
-        {hint && <p className="text-[11px] text-neutral-500">{hint}</p>}
+        {hint && <p className="text-[12px] text-neutral-500">{hint}</p>}
         {err && (
           <p role="alert" className="text-xs text-red-400">
             {err}
@@ -947,13 +945,13 @@ const PreviewModal: React.FC<{ vault: VaultInfo; entry: VaultEntry; onClose: () 
       ) : src ? (
         <img src={src} alt={entry.name} className="max-h-[70vh] mx-auto rounded" />
       ) : text !== null ? (
-        <pre className="max-h-[70vh] overflow-auto text-[11px] text-neutral-200 whitespace-pre-wrap font-mono">{text}</pre>
+        <pre className="max-h-[70vh] overflow-auto text-[12px] text-neutral-200 whitespace-pre-wrap font-mono">{text}</pre>
       ) : (
         <div className="flex items-center gap-2 text-xs text-neutral-500">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Decrypting…
         </div>
       )}
-      <p className="mt-3 text-[11px] text-neutral-500">Decrypted in memory only. Nothing is written to disk.</p>
+      <p className="mt-3 text-[12px] text-neutral-500">Decrypted in memory only. Nothing is written to disk.</p>
     </Modal>
   );
 };
@@ -1115,9 +1113,9 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
             <div className="flex items-center gap-2">
               <LockOpen className="w-4 h-4 text-emerald-400" />
               <h1 className="text-base font-semibold text-neutral-100 truncate">{vault.label}</h1>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-950/70 text-emerald-300 border border-emerald-900">Unlocked</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-emerald-950/70 text-emerald-300 border border-emerald-900">Unlocked</span>
             </div>
-            <p className="text-[11px] text-neutral-500 mt-0.5">
+            <p className="text-[12px] text-neutral-500 mt-0.5">
               {entries.length.toLocaleString()} files · {formatBytes(totalBytes)} · {vault.suiteLabel} · Argon2id {vault.kdfMemoryMib >= 1024 ? `${vault.kdfMemoryMib / 1024} GB` : `${vault.kdfMemoryMib} MB`}
               {vault.usesKeyfile ? " + key file" : ""}
               {vault.usesTotp ? " + offline 2FA" : ""}
@@ -1384,7 +1382,7 @@ const OpenVault: React.FC<{ vault: VaultInfo; onChanged: () => void; onLocked: (
                         </button>
                       )}
                     </td>
-                    {q && <td className="py-1.5 text-neutral-500 font-mono truncate">{e.folder ? `/${e.folder}` : "/"}</td>}
+                    {q && <td className="tabular-nums py-1.5 text-neutral-500 truncate">{e.folder ? `/${e.folder}` : "/"}</td>}
                     <td className="py-1.5 text-right pr-4 text-neutral-400 tabular-nums">{formatBytes(e.size)}</td>
                     <td className="py-1.5 pr-5 text-neutral-500">{fmtDate(e.modified)}</td>
                   </tr>
@@ -1624,7 +1622,7 @@ export const Vault: React.FC = () => {
                 )}
                 <span className="min-w-0">
                   <span className="block text-xs font-medium text-neutral-100 truncate">{v.label}</span>
-                  <span className="block text-[10px] text-neutral-500 truncate" title={v.path}>
+                  <span className="block text-[11px] text-neutral-500 truncate" title={v.path}>
                     {!v.available ? "Drive not connected" : `${v.entries.toLocaleString()} files · ${v.unlocked ? "unlocked" : "locked"}`}
                   </span>
                 </span>
@@ -1633,7 +1631,7 @@ export const Vault: React.FC = () => {
           ))}
         </ul>
         <div className="p-4 border-t border-neutral-800 space-y-1.5">
-          <label htmlFor="vault-autolock" className="block text-[11px] text-neutral-500">
+          <label htmlFor="vault-autolock" className="block text-[12px] text-neutral-500">
             Lock automatically when idle
           </label>
           <select
@@ -1713,7 +1711,7 @@ export const Vault: React.FC = () => {
         <div className="flex-1 p-8 text-center space-y-2">
           <Lock className="w-8 h-8 mx-auto text-neutral-600" />
           <p className="text-sm text-neutral-200">“{vault.label}” is on a drive that isn't connected</p>
-          <p className="text-xs text-neutral-500 font-mono">{vault.path}</p>
+          <p className="tabular-nums text-xs text-neutral-500">{vault.path}</p>
         </div>
       ) : vault.unlocked ? (
         <OpenVault

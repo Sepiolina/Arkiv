@@ -1,3 +1,4 @@
+import { noteCommand } from "./catalogVersion";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { compileRules } from "./rules";
 import {
@@ -20,6 +21,7 @@ import {
   DupPage,
   DupProgress,
   FilePage,
+  FilePreview,
   FileRow,
   Filters,
   IntegrityHistoryRecord,
@@ -269,6 +271,14 @@ export const mergeDiscoveredFiles = (discovered: FileRow[]): number => {
 };
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+  try {
+    return await runCommand<T>(cmd, args);
+  } finally {
+    noteCommand(cmd);
+  }
+};
+
+const runCommand = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
   if (isTauri()) {
     // In the desktop app the native backend is the only source of truth.
     // Errors are surfaced to the caller instead of silently falling back to
@@ -1911,6 +1921,9 @@ export const get_stats = getStats;
 
 export const getThumb = (fileId: number) => invoke<string | null>("get_thumb", { fileId });
 export const get_thumb = getThumb;
+/** A large look at a file: a picture, or the beginning of a text. */
+export const previewFile = async (fileId: number): Promise<FilePreview> =>
+  (await invoke<FilePreview | null>("preview_file", { fileId })) ?? { textCut: false };
 
 /** Show a message in the app-wide toast (see App.tsx). */
 export const notifyError = (message: string) => {
