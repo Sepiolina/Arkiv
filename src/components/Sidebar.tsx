@@ -30,6 +30,7 @@ import { useTheme } from "../context/ThemeContext";
 import { getCatalogStatus, getStorageInfo, isTauri, lockAllSecurity, openAppDirectory, prepareUnplug } from "../api";
 import { useTransfer } from "../transferStore";
 import { useTidy } from "../tidyStore";
+import { version } from "../../package.json";
 
 interface SidebarProps {
   currentPage: Page;
@@ -327,7 +328,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
               </div>
-              <span className="tabular-nums text-[11px] text-neutral-500">v1.0.0</span>
+              <span className="tabular-nums text-[11px] text-neutral-500">v{version}</span>
             </div>
           </div>
         ) : (

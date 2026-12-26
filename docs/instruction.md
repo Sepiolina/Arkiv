@@ -68,7 +68,7 @@
 ├── src-tauri/                # Tauri backend configuration & Rust crate
 ├── crates/                   # Rust backend crates (arkiv-core, arkiv-cli)
 ├── public/                   # Static assets
-├── package.json              # NPM dependencies & scripts (Current: v1.0.0)
+├── package.json              # NPM dependencies & scripts (Current: v1.1.0)
 └── vite.config.ts            # Vite build configuration
 ```
 
