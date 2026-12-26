@@ -16,7 +16,7 @@ const UnpluggedScreen: React.FC<{ path: string; onReopen: () => void }> = ({ pat
       <p className="text-xs text-neutral-400 leading-relaxed">
         Your catalog is saved and closed. You can quit Arkiv and remove the drive, or keep working.
       </p>
-      {path && <p className="text-[11px] font-mono text-neutral-500 break-all">{path}</p>}
+      {path && <p className="tabular-nums text-[12px] text-neutral-500 break-all">{path}</p>}
       <button
         type="button"
         onClick={onReopen}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Overlay } from "./Overlay";
 import { Edit2, Loader2, X } from "lucide-react";
 import { getKindIcon } from "../format";
 import { FileRow } from "../types";
@@ -74,14 +75,11 @@ export const RenameModal: React.FC<RenameModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs select-none"
+    <Overlay
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -92,7 +90,7 @@ export const RenameModal: React.FC<RenameModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-semibold text-neutral-100">Rename File</h3>
-              <p className="text-[11px] text-neutral-400">Enter a new name for this item</p>
+              <p className="text-[12px] text-neutral-400">Enter a new name for this item</p>
             </div>
           </div>
           <button
@@ -109,8 +107,8 @@ export const RenameModal: React.FC<RenameModalProps> = ({
           <div className="flex items-center gap-2.5 p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800">
             <Icon className="w-4 h-4 text-neutral-400 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-neutral-500 font-mono">Current Location:</div>
-              <div className="text-neutral-300 font-mono truncate text-[11px]">
+              <div className="tabular-nums text-[12px] text-neutral-500">Current Location:</div>
+              <div className="tabular-nums text-neutral-300 truncate text-[12px]">
                 {file.parentPath || "/"}/{file.name}
               </div>
             </div>
@@ -126,11 +124,11 @@ export const RenameModal: React.FC<RenameModalProps> = ({
                 setName(e.target.value);
                 if (error) setError(null);
               }}
-              className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-xs font-mono text-neutral-100 placeholder:text-neutral-600 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-all"
+              className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-xs font-mono text-neutral-100 placeholder:text-neutral-600 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 transition-colors"
               placeholder="Enter new filename..."
             />
             {error && (
-              <div className="text-[11px] text-red-400 font-medium pt-0.5">{error}</div>
+              <div className="text-[12px] text-red-400 font-medium pt-0.5">{error}</div>
             )}
           </div>
 
@@ -160,6 +158,6 @@ export const RenameModal: React.FC<RenameModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </Overlay>
   );
 };

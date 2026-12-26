@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   AlertCircle,
   Check,
@@ -288,10 +289,10 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs select-none">
+    <Overlay aria-label="Manage tags">
       <div
         id="tag-manager-modal"
-        className="w-full max-w-4xl max-h-[90vh] bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-neutral-200 animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-4xl max-h-[90vh] bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-neutral-200"
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/90 shrink-0">
@@ -304,7 +305,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                 <h2 className="text-base font-semibold text-neutral-100">
                   Tag &amp; Category Manager
                 </h2>
-                <span className="text-xs font-mono text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-full">
+                <span className="tabular-nums text-xs text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-full">
                   {tags.length} tags across {categories.length - 1} categories
                 </span>
               </div>
@@ -331,7 +332,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
           {/* Left Column: Category Sidebar */}
           <div className="w-64 bg-neutral-950/40 p-4 flex flex-col gap-3 shrink-0">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+              <span className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
                 Categories
               </span>
               <button
@@ -360,13 +361,13 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsAddingCategory(false)}
-                    className="px-2 py-0.5 text-[11px] text-neutral-400 hover:text-neutral-200"
+                    className="px-2 py-0.5 text-[12px] text-neutral-400 hover:text-neutral-200"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-2.5 py-0.5 text-[11px] bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium cursor-pointer"
+                    className="px-2.5 py-0.5 text-[12px] bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium cursor-pointer"
                   >
                     Add
                   </button>
@@ -411,7 +412,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                        className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
                           isSelected
                             ? "bg-emerald-900/80 text-emerald-200"
                             : "bg-neutral-800 text-neutral-400"
@@ -489,7 +490,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                   <span className="text-xs font-semibold text-neutral-200">
                     Category: <span className="text-emerald-300">{selectedCategory}</span>
                   </span>
-                  <span className="text-[11px] text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-full">
+                  <span className="text-[12px] text-neutral-400 bg-neutral-800 px-2 py-0.5 rounded-full">
                     {categoryCounts[selectedCategory] || 0} tags
                   </span>
                 </div>
@@ -498,7 +499,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                   {(categoryCounts[selectedCategory] || 0) > 0 ? (
                     <div
                       title="Delete or move this category's tags first"
-                      className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 px-2.5 py-1 rounded-md"
+                      className="flex items-center gap-1.5 text-[12px] text-amber-300 bg-amber-950/40 border border-amber-800/60 px-2.5 py-1 rounded-md"
                     >
                       <Lock className="w-3 h-3 text-amber-400" />
                       <span>Move or delete its {categoryCounts[selectedCategory]} tags first</span>
@@ -550,7 +551,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
               {/* Sort controls */}
               <div className="flex items-center gap-2 text-xs text-neutral-400">
                 <span>Sort:</span>
-                <div className="flex items-center bg-neutral-800 rounded border border-neutral-700 p-0.5 text-[11px]">
+                <div className="flex items-center bg-neutral-800 rounded border border-neutral-700 p-0.5 text-[12px]">
                   <button
                     type="button"
                     onClick={() => setSortBy("name")}
@@ -649,7 +650,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
 
             {/* Bulk Action Bar (when tags are selected for recategorization) */}
             {bulkSelectedIds.size > 0 && (
-              <div className="px-3.5 py-2 bg-emerald-950/60 border border-emerald-800/80 rounded-xl flex items-center justify-between text-xs text-emerald-200 shrink-0 animate-in fade-in duration-100">
+              <div className="px-3.5 py-2 bg-emerald-950/60 border border-emerald-800/80 rounded-xl flex items-center justify-between text-xs text-emerald-200 shrink-0">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold">{bulkSelectedIds.size}</span> tags selected
                 </div>
@@ -701,7 +702,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                       return (
                         <div
                           key={tag.id}
-                          className="p-3 rounded-xl bg-neutral-800/90 border border-emerald-500/80 shadow-md space-y-2.5 col-span-1 md:col-span-2 animate-in fade-in duration-100"
+                          className="p-3 rounded-xl bg-neutral-800/90 border border-emerald-500/80 shadow-md space-y-2.5 col-span-1 md:col-span-2"
                         >
                           <div className="text-xs font-semibold text-neutral-200">
                             Edit Tag: <span className="text-emerald-400">{tag.name}</span>
@@ -709,7 +710,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <div>
-                              <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+                              <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                                 Name
                               </label>
                               <input
@@ -721,7 +722,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                             </div>
 
                             <div>
-                              <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+                              <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                                 Category
                               </label>
                               <input
@@ -735,7 +736,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                             </div>
 
                             <div>
-                              <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+                              <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                                 Color
                               </label>
                               <div className="flex items-center gap-1 pt-0.5">
@@ -800,12 +801,12 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                                 {tag.name}
                               </span>
                             </div>
-                            <div className="flex items-center gap-2 text-[11px] text-neutral-400">
+                            <div className="flex items-center gap-2 text-[12px] text-neutral-400">
                               <span className="truncate">
                                 {tag.category ? tag.category : "General"}
                               </span>
                               {tag.count !== undefined && (
-                                <span className="font-mono text-[10px] text-neutral-400">
+                                <span className="tabular-nums text-[11px] text-neutral-400">
                                   • {tag.count} {tag.count === 1 ? "file" : "files"}
                                 </span>
                               )}
@@ -855,6 +856,6 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

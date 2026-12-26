@@ -1,3 +1,4 @@
+import { noteCommand } from "./catalogVersion";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { compileRules } from "./rules";
 import {
@@ -269,6 +270,14 @@ export const mergeDiscoveredFiles = (discovered: FileRow[]): number => {
 };
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+  try {
+    return await runCommand<T>(cmd, args);
+  } finally {
+    noteCommand(cmd);
+  }
+};
+
+const runCommand = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
   if (isTauri()) {
     // In the desktop app the native backend is the only source of truth.
     // Errors are surfaced to the caller instead of silently falling back to

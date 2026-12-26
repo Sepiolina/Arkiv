@@ -59,7 +59,7 @@ export const SafeDelete: React.FC = () => {
 
   return (
     <div id="page-safe-delete" className="flex-1 overflow-y-auto">
-      <div className="max-w-3xl mx-auto p-5 space-y-4">
+      <div className="max-w-5xl mx-auto p-5 space-y-4">
         <section aria-labelledby="sd-trash" className={card}>
           <div className="flex items-start gap-3">
             <Trash2 className="w-5 h-5 text-neutral-400 shrink-0 mt-0.5" />
@@ -115,7 +115,7 @@ export const SafeDelete: React.FC = () => {
           </div>
         </section>
 
-        <p className="text-[11px] text-neutral-500 px-1">
+        <p className="text-[12px] text-neutral-500 px-1">
           Arkiv never shreds whole drives, system or top-level personal folders (like Documents), or its own catalog.
         </p>
       </div>

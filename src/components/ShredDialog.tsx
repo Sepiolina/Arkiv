@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Overlay } from "./Overlay";
 import { AlertTriangle, Flame, Loader2, X } from "lucide-react";
 import { errorMessage } from "../api";
 import { formatBytes } from "../format";
@@ -76,11 +77,8 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
   const pct = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby="shred-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
       onMouseDown={() => !busy && onClose()}
     >
       <div
@@ -112,7 +110,7 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
           </p>
 
           {items.length > 0 && (
-            <ul className="max-h-28 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 text-[11px] font-mono text-neutral-400 space-y-0.5">
+            <ul className="tabular-nums max-h-28 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 px-3 py-2 text-[12px] text-neutral-400 space-y-0.5">
               {items.slice(0, 50).map((i, k) => (
                 <li key={k} className="flex justify-between gap-3">
                   <span className="truncate" title={i.name}>
@@ -126,10 +124,10 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
           )}
 
           {refused && refused.length > 0 && (
-            <div className="text-[11px] text-amber-300 space-y-0.5">
+            <div className="text-[12px] text-amber-300 space-y-0.5">
               {refused.map(([p, why]) => (
                 <div key={p}>
-                  Skipped <span className="font-mono">{p}</span>: {why}
+                  Skipped <span className="tabular-nums ">{p}</span>: {why}
                 </div>
               ))}
             </div>
@@ -152,13 +150,13 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
                 <input type="radio" name="shred-method" checked={method === id} onChange={() => setMethod(id)} className="mt-0.5 accent-red-500" />
                 <span>
                   <span className="block text-xs font-medium text-neutral-100">{label}</span>
-                  <span className="block text-[11px] text-neutral-400">{hint}</span>
+                  <span className="block text-[12px] text-neutral-400">{hint}</span>
                 </span>
               </label>
             ))}
           </fieldset>
 
-          <div className="flex gap-2 p-2.5 rounded-md border border-neutral-800 bg-neutral-950/60 text-[11px] text-neutral-400">
+          <div className="flex gap-2 p-2.5 rounded-md border border-neutral-800 bg-neutral-950/60 text-[12px] text-neutral-400">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
             <span>
               On SSDs and USB sticks the drive may keep old copies in spare blocks, and APFS, Btrfs or ZFS can too. Backups,
@@ -170,9 +168,9 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
           {busy ? (
             <div role="status" className="space-y-1.5">
               <div className="h-1.5 rounded bg-neutral-800 overflow-hidden">
-                <div className="h-full bg-red-500 transition-all" style={{ width: `${pct}%` }} />
+                <div className="h-full bg-red-500 transition-[width]" style={{ width: `${pct}%` }} />
               </div>
-              <div className="flex justify-between text-[11px] text-neutral-400">
+              <div className="flex justify-between text-[12px] text-neutral-400">
                 <span className="truncate">{progress?.name ? `Overwriting ${progress.name}` : "Working…"}</span>
                 <span>{pct}%</span>
               </div>
@@ -211,6 +209,6 @@ export const ShredDialog: React.FC<ShredDialogProps> = ({ open, title, items, su
           </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

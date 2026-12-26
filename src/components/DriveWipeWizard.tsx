@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { Overlay } from "./Overlay";
 import { AlertTriangle, ArrowRight, Check, Copy, Flame, FolderOpen, HardDrive, Laptop, Loader2, RotateCcw, X } from "lucide-react";
 import {
   arkivLocation,
@@ -90,9 +91,9 @@ const ProgressBar: React.FC<{ p: RelocateProgress | null; label: string }> = ({ 
   return (
     <div role="status" className="space-y-1">
       <div className="h-1.5 rounded bg-neutral-800 overflow-hidden">
-        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+        <div className="h-full bg-emerald-500 transition-[width]" style={{ width: `${pct}%` }} />
       </div>
-      <div className="flex justify-between gap-3 text-[11px] text-neutral-400">
+      <div className="flex justify-between gap-3 text-[12px] text-neutral-400">
         <span className="truncate">
           {label}
           {p?.name ? `: ${p.name}` : "…"}
@@ -120,7 +121,7 @@ const Step: React.FC<{
   >
     <div className="flex items-start gap-3">
       <div
-        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 ${
+        className={`w-6 h-6 rounded-full flex items-center justify-center text-[12px] font-semibold shrink-0 ${
           done ? "bg-emerald-600 text-white" : active ? "bg-neutral-100 text-neutral-900" : "bg-neutral-800 text-neutral-400"
         }`}
       >
@@ -291,11 +292,8 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
   const progressLabel = progress?.stage === "free" ? "Overwriting free space" : progress?.stage === "shred" ? "Shredding" : busy || "";
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby="wizard-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
       onMouseDown={() => !busy && onClose()}
     >
       <div
@@ -307,7 +305,7 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
             <h2 id="wizard-title" className="text-sm font-semibold text-neutral-100">
               Empty and wipe {label}
             </h2>
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-[12px] text-neutral-500">
               Move Arkiv and your files to this computer, wipe the drive, then put Arkiv back. You can stop between steps.
             </p>
           </div>
@@ -345,7 +343,7 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
                 <button type="button" className={btnPrimary} onClick={() => void run("Switching", () => switchToArkivCopy(state.pcCopy!, false))}>
                   <ArrowRight className="w-3.5 h-3.5" /> Switch to the copy now
                 </button>
-                <span className="text-[11px] text-neutral-500 self-center">Arkiv restarts from this computer; open this guide again from Drives.</span>
+                <span className="text-[12px] text-neutral-500 self-center">Arkiv restarts from this computer; open this guide again from Drives.</span>
               </div>
             ) : (
               <button type="button" className={btnPrimary} onClick={() => void copyToPc()} disabled={!!busy || !isTauri()}>
@@ -375,7 +373,7 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
                   p={tp ? { stage: "copy", done: tp.bytesDone, total: tp.bytesTotal, name: tp.current } : null}
                   label={transfer.running?.stopping ? "Stopping" : busy}
                 />
-                <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+                <div className="flex items-center justify-between gap-3 text-[12px] text-neutral-500">
                   <span>
                     {tp
                       ? `${tp.filesDone.toLocaleString()} of ${tp.filesTotal.toLocaleString()} files${tp.bytesPerSec ? ` · ${formatBytes(tp.bytesPerSec)}/s` : ""}${tp.etaSecs !== null && tp.bytesPerSec ? ` · about ${formatDuration(tp.etaSecs)} left` : ""}`
@@ -480,13 +478,13 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
                   <input type="checkbox" checked={freeSpace} onChange={(e) => setFreeSpace(e.target.checked)} className="mt-0.5 accent-red-500" />
                   <span>
                     Also overwrite the free space (recommended for SSDs and USB sticks)
-                    <span className="block text-[11px] text-neutral-500">
+                    <span className="block text-[12px] text-neutral-500">
                       Fills the drive with random data, then frees it again. This reaches blocks that held files deleted earlier. Takes about as
                       long as writing the whole drive once.
                     </span>
                   </span>
                 </label>
-                <p className="text-[11px] text-neutral-500">
+                <p className="text-[12px] text-neutral-500">
                   SSDs keep some spare blocks that no program can reach. For a guaranteed clean drive, use the drive maker's “secure erase”
                   tool, or keep the drive encrypted from the start.
                 </p>
@@ -553,7 +551,7 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
         <div className="px-5 pb-4 flex justify-between">
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 text-[11px] text-neutral-500 hover:text-neutral-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 text-[12px] text-neutral-500 hover:text-neutral-300 disabled:opacity-50"
             disabled={!!busy}
             onClick={() => {
               saveWizardState(null);
@@ -568,6 +566,6 @@ export const DriveWipeWizard: React.FC<{ drive: DriveInfo; onClose: () => void; 
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

@@ -112,7 +112,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           type="button"
                           onClick={() => onAddTag(tag, ids)}
                           title={`Add "${tag.name}" to the other ${files.length - fileIds.length}`}
-                          className="text-[10px] tabular-nums text-neutral-500 hover:text-emerald-300"
+                          className="text-[11px] tabular-nums text-neutral-500 hover:text-emerald-300"
                         >
                           {fileIds.length}/{files.length}
                         </button>
@@ -142,7 +142,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               placeholder={files.length > 1 ? `Tag all ${files.length} files` : "Add a tag"}
             />
             {present.some((p) => p.fileIds.length < files.length) && (
-              <p className="mt-2 text-[11px] text-neutral-500">
+              <p className="mt-2 text-[12px] text-neutral-500">
                 Dashed tags are on some of the files. Click the count to add to the rest.
               </p>
             )}
@@ -209,7 +209,7 @@ const EmptyState: React.FC = () => (
   <div className="px-5 py-10 text-center">
     <MousePointerClick className="w-7 h-7 mx-auto text-neutral-600" />
     <p className="mt-3 text-xs text-neutral-300">Select a file to see its details and tags</p>
-    <ul className="mt-4 space-y-1.5 text-[11px] text-neutral-500 text-left max-w-[15rem] mx-auto">
+    <ul className="mt-4 space-y-1.5 text-[12px] text-neutral-500 text-left max-w-[15rem] mx-auto">
       <li>Shift-click or Ctrl-click to select several, then tag them all at once.</li>
       <li>Double-click a file to open it.</li>
       <li>Drag files onto a folder to move them.</li>
@@ -268,12 +268,12 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
                 type="button"
                 onClick={() => onOpenFolder(file)}
                 title="Go to this folder"
-                className="min-w-0 text-left font-mono text-[11px] text-neutral-200 break-all hover:text-emerald-300 hover:underline"
+                className="tabular-nums min-w-0 text-left text-[12px] text-neutral-200 break-all hover:text-emerald-300 hover:underline"
               >
                 {file.parentPath || "/"}
               </button>
             ) : (
-              <span className="min-w-0 font-mono text-[11px] text-neutral-200 break-all">{file.parentPath || "/"}</span>
+              <span className="tabular-nums min-w-0 text-[12px] text-neutral-200 break-all">{file.parentPath || "/"}</span>
             )}
             <button
               type="button"
@@ -298,7 +298,7 @@ const SingleFile: React.FC<{ file: FileRow; onOpenFolder?: (f: FileRow) => void 
           <div>
             <dt className="text-neutral-500">Content hash</dt>
             <dd className="mt-0.5 flex items-center gap-1.5">
-              <span className="min-w-0 truncate font-mono text-[11px] text-neutral-400" title={file.contentHash}>
+              <span className="min-w-0 truncate font-mono text-[12px] text-neutral-400" title={file.contentHash}>
                 {file.contentHash}
               </span>
               <button
@@ -335,7 +335,7 @@ const ManyFiles: React.FC<{ files: FileRow[] }> = ({ files }) => {
         <p className="mt-0.5 text-xs text-neutral-400">{kinds.join(", ")}</p>
         {folders > 1 && <p className="mt-0.5 text-xs text-neutral-500">From {folders} folders</p>}
       </div>
-      <ul className="space-y-0.5 text-[11px] font-mono text-neutral-400">
+      <ul className="tabular-nums space-y-0.5 text-[12px] text-neutral-400">
         {files.slice(0, 6).map((f) => (
           <li key={f.id} className="truncate" title={f.name}>
             {f.name}

@@ -60,13 +60,13 @@ export const SelectionTagsPopover: React.FC<SelectionTagsPopoverProps> = ({ file
                 {tag.category ? <span className="text-neutral-500">{tag.category} / </span> : null}
                 {tag.name}
               </span>
-              <span className="text-[11px] text-neutral-500 tabular-nums">
+              <span className="text-[12px] text-neutral-500 tabular-nums">
                 {ids.length === files.length ? "all" : `${ids.length} of ${files.length}`}
               </span>
               <button
                 type="button"
                 onClick={() => onRemove(tag, ids)}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-neutral-400 hover:text-red-300 hover:bg-red-950/50"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-neutral-400 hover:text-red-300 hover:bg-red-950/50"
                 aria-label={`Remove ${tag.name} from ${ids.length} files`}
               >
                 <X className="w-3 h-3" />

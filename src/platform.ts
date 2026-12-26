@@ -20,6 +20,13 @@ export function viewerUpdateHint(userAgent: string = navigator.userAgent): strin
   return "Install your system's updates (the package is called WebKitGTK), then open Arkiv again.";
 }
 
+/** Whether things may move: not when the system asks for less motion, nor on viewers that can't. */
+export const canAnimate = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  typeof Element.prototype.animate === "function" &&
+  !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /** Too narrow for the full sidebar next to a page. */
 const NARROW = "(max-width: 759px)";
 const narrowQuery = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia(NARROW) : null);

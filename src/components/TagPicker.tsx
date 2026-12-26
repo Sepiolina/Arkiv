@@ -208,7 +208,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
   return (
     <div
       id="tag-picker-container"
-      className="w-80 md:w-96 bg-neutral-900 border border-neutral-700/90 rounded-xl shadow-2xl flex flex-col overflow-hidden text-neutral-200 z-50 animate-in fade-in zoom-in-95 duration-100 select-none"
+      className="w-80 md:w-96 bg-neutral-900 border border-neutral-700/90 rounded-xl shadow-2xl flex flex-col overflow-hidden text-neutral-200 z-50 menu-in select-none"
     >
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-neutral-800 flex items-center justify-between bg-neutral-900/90">
@@ -220,7 +220,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
           >
             {title}
           </span>
-          <span className="text-[10px] text-neutral-400 font-mono bg-neutral-800 px-1.5 py-0.5 rounded shrink-0">
+          <span className="tabular-nums text-[11px] text-neutral-400 bg-neutral-800 px-1.5 py-0.5 rounded shrink-0">
             {tags.length}
           </span>
         </div>
@@ -308,7 +308,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
       </div>
 
       {/* Category Pills (Horizontal scrolling for large count of categories) */}
-      <div className="px-2.5 py-1.5 border-b border-neutral-800 flex items-center gap-1.5 overflow-x-auto scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden bg-neutral-900/50 text-[11px]">
+      <div className="px-2.5 py-1.5 border-b border-neutral-800 flex items-center gap-1.5 overflow-x-auto scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden bg-neutral-900/50 text-[12px]">
         {categories.map((cat) => {
           const isActive = activeCategory === cat;
           const label = cat === "ALL" ? "All Tags" : cat === "" ? "General" : cat;
@@ -328,7 +328,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
             >
               <span>{label}</span>
               <span
-                className={`text-[9px] px-1 py-0.2 rounded font-mono ${
+                className={`tabular-nums text-[11px] px-1 py-0.2 rounded ${
                   isActive ? "bg-emerald-900/60 text-emerald-200" : "bg-neutral-800 text-neutral-400"
                 }`}
               >
@@ -344,13 +344,13 @@ export const TagPicker: React.FC<TagPickerProps> = ({
         {/* Active Multi-Tag Cloud (Shown when tags are selected) */}
         {multiSelect && selectedIds.size > 0 && (
           <div className="pb-2 border-b border-neutral-800/80">
-            <div className="flex items-center justify-between text-[10px] uppercase font-semibold tracking-wider text-emerald-400 mb-1.5 px-0.5">
+            <div className="flex items-center justify-between text-[11px] uppercase font-semibold tracking-wider text-emerald-400 mb-1.5 px-0.5">
               <span>Active Tag Cloud ({selectedIds.size})</span>
               <button
                 type="button"
                 id="btn-clear-cloud-tags"
                 onClick={() => setSelectedIds(new Set())}
-                className="text-neutral-400 hover:text-neutral-200 capitalize font-normal text-[11px] cursor-pointer"
+                className="text-neutral-400 hover:text-neutral-200 capitalize font-normal text-[12px] cursor-pointer"
               >
                 Clear all
               </button>
@@ -363,7 +363,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => toggleSelect(t)}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-emerald-950/90 border border-emerald-700 text-emerald-200 hover:bg-emerald-900 transition-colors group cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] bg-emerald-950/90 border border-emerald-700 text-emerald-200 hover:bg-emerald-900 transition-colors group cursor-pointer"
                     title="Click to remove from selected"
                   >
                     <span
@@ -406,7 +406,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleCategoryCollapse(cat)}
-                    className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold tracking-wider uppercase text-neutral-400 hover:text-neutral-300 rounded hover:bg-neutral-800/50 cursor-pointer"
+                    className="w-full flex items-center justify-between px-2 py-1 text-[12px] font-semibold tracking-wider uppercase text-neutral-400 hover:text-neutral-300 rounded hover:bg-neutral-800/50 cursor-pointer"
                   >
                     <div className="flex items-center gap-1.5">
                       {isCollapsed ? (
@@ -416,7 +416,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                       )}
                       <span className="text-neutral-300">{categoryTitle}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-neutral-400 bg-neutral-800 px-1.5 py-0.2 rounded">
+                    <span className="tabular-nums text-[11px] text-neutral-400 bg-neutral-800 px-1.5 py-0.2 rounded">
                       {tagList.length}
                     </span>
                   </button>
@@ -435,7 +435,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                             type="button"
                             id={`tag-cloud-item-${tag.id}`}
                             onClick={() => toggleSelect(tag)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
                               isSelected
                                 ? "bg-emerald-950/90 border-emerald-500 text-emerald-200 ring-1 ring-emerald-500/40 shadow-xs"
                                 : "bg-neutral-800/80 hover:bg-neutral-750 border-neutral-700/80 text-neutral-300 hover:text-neutral-100 hover:border-neutral-600"
@@ -448,7 +448,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                             <span>{tag.name}</span>
                             {tag.count !== undefined && (
                               <span
-                                className={`text-[10px] font-mono px-1 py-0.2 rounded-full ${
+                                className={`tabular-nums text-[11px] px-1 py-0.2 rounded-full ${
                                   isSelected
                                     ? "bg-emerald-900/80 text-emerald-300"
                                     : "bg-neutral-900/80 text-neutral-400"
@@ -486,7 +486,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                               />
                               <span className="font-medium truncate">{tag.name}</span>
                               {activeCategory === "ALL" && tag.category && (
-                                <span className="text-[10px] text-neutral-400 font-normal truncate">
+                                <span className="text-[11px] text-neutral-400 font-normal truncate">
                                   • {tag.category}
                                 </span>
                               )}
@@ -494,7 +494,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
 
                             <div className="flex items-center gap-2 shrink-0">
                               {tag.count !== undefined && (
-                                <span className="text-[10px] font-mono text-neutral-400 group-hover:text-neutral-400">
+                                <span className="tabular-nums text-[11px] text-neutral-400 group-hover:text-neutral-400">
                                   {tag.count} {tag.count === 1 ? "file" : "files"}
                                 </span>
                               )}
@@ -531,7 +531,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
 
           <div className="space-y-2">
             <div>
-              <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+              <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                 Name
               </label>
               <input
@@ -546,7 +546,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+                <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                   Category
                 </label>
                 <input
@@ -568,7 +568,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
               </div>
 
               <div>
-                <label className="text-[10px] text-neutral-400 uppercase tracking-wider block mb-1">
+                <label className="text-[11px] text-neutral-400 uppercase tracking-wider block mb-1">
                   Color
                 </label>
                 <div className="flex items-center gap-1 pt-1">
@@ -637,7 +637,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                   Clear All
                 </button>
               )}
-              <span className="text-[11px] text-neutral-400">
+              <span className="text-[12px] text-neutral-400">
                 {selectedIds.size} selected
               </span>
               <button

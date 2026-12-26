@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Overlay } from "./Overlay";
 import { Check, Copy, KeyRound, Link2, Plus, QrCode, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import {
   addVaultTotpAccount,
@@ -211,7 +212,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
 
           {addTab === "uri" ? (
             <div className="space-y-1">
-              <label htmlFor="totp-uri-input" className="block text-[11px] text-neutral-400">
+              <label htmlFor="totp-uri-input" className="block text-[12px] text-neutral-400">
                 Paste an <code className="font-mono text-neutral-300">otpauth://totp/...</code> provisioning URI
               </label>
               <input
@@ -227,7 +228,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
           ) : (
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label htmlFor="totp-issuer" className="block text-[11px] text-neutral-400">
+                <label htmlFor="totp-issuer" className="block text-[12px] text-neutral-400">
                   Service / Issuer
                 </label>
                 <input
@@ -241,7 +242,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="totp-account" className="block text-[11px] text-neutral-400">
+                <label htmlFor="totp-account" className="block text-[12px] text-neutral-400">
                   Account / Username
                 </label>
                 <input
@@ -254,7 +255,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
                 />
               </div>
               <div className="space-y-1 sm:col-span-2">
-                <label htmlFor="totp-secret" className="block text-[11px] text-neutral-400">
+                <label htmlFor="totp-secret" className="block text-[12px] text-neutral-400">
                   Secret key (Base32)
                 </label>
                 <input
@@ -359,7 +360,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-neutral-100 truncate">{item.issuer}</div>
                     {item.account && (
-                      <div className="text-[11px] text-neutral-400 truncate">{item.account}</div>
+                      <div className="text-[12px] text-neutral-400 truncate">{item.account}</div>
                     )}
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -397,7 +398,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
                   >
                     {formatTotpCode(code)}
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] font-mono">
+                  <span className="flex items-center gap-1.5 text-[12px] font-mono">
                     <span className={textColor}>{remaining}s</span>
                     {isCopied ? (
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -409,7 +410,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
 
                 <div className="h-1 w-full rounded-full bg-neutral-800 overflow-hidden">
                   <div
-                    className={`h-full ${barColor} transition-all duration-500 ease-linear`}
+                    className={`h-full ${barColor} transition-[width] duration-500 ease-linear`}
                     style={{ width: `${pct}%` }}
                   />
                 </div>
@@ -421,11 +422,8 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
 
       {/* Offline QR Export Modal */}
       {qrAccount && (
-        <div
-          role="dialog"
-          aria-modal="true"
+        <Overlay
           aria-label={`QR code for ${qrAccount.issuer}`}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
           onMouseDown={() => setQrAccount(null)}
         >
           <div
@@ -436,7 +434,7 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-neutral-100 truncate">{qrAccount.issuer}</h3>
                 {qrAccount.account && (
-                  <p className="text-[11px] text-neutral-400 truncate">{qrAccount.account}</p>
+                  <p className="text-[12px] text-neutral-400 truncate">{qrAccount.account}</p>
                 )}
               </div>
               <button
@@ -460,14 +458,14 @@ export const VaultAuthenticator: React.FC<VaultAuthenticatorProps> = ({ vaultPat
                 size={196}
               />
             </div>
-            <code className="block px-3 py-2 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-[11px] text-emerald-300 break-all select-all">
+            <code className="block px-3 py-2 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-[12px] text-emerald-300 break-all select-all">
               {formatSecretGroups(qrAccount.secret)}
             </code>
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-[12px] text-neutral-500">
               Scan offline with another device. Keep this screen private.
             </p>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

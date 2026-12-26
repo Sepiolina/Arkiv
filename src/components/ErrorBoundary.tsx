@@ -5,6 +5,8 @@ interface ErrorBoundaryProps {
   children: React.ReactNode;
   label?: string;
   fullScreen?: boolean;
+  /** When this changes, an error is forgotten and the content tried again. */
+  resetKey?: unknown;
 }
 
 interface ErrorBoundaryState {
@@ -24,6 +26,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error(`[ErrorBoundary${this.props.label ? `:${this.props.label}` : ""}]`, error, info);
+  }
+
+  componentDidUpdate(prev: ErrorBoundaryProps): void {
+    if (this.state.error && prev.resetKey !== this.props.resetKey) {
+      this.setState({ error: null, copied: false });
+    }
   }
 
   private handleCopy = async () => {
@@ -75,7 +83,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <summary className="cursor-pointer hover:text-neutral-200 select-none">
                 Technical details
               </summary>
-              <pre className="mt-2 p-3 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-[11px] text-neutral-400 max-h-48 overflow-auto whitespace-pre-wrap break-all">
+              <pre className="mt-2 p-3 rounded-lg bg-neutral-950 border border-neutral-800 font-mono text-[12px] text-neutral-400 max-h-48 overflow-auto whitespace-pre-wrap break-all">
                 {error.stack}
               </pre>
             </details>

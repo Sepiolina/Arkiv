@@ -1,4 +1,5 @@
 import React, { useEffect, useReducer, useState } from "react";
+import { Overlay } from "./Overlay";
 import {
   Check,
   Clock,
@@ -96,14 +97,11 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
   const assignedTags = tags.filter((t) => (file.tagIds || []).includes(t.id));
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none"
+    <Overlay
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -120,11 +118,11 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 {file.name}
               </h3>
               <div className="flex items-center gap-2 text-xs text-neutral-400 mt-0.5">
-                <span className="uppercase font-mono text-[10px] tracking-wider text-neutral-400">
+                <span className="tabular-nums uppercase text-[11px] tracking-wider text-neutral-400">
                   {file.kind || "other"}
                 </span>
                 <span aria-hidden="true" className="text-neutral-600">·</span>
-                <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
+                <span className="tabular-nums">{formatBytes(file.size)}</span>
                 {file.offline && (
                   <>
                     <span aria-hidden="true" className="text-neutral-600">·</span>
@@ -165,7 +163,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
 
           {/* Path Card */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-medium text-neutral-400">
+            <div className="flex items-center justify-between text-[12px] font-medium text-neutral-400">
               <span className="flex items-center gap-1.5">
                 <Folder className="w-3.5 h-3.5 text-neutral-500" />
                 Folder & Location
@@ -178,7 +176,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                       onNavigateToFolder(file.parentPath || "");
                       onClose();
                     }}
-                    className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer text-[11px]"
+                    className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer text-[12px]"
                     title={`Jump to folder: ${file.parentPath}`}
                   >
                     <Folder className="w-3 h-3" />
@@ -204,7 +202,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 </button>
               </div>
             </div>
-            <div className="p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 font-mono text-[11px] text-neutral-300 break-all select-all">
+            <div className="tabular-nums p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 text-[12px] text-neutral-300 break-all select-all">
               {fullPath}
             </div>
           </div>
@@ -212,40 +210,40 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
           {/* Properties Grid */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="p-2.5 rounded-lg bg-neutral-950/50 border border-neutral-800/80">
-              <div className="text-[10px] text-neutral-500 uppercase tracking-wider mb-1">
+              <div className="text-[11px] text-neutral-500 uppercase tracking-wider mb-1">
                 Exact Size
               </div>
-              <div className="font-mono tabular-nums text-neutral-200 font-medium">
+              <div className="tabular-nums text-neutral-200 font-medium">
                 {file.size.toLocaleString()} bytes
               </div>
             </div>
 
             <div className="p-2.5 rounded-lg bg-neutral-950/50 border border-neutral-800/80">
-              <div className="text-[10px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
+              <div className="text-[11px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
                 <Clock className="w-3 h-3" />
                 Modified
               </div>
-              <div className="font-mono tabular-nums text-neutral-200">
+              <div className="tabular-nums text-neutral-200">
                 {formatDate(file.mtimeNs)}
               </div>
             </div>
 
             <div className="p-2.5 rounded-lg bg-neutral-950/50 border border-neutral-800/80">
-              <div className="text-[10px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
+              <div className="text-[11px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
                 <HardDrive className="w-3 h-3" />
                 Volume ID
               </div>
-              <div className="font-mono tabular-nums text-neutral-200">
+              <div className="tabular-nums text-neutral-200">
                 Volume #{file.volumeId}
               </div>
             </div>
 
             <div className="p-2.5 rounded-lg bg-neutral-950/50 border border-neutral-800/80">
-              <div className="text-[10px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
+              <div className="text-[11px] text-neutral-500 uppercase tracking-wider mb-1 flex items-center gap-1">
                 <FileCode className="w-3 h-3" />
                 File ID
               </div>
-              <div className="font-mono tabular-nums text-neutral-200">
+              <div className="tabular-nums text-neutral-200">
                 #{file.id}
               </div>
             </div>
@@ -253,7 +251,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
 
           {/* Checksum / Hash */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-medium text-neutral-400">
+            <div className="flex items-center justify-between text-[12px] font-medium text-neutral-400">
               <span className="flex items-center gap-1.5">
                 <Hash className="w-3.5 h-3.5 text-neutral-500" />
                 BLAKE3 Content Hash
@@ -278,7 +276,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 </button>
               )}
             </div>
-            <div className="p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 font-mono text-[11px] text-neutral-300 break-all select-all">
+            <div className="tabular-nums p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-800 text-[12px] text-neutral-300 break-all select-all">
               {file.contentHash || (
                 <span className="text-neutral-500 italic">
                   Not computed yet (hash is generated during duplicate scans or deep indexing)
@@ -289,7 +287,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
 
           {/* Assigned Tags */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-medium text-neutral-400">
+            <div className="flex items-center justify-between text-[12px] font-medium text-neutral-400">
               <span className="flex items-center gap-1.5">
                 <TagIcon className="w-3.5 h-3.5 text-neutral-500" />
                 Tags ({assignedTags.length})
@@ -325,7 +323,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 {assignedTags.map((t) => (
                   <div
                     key={t.id}
-                    className="flex items-center gap-1.5 px-2 py-1 rounded bg-neutral-950 border border-neutral-800 text-[11px] text-neutral-200"
+                    className="flex items-center gap-1.5 px-2 py-1 rounded bg-neutral-950 border border-neutral-800 text-[12px] text-neutral-200"
                   >
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
@@ -346,7 +344,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="text-[11px] text-neutral-500 italic">
+              <div className="text-[12px] text-neutral-500 italic">
                 No tags assigned. Click &quot;+ Add Tag&quot; to categorize this file.
               </div>
             )}
@@ -386,6 +384,6 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

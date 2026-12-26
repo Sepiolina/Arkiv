@@ -11,11 +11,11 @@ export const Toggle: React.FC<{ on: boolean; onChange: (v: boolean) => void; lab
       onClick={() => onChange(!on)}
       className={`mt-0.5 w-9 h-5 shrink-0 rounded-full transition-colors relative ${on ? "bg-emerald-600" : "bg-neutral-700"}`}
     >
-      <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+      <span className={`absolute top-0.5 w-4 h-4 rounded-full left-0.5 bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
     </button>
     <span className="min-w-0">
       <span className="block text-xs text-neutral-200">{label}</span>
-      {hint && <span className="block text-[11px] text-neutral-500">{hint}</span>}
+      {hint && <span className="block text-[12px] text-neutral-500">{hint}</span>}
     </span>
   </label>
 );

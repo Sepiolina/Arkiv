@@ -574,7 +574,7 @@ export const Settings: React.FC = () => {
   };
 
   return (
-    <div id="page-settings" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 overflow-y-auto p-6 space-y-6">
+    <div id="page-settings" className="flex-1 flex flex-col min-h-0 bg-neutral-950 text-neutral-200 overflow-y-auto p-5 space-y-5">
       {/* Hidden File Inputs for Native Folder Picking and Database Restore */}
       <input
         type="file"
@@ -689,17 +689,17 @@ export const Settings: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <RefreshCw className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
             <span>
-              Scanning <strong className="text-white font-mono">{indexingProgress.current}</strong> ({indexingProgress.done} files, {formatBytes(indexingProgress.bytesDone)})
+              Scanning <strong className="tabular-nums text-white">{indexingProgress.current}</strong> ({indexingProgress.done} files, {formatBytes(indexingProgress.bytesDone)})
             </span>
           </div>
-          <span className="font-mono text-[10px] uppercase tracking-wider bg-emerald-900/80 px-2 py-0.5 rounded text-emerald-300">
+          <span className="tabular-nums text-[11px] uppercase tracking-wider bg-emerald-900/80 px-2 py-0.5 rounded text-emerald-300">
             {indexingProgress.phase}
           </span>
         </div>
       )}
 
       {/* Sub-Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-neutral-900/90 border border-neutral-800 rounded-xl shrink-0 sticky top-0 z-20 backdrop-blur-sm">
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-neutral-900 border border-neutral-800 rounded-xl shrink-0 sticky top-0 z-20">
         <button
           type="button"
           id="settings-tab-storage"
@@ -713,7 +713,7 @@ export const Settings: React.FC = () => {
           <Usb className="w-3.5 h-3.5 text-emerald-400" />
           <span>Storage</span>
           {config.portable && (
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">
+            <span className="tabular-nums text-[11px] px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">
               Portable
             </span>
           )}
@@ -786,7 +786,7 @@ export const Settings: React.FC = () => {
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
                     Data folder & portable mode
                   </h3>
-                  <p className="text-[11px] text-neutral-400">
+                  <p className="text-[12px] text-neutral-400">
                     Where Arkiv keeps its catalog, settings and thumbnails. Portable mode keeps everything next to the app, for running from a USB drive.
                   </p>
                 </div>
@@ -823,8 +823,8 @@ export const Settings: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3 rounded-lg bg-neutral-950/70 border border-neutral-800 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-neutral-400 uppercase tracking-wider">Active Storage Path</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                  <span className="text-[12px] font-medium text-neutral-400 uppercase tracking-wider">Active Storage Path</span>
+                  <span className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
                     storageInfo?.storageWritable
                       ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
                       : "bg-red-950 text-red-400 border border-red-800"
@@ -835,18 +835,18 @@ export const Settings: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleOpenDirectory(storageInfo?.resolvedStoragePath || config.dataDir)}
-                  className="w-full text-left font-mono text-xs text-neutral-200 hover:text-emerald-300 truncate font-semibold transition-colors cursor-pointer flex items-center justify-between gap-1 group"
+                  className="tabular-nums w-full text-left text-xs text-neutral-200 hover:text-emerald-300 truncate font-semibold transition-colors cursor-pointer flex items-center justify-between gap-1 group"
                   title="Click to open active storage directory in file explorer"
                 >
                   <span className="truncate">{storageInfo?.resolvedStoragePath || config.dataDir}</span>
                   <ExternalLink className="w-3 h-3 text-neutral-500 group-hover:text-emerald-400 shrink-0" />
                 </button>
-                <div className="flex items-center justify-between text-[11px] text-neutral-500 pt-0.5">
+                <div className="flex items-center justify-between text-[12px] text-neutral-500 pt-0.5">
                   <span className="truncate">{storageInfo?.storageExists ? "Folder exists" : "Created automatically on first save"}</span>
                   <button
                     type="button"
                     onClick={() => handleOpenDirectory(storageInfo?.resolvedStoragePath || config.dataDir)}
-                    className="text-neutral-400 hover:text-emerald-400 font-medium transition-colors cursor-pointer shrink-0 ml-1 flex items-center gap-0.5 text-[10px]"
+                    className="text-neutral-400 hover:text-emerald-400 font-medium transition-colors cursor-pointer shrink-0 ml-1 flex items-center gap-0.5 text-[11px]"
                   >
                     <span>Open Folder</span>
                   </button>
@@ -855,8 +855,8 @@ export const Settings: React.FC = () => {
 
               <div className="p-3 rounded-lg bg-neutral-950/70 border border-neutral-800 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-neutral-400 uppercase tracking-wider">Storage Architecture</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                  <span className="text-[12px] font-medium text-neutral-400 uppercase tracking-wider">Storage Architecture</span>
+                  <span className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
                     config.portable
                       ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
                       : "bg-neutral-800 text-neutral-300 border border-neutral-700"
@@ -867,15 +867,15 @@ export const Settings: React.FC = () => {
                 <div className="text-xs text-neutral-200 font-semibold truncate">
                   {config.portable ? "Isolated on External Drive" : "Standard Application Directory"}
                 </div>
-                <div className="text-[11px] text-neutral-500">
+                <div className="text-[12px] text-neutral-500">
                   {config.portable ? "Portable: data stays next to the app" : "Stored in this computer's app data folder"}
                 </div>
               </div>
 
               <div className="p-3 rounded-lg bg-neutral-950/70 border border-neutral-800 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-neutral-400 uppercase tracking-wider">Media Detection</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                  <span className="text-[12px] font-medium text-neutral-400 uppercase tracking-wider">Media Detection</span>
+                  <span className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
                     storageInfo?.isRemovableUsb
                       ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
                       : "bg-neutral-800 text-neutral-400 border border-neutral-700"
@@ -886,7 +886,7 @@ export const Settings: React.FC = () => {
                 <div className="text-xs text-neutral-200 font-semibold truncate">
                   {storageInfo?.isRemovableUsb ? "USB Flash Drive / External SSD" : "Internal Hard Drive / SSD"}
                 </div>
-                <div className="text-[11px] text-neutral-500">
+                <div className="text-[12px] text-neutral-500">
                   {storageEstimate ? `${formatBytes(storageEstimate.available)} free available` : "Ready for indexing"}
                 </div>
               </div>
@@ -937,7 +937,7 @@ export const Settings: React.FC = () => {
               </div>
 
               {/* Quick Presets */}
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-neutral-400">
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px] text-neutral-400">
                 <span className="text-neutral-500">Quick Presets:</span>
                 <button
                   type="button"
@@ -945,7 +945,7 @@ export const Settings: React.FC = () => {
                     setCustomStoragePathInput("data");
                     handleApplyStorageLocation("data");
                   }}
-                  className={`px-2 py-0.5 rounded border transition-colors cursor-pointer font-mono ${
+                  className={`tabular-nums px-2 py-0.5 rounded border transition-colors cursor-pointer ${
                     config.dataDir === "data"
                       ? "bg-emerald-950/80 border-emerald-700 text-emerald-300"
                       : "bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700 text-neutral-300"
@@ -961,7 +961,7 @@ export const Settings: React.FC = () => {
                     setCustomStoragePathInput("./arkiv-data");
                     handleApplyStorageLocation("./arkiv-data");
                   }}
-                  className={`px-2 py-0.5 rounded border transition-colors cursor-pointer font-mono ${
+                  className={`tabular-nums px-2 py-0.5 rounded border transition-colors cursor-pointer ${
                     config.dataDir === "./arkiv-data"
                       ? "bg-emerald-950/80 border-emerald-700 text-emerald-300"
                       : "bg-neutral-800/80 border-neutral-700 hover:bg-neutral-700 text-neutral-300"
@@ -977,7 +977,7 @@ export const Settings: React.FC = () => {
                     setCustomStoragePathInput("D:/ArkivData");
                     handleApplyStorageLocation("D:/ArkivData");
                   }}
-                  className="px-2 py-0.5 rounded bg-neutral-800/80 border border-neutral-700 hover:bg-neutral-700 text-neutral-300 font-mono transition-colors cursor-pointer"
+                  className="tabular-nums px-2 py-0.5 rounded bg-neutral-800/80 border border-neutral-700 hover:bg-neutral-700 text-neutral-300 transition-colors cursor-pointer"
                   title="External Windows drive"
                 >
                   Windows Drive (D:/ArkivData)
@@ -989,7 +989,7 @@ export const Settings: React.FC = () => {
                     setCustomStoragePathInput("/Volumes/USB/ArkivData");
                     handleApplyStorageLocation("/Volumes/USB/ArkivData");
                   }}
-                  className="px-2 py-0.5 rounded bg-neutral-800/80 border border-neutral-700 hover:bg-neutral-700 text-neutral-300 font-mono transition-colors cursor-pointer"
+                  className="tabular-nums px-2 py-0.5 rounded bg-neutral-800/80 border border-neutral-700 hover:bg-neutral-700 text-neutral-300 transition-colors cursor-pointer"
                   title="macOS / Linux External Drive"
                 >
                   macOS/Linux (/Volumes/USB/ArkivData)
@@ -1006,12 +1006,12 @@ export const Settings: React.FC = () => {
                     Portable mode
                   </span>
                   {config.portable && (
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono">
+                    <span className="tabular-nums text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
                       Active
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-neutral-400 leading-relaxed">
+                <p className="text-[12px] text-neutral-400 leading-relaxed">
                   Settings (<code className="font-mono text-neutral-300">arkiv_config.json</code>), the catalog and thumbnails are kept in a <code className="font-mono text-neutral-300">data</code> folder next to the app. Unplug the USB drive and carry on on another computer; nothing is left behind on this one.
                 </p>
               </div>
@@ -1043,14 +1043,14 @@ export const Settings: React.FC = () => {
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
                     Folders skipped when scanning
                   </h3>
-                  <p className="text-[11px] text-neutral-400">
+                  <p className="text-[12px] text-neutral-400">
                     Keep Arkiv's own files, and anything else you list here, out of the catalog when scanning a whole drive.
                   </p>
                 </div>
               </div>
 
               <div>
-                <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                <span className={`tabular-nums text-[11px] px-2 py-0.5 rounded border ${
                   config.exemptSelfHomeDir !== false
                     ? "bg-emerald-950/80 border-emerald-700 text-emerald-300"
                     : "bg-amber-950/80 border-amber-700 text-amber-300"
@@ -1069,7 +1069,7 @@ export const Settings: React.FC = () => {
                     Skip Arkiv's own folders
                   </span>
                 </div>
-                <p className="text-[11px] text-neutral-400 leading-relaxed">
+                <p className="text-[12px] text-neutral-400 leading-relaxed">
                   Recommended, especially on a USB drive: when you scan the whole drive (e.g. <code className="text-neutral-300 font-mono">E:\</code>), Arkiv skips its app folder, catalog and thumbnail cache instead of cataloging itself.
                 </p>
               </div>
@@ -1098,7 +1098,7 @@ export const Settings: React.FC = () => {
                   <Folder className="w-3.5 h-3.5 text-emerald-400" />
                   <span>App folder (detected):</span>
                 </div>
-                <span className="text-[10px] text-neutral-500 font-mono">Auto-detected from runtime</span>
+                <span className="tabular-nums text-[11px] text-neutral-500">Auto-detected from runtime</span>
               </div>
 
               {/* Click to Open App Directory interactive container */}
@@ -1107,16 +1107,16 @@ export const Settings: React.FC = () => {
                   type="button"
                   id="btn-click-open-app-dir"
                   onClick={handleOpenAppDirectory}
-                  className="flex-1 min-w-0 flex items-center justify-between gap-3 p-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 hover:border-emerald-500/60 text-left transition-all cursor-pointer group shadow-inner"
+                  className="flex-1 min-w-0 flex items-center justify-between gap-3 p-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 hover:border-emerald-500/60 text-left transition-colors cursor-pointer group shadow-inner"
                   title="Click to open this application directory in File Explorer / Finder / File Manager"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <FolderOpen className="w-4 h-4 text-emerald-400 shrink-0 group-hover:scale-110 transition-transform" />
-                    <span className="font-mono text-xs text-emerald-300 truncate font-semibold">
+                    <span className="tabular-nums text-xs text-emerald-300 truncate font-semibold">
                       {storageInfo?.homeDir || "/app"}
                     </span>
                   </div>
-                  <span className="flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-sans font-medium text-neutral-400 group-hover:text-emerald-300 bg-neutral-800 group-hover:bg-neutral-750 border border-neutral-700 shrink-0 transition-colors">
+                  <span className="flex items-center gap-1.5 px-2 py-0.5 rounded text-[12px] font-sans font-medium text-neutral-400 group-hover:text-emerald-300 bg-neutral-800 group-hover:bg-neutral-750 border border-neutral-700 shrink-0 transition-colors">
                     <span>Click to Open</span>
                     <ExternalLink className="w-3 h-3" />
                   </span>
@@ -1134,7 +1134,7 @@ export const Settings: React.FC = () => {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-neutral-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px] text-neutral-400">
                 <span>
                   Use a different app folder:
                 </span>
@@ -1179,7 +1179,7 @@ export const Settings: React.FC = () => {
                   <Shield className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Skipped when scanning:</span>
                 </span>
-                <span className="text-[11px] text-neutral-400 font-mono">
+                <span className="tabular-nums text-[12px] text-neutral-400">
                   {storageInfo ? storageInfo.exemptedPaths.length : 0} items
                 </span>
               </div>
@@ -1194,7 +1194,7 @@ export const Settings: React.FC = () => {
                   return (
                     <div
                       key={`ex-${idx}-${exPath}`}
-                      className="flex items-center justify-between p-2 rounded-lg bg-neutral-950 border border-neutral-800 text-xs font-mono"
+                      className="tabular-nums flex items-center justify-between p-2 rounded-lg bg-neutral-950 border border-neutral-800 text-xs"
                     >
                       <div className="flex items-center gap-2 truncate flex-1 min-w-0">
                         <FolderLock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1206,7 +1206,7 @@ export const Settings: React.FC = () => {
                           <button
                             type="button"
                             onClick={handleOpenAppDirectory}
-                            className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 transition-colors cursor-pointer"
+                            className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 transition-colors cursor-pointer"
                             title="Click to open App Directory in system file manager"
                           >
                             <span>App Home</span>
@@ -1217,7 +1217,7 @@ export const Settings: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleOpenDirectory(storageInfo.resolvedStoragePath || config.dataDir)}
-                            className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-blue-950 hover:bg-blue-900 text-blue-300 border border-blue-800 transition-colors cursor-pointer"
+                            className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-blue-950 hover:bg-blue-900 text-blue-300 border border-blue-800 transition-colors cursor-pointer"
                             title="Click to open Storage Directory in system file manager"
                           >
                             <span>Active DB / Storage</span>
@@ -1225,13 +1225,13 @@ export const Settings: React.FC = () => {
                           </button>
                         )}
                         {isInternalCache && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-400 border border-purple-800">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-400 border border-purple-800">
                             Cache & Thumbs
                           </span>
                         )}
                         {isCustom && (
                           <>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700">
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700">
                               Custom Rule
                             </span>
                             <button
@@ -1263,7 +1263,7 @@ export const Settings: React.FC = () => {
                   value={newCustomExemptInput}
                   onChange={(e) => setNewCustomExemptInput(e.target.value)}
                   placeholder="e.g. node_modules, .git, Temp, System Volume Information, or folder path..."
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-700 text-xs font-mono text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500"
+                  className="tabular-nums flex-1 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-700 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500"
                 />
                 <button
                   type="submit"
@@ -1277,7 +1277,7 @@ export const Settings: React.FC = () => {
               </div>
 
               {/* Quick Preset Chips for Custom Exemptions */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-400 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-neutral-400 pt-0.5">
                 <span className="text-neutral-500">Quick Add:</span>
                 {["node_modules", ".git", "System Volume Information", "$Recycle.Bin", "Temp", "target"].map((chip) => (
                   <button
@@ -1291,7 +1291,7 @@ export const Settings: React.FC = () => {
                         });
                       }
                     }}
-                    className="px-2 py-0.5 rounded bg-neutral-800/70 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 font-mono cursor-pointer transition-colors"
+                    className="tabular-nums px-2 py-0.5 rounded bg-neutral-800/70 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 cursor-pointer transition-colors"
                   >
                     + {chip}
                   </button>
@@ -1312,7 +1312,7 @@ export const Settings: React.FC = () => {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-200">
                 Encrypted archives (.arkiv)
               </h3>
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-[12px] text-neutral-400">
                 ARKIV1 container · tar + zstd level 10 + AES-256-GCM authenticated chunks · Argon2id key derivation
               </p>
             </div>
@@ -1320,7 +1320,7 @@ export const Settings: React.FC = () => {
         </div>
 
         {/* Operational Guidance Card for Archive */}
-        <div className="p-3 rounded-lg bg-neutral-950/60 border border-neutral-800/80 text-[11px] space-y-1.5 text-neutral-400 leading-relaxed">
+        <div className="p-3 rounded-lg bg-neutral-950/60 border border-neutral-800/80 text-[12px] space-y-1.5 text-neutral-400 leading-relaxed">
           <div className="flex items-center gap-1.5 text-neutral-200 font-medium">
             <Info className="w-3.5 h-3.5 text-emerald-400" />
             <span>How archives work:</span>
@@ -1337,7 +1337,7 @@ export const Settings: React.FC = () => {
         <div className="space-y-3">
           <div className="text-xs font-medium text-neutral-200 flex items-center justify-between">
             <span>1. Create an archive</span>
-            <span className="text-[10px] text-neutral-500 font-mono">Stream: tar → zstd → AES-256-GCM</span>
+            <span className="tabular-nums text-[11px] text-neutral-500">Stream: tar → zstd → AES-256-GCM</span>
           </div>
 
           {/* Real File Selection Mode */}
@@ -1393,8 +1393,8 @@ export const Settings: React.FC = () => {
                         }}
                         className="rounded border-neutral-700 text-emerald-600 focus:ring-0"
                       />
-                      <span className="truncate flex-1 font-mono text-[11px]">{f.relPath}</span>
-                      <span className="text-[10px] text-neutral-500 font-mono">{formatBytes(f.size)}</span>
+                      <span className="tabular-nums truncate flex-1 text-[12px]">{f.relPath}</span>
+                      <span className="tabular-nums text-[11px] text-neutral-500">{formatBytes(f.size)}</span>
                     </label>
                   );
                 })
@@ -1405,7 +1405,7 @@ export const Settings: React.FC = () => {
           <form onSubmit={handleCreateArchive} className="space-y-2">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Save archive as</label>
+                <label className="text-[12px] text-neutral-400 block mb-1">Save archive as</label>
                 <input
                   type="text"
                   value={createOutPath}
@@ -1415,7 +1415,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Password (optional)</label>
+                <label className="text-[12px] text-neutral-400 block mb-1">Password (optional)</label>
                 <input
                   type="password"
                   value={createPassword}
@@ -1427,7 +1427,7 @@ export const Settings: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <span className="text-[11px] text-neutral-400">
+              <span className="text-[12px] text-neutral-400">
                 {archiveSelectionMode === "all"
                   ? `All ${catalogFiles.length} cataloged files will be archived`
                   : `${selectedArchiveFileIds.length} files selected`}
@@ -1445,7 +1445,7 @@ export const Settings: React.FC = () => {
           </form>
 
           {createArchiveResult && (
-            <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-300 font-mono">
+            <div className="tabular-nums p-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-300">
               {createArchiveResult}
             </div>
           )}
@@ -1455,12 +1455,12 @@ export const Settings: React.FC = () => {
         <div className="space-y-3 pt-3 border-t border-neutral-800/80">
           <div className="text-xs font-medium text-neutral-200 flex items-center justify-between">
             <span>2. Extract an archive</span>
-            <span className="text-[10px] text-neutral-500 font-mono">Atomic write to &lt;dest&gt;.tmp</span>
+            <span className="tabular-nums text-[11px] text-neutral-500">Atomic write to &lt;dest&gt;.tmp</span>
           </div>
           <form onSubmit={handleExtractArchive} className="space-y-2">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Archive file (.arkiv)</label>
+                <label className="text-[12px] text-neutral-400 block mb-1">Archive file (.arkiv)</label>
                 <input
                   type="text"
                   value={archivePath}
@@ -1470,7 +1470,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Extract into folder</label>
+                <label className="text-[12px] text-neutral-400 block mb-1">Extract into folder</label>
                 <input
                   type="text"
                   value={extractDest}
@@ -1480,7 +1480,7 @@ export const Settings: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-neutral-400 block mb-1">Password</label>
+                <label className="text-[12px] text-neutral-400 block mb-1">Password</label>
                 <input
                   type="password"
                   value={extractPassword}
@@ -1492,19 +1492,19 @@ export const Settings: React.FC = () => {
             </div>
 
             {/* Quick Helpers */}
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400 pt-1">
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-neutral-400 pt-1">
               <span>Quick fill:</span>
               <button
                 type="button"
                 onClick={() => setArchivePath(createOutPath || "data/archives/backup.arkiv")}
-                className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-mono cursor-pointer"
+                className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 cursor-pointer"
               >
                 Use Latest Output Archive
               </button>
               <button
                 type="button"
                 onClick={() => setExtractDest("data/extracted")}
-                className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-mono cursor-pointer"
+                className="tabular-nums px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 cursor-pointer"
               >
                 + data/extracted
               </button>
@@ -1524,7 +1524,7 @@ export const Settings: React.FC = () => {
           </form>
 
           {extractArchiveResult && (
-            <div className="p-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-300 font-mono">
+            <div className="tabular-nums p-2.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-300">
               {extractArchiveResult}
             </div>
           )}
@@ -1542,7 +1542,7 @@ export const Settings: React.FC = () => {
                 <Sliders className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Preferences & backup</span>
               </h3>
-              <p className="text-[11px] text-neutral-400 mt-0.5">
+              <p className="text-[12px] text-neutral-400 mt-0.5">
                 Theme, automatic scanning, and a backup of your catalog.
               </p>
             </div>
@@ -1550,7 +1550,7 @@ export const Settings: React.FC = () => {
             <div className="flex items-center justify-between py-2 border-b border-neutral-800/80">
               <div>
                 <div className="text-xs font-medium text-neutral-200">Theme Mode</div>
-                <div className="text-[11px] text-neutral-400">
+                <div className="text-[12px] text-neutral-400">
                   Dark or light colors (shortcut: T)
                 </div>
               </div>
@@ -1577,7 +1577,7 @@ export const Settings: React.FC = () => {
             <div className="flex items-center justify-between py-2 border-b border-neutral-800/80">
               <div>
                 <div className="text-xs font-medium text-neutral-200">Auto Scan on Mount</div>
-                <div className="text-[11px] text-neutral-400">
+                <div className="text-[12px] text-neutral-400">
                   Scan a drive automatically when it is plugged in.
                 </div>
               </div>
@@ -1600,7 +1600,7 @@ export const Settings: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div>
                 <div className="text-xs font-medium text-neutral-200">Catalog Database Backup & Restore</div>
-                <div className="text-[11px] text-neutral-400">
+                <div className="text-[12px] text-neutral-400">
                   Save the whole catalog as a JSON file, or restore one (e.g. on another computer).
                 </div>
               </div>

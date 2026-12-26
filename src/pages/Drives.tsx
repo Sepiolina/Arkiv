@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { usePageShown } from "../components/KeepAlive";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -138,6 +139,8 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
   useEffect(() => {
     void load();
   }, [load]);
+  // Drives come and go while the user is elsewhere.
+  usePageShown(() => void load());
 
   const rootsByDrive = useMemo(() => {
     const m = new Map<number, Root[]>();
@@ -268,7 +271,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
               <Usb className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <div className="text-xs font-medium text-neutral-100">Arkiv is running portably</div>
-                <div className="text-[11px] text-neutral-400 truncate" title={storage.homeDir}>
+                <div className="text-[12px] text-neutral-400 truncate" title={storage.homeDir}>
                   The app and its catalog are on {storage.homeDir}. Plug it into any computer and carry on.
                 </div>
               </div>
@@ -286,7 +289,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
           const home = drives.find((d) => d.mountPath && d.mountPath !== "/" && isInside(storage.homeDir, d.mountPath));
           return home ? (
             <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-neutral-800 bg-neutral-900/40">
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-[12px] text-neutral-400">
                 Want to clean this drive completely? Arkiv can move itself and your files to this computer, wipe the drive, then
                 move back.
               </p>
@@ -353,17 +356,17 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-medium text-neutral-100 truncate">{d.label || d.mountPath || "Drive"}</span>
                           {connected ? (
-                            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-950/70 text-emerald-300 border border-emerald-900">
+                            <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-emerald-950/70 text-emerald-300 border border-emerald-900">
                               Connected
                             </span>
                           ) : (
-                            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-neutral-800 text-neutral-400 border border-neutral-700">
+                            <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-neutral-800 text-neutral-400 border border-neutral-700">
                               Not connected · last seen {timeAgo(d.lastSeen)}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] font-mono text-neutral-500 truncate">{d.mountPath}</div>
-                        <div className="text-[11px] text-neutral-400 mt-0.5">
+                        <div className="tabular-nums text-[12px] text-neutral-500 truncate">{d.mountPath}</div>
+                        <div className="text-[12px] text-neutral-400 mt-0.5">
                           {t ? `${t.files.toLocaleString()} files · ${formatBytes(t.bytes)} in catalog` : "…"}
                           {connected && d.availableBytes != null && d.totalBytes ? (
                             <span className="text-neutral-500"> · {formatBytes(d.availableBytes)} free of {formatBytes(d.totalBytes)}</span>
@@ -375,7 +378,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                           </div>
                         ) : null}
                         {!connected && (
-                          <p className="text-[11px] text-neutral-500 mt-1">
+                          <p className="text-[12px] text-neutral-500 mt-1">
                             You can still browse, search and tag what's cataloged. Plug it in to open files or scan again;
                             it is recognised under any drive letter.
                           </p>
@@ -435,11 +438,11 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                             <div className="flex items-center gap-2 min-w-0">
                               <FolderOpen className="w-3.5 h-3.5 text-amber-400/90 shrink-0" />
                               <span className="text-xs text-neutral-200 truncate">{r.alias || r.relPath}</span>
-                              <span className="text-[11px] font-mono text-neutral-500 truncate hidden sm:inline">{r.relPath}</span>
+                              <span className="tabular-nums text-[12px] text-neutral-500 truncate hidden sm:inline">{r.relPath}</span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               {busy[key] ? (
-                                <span className="flex items-center gap-1.5 text-[11px] text-neutral-400">
+                                <span className="flex items-center gap-1.5 text-[12px] text-neutral-400">
                                   <Loader2 className="w-3 h-3 animate-spin" /> {busy[key]}
                                 </span>
                               ) : (
@@ -448,7 +451,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                                   onClick={() => void scanRoot(r)}
                                   disabled={!connected}
                                   title={connected ? "Find new, changed and removed files" : "Plug the drive in to scan"}
-                                  className="flex items-center gap-1 px-2 py-0.5 rounded border border-neutral-700 text-[11px] text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40"
+                                  className="flex items-center gap-1 px-2 py-0.5 rounded border border-neutral-700 text-[12px] text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40"
                                 >
                                   <RefreshCw className="w-3 h-3" /> Scan
                                 </button>
@@ -456,7 +459,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                               <button
                                 type="button"
                                 onClick={() => onOpen(d.id, pathInDrive(r, d))}
-                                className="px-2 py-0.5 rounded text-[11px] text-neutral-400 hover:text-white hover:bg-neutral-800"
+                                className="px-2 py-0.5 rounded text-[12px] text-neutral-400 hover:text-white hover:bg-neutral-800"
                               >
                                 Open
                               </button>
@@ -493,7 +496,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                       <HardDrive className="w-4 h-4 text-neutral-500 shrink-0" />
                       <div className="min-w-0">
                         <div className="text-xs text-neutral-200 truncate">{d.label || d.mountPath}</div>
-                        <div className="text-[11px] text-neutral-500">
+                        <div className="text-[12px] text-neutral-500">
                           {d.availableBytes != null && d.totalBytes
                             ? `${formatBytes(d.availableBytes)} free of ${formatBytes(d.totalBytes)}`
                             : d.mountPath}
@@ -501,7 +504,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                       </div>
                     </div>
                     {busy[key] ? (
-                      <span className="flex items-center gap-1.5 text-[11px] text-neutral-400">
+                      <span className="flex items-center gap-1.5 text-[12px] text-neutral-400">
                         <Loader2 className="w-3 h-3 animate-spin" /> {busy[key]}
                       </span>
                     ) : (
@@ -509,7 +512,7 @@ export const Drives: React.FC<DrivesProps> = ({ onOpen, onTransfer }) => {
                       <button
                         type="button"
                         onClick={() => void catalogDrive(d)}
-                        className="shrink-0 px-2.5 py-1 rounded-md border border-neutral-700 text-[11px] text-neutral-200 hover:bg-neutral-800"
+                        className="shrink-0 px-2.5 py-1 rounded-md border border-neutral-700 text-[12px] text-neutral-200 hover:bg-neutral-800"
                       >
                         Catalog this drive
                       </button>

@@ -209,7 +209,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
               Past checks
             </h3>
             {totalScans > 0 && (
-              <span className="text-[11px] font-mono text-neutral-400">
+              <span className="tabular-nums text-[12px] text-neutral-400">
                 {totalScans} {totalScans === 1 ? "scan" : "scans"} · {passRate}% Pass Rate
               </span>
             )}
@@ -277,7 +277,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
           {totalScans > 0 && (
             confirmClear ? (
               <div className="flex items-center gap-1 bg-red-950/60 border border-red-800/80 rounded-lg p-0.5 text-xs">
-                <span className="text-[11px] text-red-300 px-2">Clear all?</span>
+                <span className="text-[12px] text-red-300 px-2">Clear all?</span>
                 <button
                   type="button"
                   onClick={handleClearHistory}
@@ -446,7 +446,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                         {/* Status Label (Clean unboxed with typographic separator) */}
                         <span aria-hidden="true" className="text-neutral-600">·</span>
                         <span
-                          className={`text-[11px] font-mono font-bold tracking-wider ${
+                          className={`tabular-nums text-[12px] font-bold tracking-wider ${
                             isPass ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
@@ -454,18 +454,18 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                         </span>
 
                         <span aria-hidden="true" className="text-neutral-600">·</span>
-                        <span className="text-[11px] font-mono text-neutral-400">
+                        <span className="tabular-nums text-[12px] text-neutral-400">
                           {item.checkedCount.toLocaleString()} {item.checkedCount === 1 ? "file" : "files"}
                         </span>
 
                         <span aria-hidden="true" className="text-neutral-600">·</span>
-                        <span className="text-[10px] font-mono text-neutral-500">
+                        <span className="tabular-nums text-[11px] text-neutral-500">
                           {item.algorithm} ({item.durationMs}ms)
                         </span>
                       </div>
 
                       {/* Path and timestamp */}
-                      <div className="flex items-center gap-2 text-[11px] text-neutral-400 mt-0.5 truncate font-mono">
+                      <div className="tabular-nums flex items-center gap-2 text-[12px] text-neutral-400 mt-0.5 truncate">
                         <span className="truncate text-neutral-500">{item.directoryPath}</span>
                         <span aria-hidden="true" className="text-neutral-700">·</span>
                         <span className="shrink-0 text-neutral-400 flex items-center gap-1">
@@ -479,20 +479,20 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                   {/* Right: Metrics & Actions */}
                   <div className="flex items-center gap-3 shrink-0">
                     {/* Breakdown metrics */}
-                    <div className="hidden md:flex items-center gap-3 text-right font-mono text-[11px]">
+                    <div className="tabular-nums hidden md:flex items-center gap-3 text-right text-[12px]">
                       <div>
-                        <div className="text-neutral-500 text-[10px] uppercase">Valid</div>
+                        <div className="text-neutral-500 text-[11px] uppercase">Valid</div>
                         <div className="text-emerald-400 font-semibold">{item.okCount}</div>
                       </div>
                       {item.changedCount > 0 && (
                         <div>
-                          <div className="text-neutral-500 text-[10px] uppercase">Changed</div>
+                          <div className="text-neutral-500 text-[11px] uppercase">Changed</div>
                           <div className="text-rose-400 font-semibold">{item.changedCount}</div>
                         </div>
                       )}
                       {item.missingCount > 0 && (
                         <div>
-                          <div className="text-neutral-500 text-[10px] uppercase">Missing</div>
+                          <div className="text-neutral-500 text-[11px] uppercase">Missing</div>
                           <div className="text-amber-400 font-semibold">{item.missingCount}</div>
                         </div>
                       )}
@@ -522,24 +522,24 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
 
                 {/* Expanded Anomaly Details */}
                 {isExpanded && (
-                  <div className="mt-3 pt-3 border-t border-neutral-800/80 text-xs font-mono bg-neutral-950/40 p-3 rounded-lg space-y-2">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="tabular-nums mt-3 pt-3 border-t border-neutral-800/80 text-xs bg-neutral-950/40 p-3 rounded-lg space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px]">
                       <div className="p-2 rounded bg-neutral-900 border border-neutral-800">
-                        <div className="text-neutral-500 text-[10px]">TOTAL CHECKED</div>
+                        <div className="text-neutral-500 text-[11px]">TOTAL CHECKED</div>
                         <div className="text-neutral-200 text-sm font-semibold">{item.checkedCount}</div>
                       </div>
                       <div className="p-2 rounded bg-neutral-900 border border-neutral-800">
-                        <div className="text-neutral-500 text-[10px]">INTEGRITY MATCH (OK)</div>
+                        <div className="text-neutral-500 text-[11px]">INTEGRITY MATCH (OK)</div>
                         <div className="text-emerald-400 text-sm font-semibold">{item.okCount}</div>
                       </div>
                       <div className="p-2 rounded bg-neutral-900 border border-neutral-800">
-                        <div className="text-neutral-500 text-[10px]">CHECKSUM MISMATCH</div>
+                        <div className="text-neutral-500 text-[11px]">CHECKSUM MISMATCH</div>
                         <div className={`${item.changedCount > 0 ? "text-rose-400" : "text-neutral-400"} text-sm font-semibold`}>
                           {item.changedCount}
                         </div>
                       </div>
                       <div className="p-2 rounded bg-neutral-900 border border-neutral-800">
-                        <div className="text-neutral-500 text-[10px]">MISSING FILES</div>
+                        <div className="text-neutral-500 text-[11px]">MISSING FILES</div>
                         <div className={`${item.missingCount > 0 ? "text-amber-400" : "text-neutral-400"} text-sm font-semibold`}>
                           {item.missingCount}
                         </div>
@@ -548,11 +548,11 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
 
                     {item.missingPaths && item.missingPaths.length > 0 && (
                       <div className="mt-2 text-rose-300">
-                        <div className="text-[11px] font-semibold text-rose-400 mb-1 flex items-center gap-1">
+                        <div className="text-[12px] font-semibold text-rose-400 mb-1 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           <span>Missing or Unreachable Files ({item.missingPaths.length}):</span>
                         </div>
-                        <ul className="list-disc list-inside text-[11px] text-neutral-400 max-h-24 overflow-y-auto space-y-0.5">
+                        <ul className="list-disc list-inside text-[12px] text-neutral-400 max-h-24 overflow-y-auto space-y-0.5">
                           {item.missingPaths.map((p, idx) => (
                             <li key={idx} className="truncate">{p}</li>
                           ))}
@@ -562,11 +562,11 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
 
                     {item.changedPaths && item.changedPaths.length > 0 && (
                       <div className="mt-2 text-amber-300">
-                        <div className="text-[11px] font-semibold text-amber-400 mb-1 flex items-center gap-1">
+                        <div className="text-[12px] font-semibold text-amber-400 mb-1 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           <span>Modified / Changed Checksums ({item.changedPaths.length}):</span>
                         </div>
-                        <ul className="list-disc list-inside text-[11px] text-neutral-400 max-h-24 overflow-y-auto space-y-0.5">
+                        <ul className="list-disc list-inside text-[12px] text-neutral-400 max-h-24 overflow-y-auto space-y-0.5">
                           {item.changedPaths.map((p, idx) => (
                             <li key={idx} className="truncate">{p}</li>
                           ))}
@@ -575,7 +575,7 @@ export const IntegrityHistoryPanel: React.FC<Props> = ({ className = "" }) => {
                     )}
 
                     {!hasAnomalies && (
-                      <div className="text-[11px] text-emerald-400 flex items-center gap-1.5 pt-1">
+                      <div className="text-[12px] text-emerald-400 flex items-center gap-1.5 pt-1">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         <span>All {item.checkedCount} files verified matching their registered cryptographic baseline hashes.</span>
                       </div>

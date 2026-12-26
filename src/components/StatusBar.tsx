@@ -262,7 +262,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
           <button
             type="button"
             onClick={() => void checkHealthNow()}
-            className="px-1.5 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[10px] text-neutral-200 transition-colors cursor-pointer"
+            className="px-1.5 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[11px] text-neutral-200 transition-colors cursor-pointer"
           >
             Retry
           </button>
@@ -330,24 +330,24 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
         <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
           <Loader2 className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
           <span className="text-neutral-300 font-medium shrink-0">{label}</span>
-          <span className="font-mono tabular-nums text-neutral-400 shrink-0">
+          <span className="tabular-nums text-neutral-400 shrink-0">
             {progress.done.toLocaleString()}
             {total ? ` / ${total.toLocaleString()}` : ""}
           </span>
           {rateText && (
-            <span className="font-mono tabular-nums text-neutral-500 shrink-0 hidden md:inline">
+            <span className="tabular-nums text-neutral-500 shrink-0 hidden md:inline">
               {rateText}
             </span>
           )}
           {etaText && (
-            <span className="font-mono tabular-nums text-neutral-500 shrink-0 hidden lg:inline">
+            <span className="tabular-nums text-neutral-500 shrink-0 hidden lg:inline">
               ETA {etaText}
             </span>
           )}
           <div className="w-28 h-1.5 bg-neutral-800 rounded-full overflow-hidden shrink-0 hidden sm:block">
             {percent !== null ? (
               <div
-                className="h-full bg-emerald-500 transition-all duration-150"
+                className="h-full bg-emerald-500 transition-[width] duration-150"
                 style={{ width: `${percent}%` }}
               />
             ) : (
@@ -355,7 +355,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
             )}
           </div>
           {progress.current && (
-            <span className="text-neutral-500 font-mono truncate min-w-0 hidden md:inline">
+            <span className="tabular-nums text-neutral-500 truncate min-w-0 hidden md:inline">
               {progress.current}
             </span>
           )}
@@ -411,7 +411,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
   return (
     <footer
       id="status-bar"
-      className="relative h-7 shrink-0 border-t border-neutral-800 bg-neutral-900 text-[11px] px-3 flex items-center gap-3 select-none z-30"
+      className="relative h-7 shrink-0 border-t border-neutral-800 bg-neutral-900 text-[12px] px-3 flex items-center gap-3 select-none z-30"
     >
       {renderHealth()}
 
@@ -447,7 +447,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
           ref={popoverRef}
           role="dialog"
           aria-label="Recent messages"
-          className="absolute bottom-8 right-2 w-96 max-w-[calc(100vw-1rem)] max-h-80 flex flex-col rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl overflow-hidden z-50"
+          className="bar-in absolute bottom-8 right-2 w-96 max-w-[calc(100vw-1rem)] max-h-80 flex flex-col rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl overflow-hidden z-50"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-800 shrink-0">
             <span className="text-xs font-semibold text-neutral-100">Messages</span>
@@ -457,7 +457,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
                   <button
                     type="button"
                     onClick={() => void handleCopyAll()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 cursor-pointer"
                   >
                     {copiedAll ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                     {copiedAll ? "Copied" : "Copy all"}
@@ -465,7 +465,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
                   <button
                     type="button"
                     onClick={() => clear()}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-neutral-400 hover:text-red-300 hover:bg-neutral-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] text-neutral-400 hover:text-red-300 hover:bg-neutral-800 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                     Clear
@@ -491,7 +491,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onSelectPage }) => {
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="text-neutral-200 break-words">{entry.message}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
+                    <div className="tabular-nums text-[11px] text-neutral-500 mt-0.5">
                       {new Date(entry.at).toLocaleTimeString()}
                     </div>
                   </div>

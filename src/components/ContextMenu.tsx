@@ -120,14 +120,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         left: `${adjustedPos.x}px`,
         top: `${adjustedPos.y}px`,
       }}
-      className="z-50 min-w-[195px] bg-neutral-900/95 backdrop-blur-md border border-neutral-750/90 rounded-xl shadow-2xl p-1 text-xs text-neutral-200 select-none animate-in fade-in zoom-in-95 duration-100 divide-y divide-neutral-800/80"
+      className="z-50 min-w-[195px] menu-in bg-neutral-900 border border-neutral-750/90 rounded-xl shadow-2xl p-1 text-xs text-neutral-200 select-none divide-y divide-neutral-800/80"
       onClick={(e) => e.stopPropagation()}
     >
       {/* File Identifier Header */}
-      <div className="px-2.5 py-1.5 pb-2 text-[11px] font-mono text-neutral-400 truncate max-w-[220px]">
+      <div className="tabular-nums px-2.5 py-1.5 pb-2 text-[12px] text-neutral-400 truncate max-w-[220px]">
         <div className="text-neutral-200 font-sans font-medium truncate">{targetFile.name}</div>
         {isBulk && (
-          <div className="text-[10px] text-emerald-400 font-mono">
+          <div className="tabular-nums text-[11px] text-emerald-400">
             + {selectedCount - 1} other item{selectedCount > 2 ? "s" : ""} selected
           </div>
         )}

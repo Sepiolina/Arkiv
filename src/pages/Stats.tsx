@@ -134,7 +134,7 @@ export const Stats: React.FC = () => {
         role="status"
         aria-busy="true"
         aria-label="Adding up your catalog"
-        className="flex-1 flex flex-col gap-4 p-6 bg-neutral-950 overflow-hidden"
+        className="late flex-1 flex flex-col gap-4 p-6 bg-neutral-950 overflow-hidden"
       >
         <span className="sr-only">Adding up your catalog…</span>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -246,7 +246,7 @@ export const Stats: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedKind(null)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-800/80 text-[11px] text-emerald-300 hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-800/80 text-[12px] text-emerald-300 hover:bg-emerald-900/60 transition-colors cursor-pointer"
               >
                 <span>Showing {KIND_LABELS[selectedKind]}</span>
                 <X className="w-3 h-3" />
@@ -261,7 +261,7 @@ export const Stats: React.FC = () => {
         <div className="flex-1 flex flex-col min-h-0 bg-neutral-900/30 border border-neutral-800 rounded-lg overflow-hidden select-none">
           {/* Table Header */}
           <div className="h-8 px-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center text-xs font-semibold text-neutral-400 shrink-0">
-            <div className="w-10 font-mono text-neutral-500 hidden sm:block">#</div>
+            <div className="tabular-nums w-10 text-neutral-500 hidden sm:block">#</div>
             <div className="flex-1 px-2 truncate">Name</div>
             <div className="w-24 px-2 hidden sm:block">Type</div>
             <div className="w-28 text-right px-2">Size</div>
@@ -277,7 +277,7 @@ export const Stats: React.FC = () => {
           ) : (
             <div
               ref={parentRef}
-              className="flex-1 overflow-auto divide-y divide-neutral-900/60 font-mono text-xs"
+              className="tabular-nums flex-1 overflow-auto divide-y divide-neutral-900/60 text-xs"
             >
               <div
                 style={{
@@ -304,7 +304,7 @@ export const Stats: React.FC = () => {
                       }}
                       className="flex items-center px-3 hover:bg-neutral-900/90 cursor-pointer group transition-colors"
                     >
-                      <div className="w-10 hidden sm:block text-neutral-500 font-mono text-[11px] tabular-nums">
+                      <div className="w-10 hidden sm:block text-neutral-500 text-[12px] tabular-nums">
                         {virtualRow.index + 1}
                       </div>
 
@@ -313,23 +313,23 @@ export const Stats: React.FC = () => {
                         <span className="truncate font-medium text-neutral-200">
                           {file.name}
                         </span>
-                        <span className="truncate text-[11px] text-neutral-500 hidden md:inline">{file.parentPath}</span>
+                        <span className="truncate text-[12px] text-neutral-500 hidden md:inline">{file.parentPath}</span>
                         {systemIds.has(file.id) && (
-                          <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[10px] text-amber-300">
+                          <span className="shrink-0 px-1.5 py-px rounded bg-amber-950/60 border border-amber-800/70 text-[11px] text-amber-300">
                             System or app
                           </span>
                         )}
                       </div>
 
-                      <div className="w-24 px-2 hidden sm:block text-[11px] text-neutral-400 font-sans">
+                      <div className="w-24 px-2 hidden sm:block text-[12px] text-neutral-400 font-sans">
                         {KIND_LABELS[file.kind || "other"]}
                       </div>
 
-                      <div className="w-28 text-right px-2 font-mono tabular-nums text-emerald-400 font-medium">
+                      <div className="w-28 text-right px-2 tabular-nums text-emerald-400 font-medium">
                         {formatBytes(file.size)}
                       </div>
 
-                      <div className="w-48 hidden lg:block text-right px-2 text-neutral-400 text-[11px] font-mono tabular-nums whitespace-nowrap">
+                      <div className="w-48 hidden lg:block text-right px-2 text-neutral-400 text-[12px] tabular-nums whitespace-nowrap">
                         {formatDate(file.mtimeNs)}
                       </div>
 

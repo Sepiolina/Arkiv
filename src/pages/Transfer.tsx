@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { usePageShown } from "../components/KeepAlive";
 import {
   AlertTriangle,
   ArrowDown,
@@ -86,6 +87,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
   useEffect(() => {
     if (!preset) return;
     setSources([preset.source]);
+    setDest("");
     setOwnFolder(true);
   }, [preset]);
 
@@ -96,6 +98,11 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
   useEffect(() => {
     void loadPlaces();
   }, []);
+  // Drives and files may have changed while the user was elsewhere.
+  usePageShown(() => {
+    void loadPlaces();
+    setReplan((n) => n + 1);
+  });
   const destOk = isFullPath(dest);
 
   const options: TransferOptions | null = useMemo(
@@ -167,7 +174,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
 
   return (
     <div id="page-transfer" className="flex-1 overflow-y-auto bg-neutral-950 text-neutral-200">
-      <div className="max-w-3xl mx-auto p-5 space-y-4">
+      <div className="max-w-5xl mx-auto p-5 space-y-4">
         <div>
           <h1 className="text-base font-semibold text-neutral-100">Transfer</h1>
           <p className="text-xs text-neutral-500">
@@ -299,14 +306,14 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
             <h2 id="tr-from" className="text-sm font-semibold text-neutral-100">
               Copy
             </h2>
-            {fromLast && !running && !t.report && !t.check && <span className="text-[11px] text-neutral-500">Filled in from your last transfer</span>}
+            {fromLast && !running && !t.report && !t.check && <span className="text-[12px] text-neutral-500">Filled in from your last transfer</span>}
           </div>
           {sources.length > 0 ? (
             <ul className="space-y-1">
               {sources.map((s) => (
                 <li key={s} className="flex items-center gap-2 text-xs bg-neutral-950/60 border border-neutral-800 rounded px-2.5 py-1.5">
                   <FolderOpen className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                  <span className="truncate flex-1 font-mono text-[11px]" title={s}>
+                  <span className="tabular-nums truncate flex-1 text-[12px]" title={s}>
                     {s}
                   </span>
                   <button
@@ -326,7 +333,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
           )}
           {externalDrives.length > 0 && (
             <div className="space-y-1.5">
-              <p className="text-[11px] text-neutral-500">Plugged in now</p>
+              <p className="text-[12px] text-neutral-500">Plugged in now</p>
               <div className="flex flex-wrap gap-2">
                 {externalDrives.map((d) => {
                   const used = d.totalBytes && d.availableBytes != null ? d.totalBytes - d.availableBytes : null;
@@ -380,18 +387,18 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
               spellCheck={false}
               placeholder="Choose a folder, or paste its path"
               onChange={(e) => setDest(e.target.value)}
-              className="flex-1 min-w-[12rem] bg-neutral-950 border border-neutral-700 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-neutral-100 placeholder:text-neutral-500 placeholder:font-sans focus:outline-none focus:border-emerald-600"
+              className="tabular-nums flex-1 min-w-[12rem] bg-neutral-950 border border-neutral-700 rounded-md px-2.5 py-1.5 text-[12px] text-neutral-100 placeholder:text-neutral-500 placeholder:font-sans focus:outline-none focus:border-emerald-600"
             />
             <button type="button" className={btn} disabled={busy} onClick={() => void chooseDest()}>
               <FolderOpen className="w-3.5 h-3.5" /> Choose…
             </button>
           </div>
           {dest.trim() !== "" && !destOk && (
-            <p className="text-[11px] text-amber-300">Use a full path, like {exampleDest(places?.home)}.</p>
+            <p className="text-[12px] text-amber-300">Use a full path, like {exampleDest(places?.home)}.</p>
           )}
           {!dest && places?.home && (
-            <button type="button" className={`${btn} text-[11px]`} disabled={busy} onClick={() => setDest(places.home!)}>
-              Use my home folder <span className="font-mono text-neutral-500">{places.home}</span>
+            <button type="button" className={`${btn} text-[12px]`} disabled={busy} onClick={() => setDest(places.home!)}>
+              Use my home folder <span className="tabular-nums text-neutral-500">{places.home}</span>
             </button>
           )}
           {sources.length === 1 && (
@@ -399,7 +406,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
               <input type="checkbox" className="mt-0.5" checked={ownFolder} disabled={busy} onChange={(e) => setOwnFolder(e.target.checked)} />
               <span>
                 Put it in its own folder
-                <span className="block text-[11px] text-neutral-500">
+                <span className="block text-[12px] text-neutral-500">
                   {ownFolder
                     ? `Files go into “${baseName(sources[0])}” inside the folder above.`
                     : "What's inside goes straight into the folder above."}
@@ -408,7 +415,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
             </label>
           )}
           <details className="text-xs text-neutral-300" open={hardDisk || undefined}>
-            <summary className="cursor-pointer text-[11px] text-neutral-500 hover:text-neutral-300">More options</summary>
+            <summary className="cursor-pointer text-[12px] text-neutral-500 hover:text-neutral-300">More options</summary>
             <label className="mt-2 flex items-center gap-2">
               <input type="checkbox" checked={hardDisk} disabled={busy} onChange={(e) => setHardDisk(e.target.checked)} />
               Copying from or to a spinning hard disk (one file at a time is faster there)
@@ -436,7 +443,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
               ) : null}
               {plan && (plan.conflictFiles > 0 || plan.checkFiles > 0 || (t.report?.skippedCount ?? 0) > 0) && (
                 <fieldset className="text-xs text-neutral-300 space-y-1 border-t border-neutral-800 pt-3">
-                  <legend className="text-[11px] text-neutral-400 mb-1">If a different file with the same name is already there</legend>
+                  <legend className="text-[12px] text-neutral-400 mb-1">If a different file with the same name is already there</legend>
                   <label className="flex items-center gap-2">
                     <input type="radio" name="conflict" checked={onConflict === "skip"} onChange={() => setOnConflict("skip")} />
                     Leave it, and skip this one (you get a list)
@@ -474,7 +481,7 @@ export const Transfer: React.FC<TransferProps> = ({ preset, onWipeDrive }) => {
             </section>
           )}
 
-        <p className="text-[11px] text-neutral-500 px-1">
+        <p className="text-[12px] text-neutral-500 px-1">
           The originals are never changed or removed. A small log ({".arkiv-transfer.log"}) in the destination folder records what was
           copied and checked; it's what lets a transfer resume, and what “Check copies” compares against.
         </p>
@@ -527,22 +534,22 @@ const PlanSummary: React.FC<{ plan: TransferPlan; estimate: number; planning: bo
         </div>
       )}
       {plan.targets.length > 0 && (
-        <p className="text-[11px] text-neutral-500 truncate" title={plan.targets.join("\n")}>
+        <p className="text-[12px] text-neutral-500 truncate" title={plan.targets.join("\n")}>
           Into {plan.targets.join(", ")}
         </p>
       )}
       {!plan.enoughSpace && <p className="text-xs text-red-300">Not enough free space. Free some up, or copy fewer folders at a time.</p>}
       {work === 0 && plan.files > 0 && <p className="text-xs text-emerald-300">Everything is already copied and checked.</p>}
       {work > 0 && estimate > 30 && (
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-[12px] text-neutral-500">
           Roughly {formatDuration(estimate)} at a typical USB SSD speed; the real time shows once it runs. Keep the drive plugged
           in; Arkiv keeps the computer from sleeping meanwhile.
         </p>
       )}
       {plan.conflictExamples.length > 0 && (
-        <details className="text-[11px] text-neutral-400">
+        <details className="text-[12px] text-neutral-400">
           <summary className="cursor-pointer">Which files have a namesake there</summary>
-          <ul className="mt-1 font-mono space-y-0.5">
+          <ul className="tabular-nums mt-1 space-y-0.5">
             {plan.conflictExamples.map((x) => (
               <li key={x} className="truncate">
                 {x}
@@ -582,19 +589,19 @@ const RunningPanel: React.FC<{ kind: "copy" | "check"; p: TransferProgress | nul
       {p ? (
         <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div>
-            <dt className="text-neutral-500 text-[11px]">Done</dt>
+            <dt className="text-neutral-500 text-[12px]">Done</dt>
             <dd className="text-neutral-100 font-medium">{Math.floor(pct)}%</dd>
           </div>
           <div>
-            <dt className="text-neutral-500 text-[11px]">Time left</dt>
+            <dt className="text-neutral-500 text-[12px]">Time left</dt>
             <dd className="text-neutral-100 font-medium">{p.etaSecs === null ? "working it out…" : formatDuration(p.etaSecs)}</dd>
           </div>
           <div>
-            <dt className="text-neutral-500 text-[11px]">Speed</dt>
+            <dt className="text-neutral-500 text-[12px]">Speed</dt>
             <dd className="text-neutral-100 font-medium">{p.bytesPerSec ? `${formatBytes(p.bytesPerSec)}/s` : "…"}</dd>
           </div>
           <div>
-            <dt className="text-neutral-500 text-[11px]">Files</dt>
+            <dt className="text-neutral-500 text-[12px]">Files</dt>
             <dd className="text-neutral-100 font-medium">
               {p.filesDone.toLocaleString()} / {p.filesTotal.toLocaleString()}
             </dd>
@@ -604,18 +611,18 @@ const RunningPanel: React.FC<{ kind: "copy" | "check"; p: TransferProgress | nul
         <p className="text-xs text-neutral-400">Looking through the files…</p>
       )}
       {p && (
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-[12px] text-neutral-500">
           {formatBytes(p.bytesDone)} of {formatBytes(p.bytesTotal)}
           {p.failed > 0 && <span className="text-amber-300"> · {plural(p.failed, "problem")} so far</span>}
           {p.current && (
             <>
               {" · "}
-              <span className="font-mono">{p.current}</span>
+              <span className="tabular-nums ">{p.current}</span>
             </>
           )}
         </p>
       )}
-      <p className="text-[11px] text-neutral-500">
+      <p className="text-[12px] text-neutral-500">
         You can use the rest of Arkiv meanwhile. Stopping is safe: what's copied stays copied, and starting again continues from there.
       </p>
     </section>
@@ -628,8 +635,8 @@ const ProblemList: React.FC<{ title: string; hint?: string; lines: string[]; mor
   return (
     <details className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-2 text-xs">
       <summary className="cursor-pointer text-amber-200">{title}</summary>
-      {hint && <p className="mt-1 text-[11px] text-neutral-400">{hint}</p>}
-      <ul className="mt-2 max-h-48 overflow-y-auto font-mono text-[11px] text-neutral-300 space-y-0.5">
+      {hint && <p className="mt-1 text-[12px] text-neutral-400">{hint}</p>}
+      <ul className="tabular-nums mt-2 max-h-48 overflow-y-auto text-[12px] text-neutral-300 space-y-0.5">
         {lines.map((l) => (
           <li key={l} className="break-all">
             {l}

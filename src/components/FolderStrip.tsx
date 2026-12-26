@@ -6,6 +6,8 @@ import { FolderEntry } from "../types";
 
 interface FolderStripProps {
   folders: FolderEntry[];
+  /** No files below: the folders may use all the room. */
+  alone?: boolean;
   currentPath: string;
   onNavigate: (path: string) => void;
   /** Files dropped onto a folder (or "Up one level"); omit to disable dropping. */
@@ -15,6 +17,7 @@ interface FolderStripProps {
 /** Sub-folders of the current Browse location, shown above the file list. */
 export const FolderStrip = memo(function FolderStrip({
   folders,
+  alone,
   currentPath,
   onNavigate,
   onDropFiles,
@@ -48,7 +51,7 @@ export const FolderStrip = memo(function FolderStrip({
     over === path ? " ring-2 ring-emerald-500 border-emerald-600 bg-emerald-950/40" : "";
 
   return (
-    <div className="shrink-0 max-h-[38%] overflow-y-auto mb-3 pr-1">
+    <div className={`${alone ? "min-h-0" : "shrink-0 max-h-[38%]"} overflow-y-auto mb-3 pr-1`}>
       <div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(190px,1fr))]">
         {currentPath && (
           <button
@@ -74,7 +77,7 @@ export const FolderStrip = memo(function FolderStrip({
             <Folder className="w-4 h-4 shrink-0 text-amber-400/90" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-xs font-medium text-neutral-200">{f.name}</span>
-              <span className="block truncate text-[10px] text-neutral-500">
+              <span className="block truncate text-[11px] text-neutral-500">
                 {f.fileCount.toLocaleString()} files · {formatBytes(f.totalBytes)}
               </span>
             </span>

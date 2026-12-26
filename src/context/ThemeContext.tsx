@@ -1,7 +1,48 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { getConfig, setConfig } from "../api";
+import { canAnimate } from "../platform";
 
 export type Theme = "dark" | "light";
+
+const savedTheme = (): Theme => {
+  try {
+    if (localStorage.getItem("arkiv_theme") === "light") return "light";
+  } catch {
+    /* no storage */
+  }
+  return "dark";
+};
+
+/** Put the colors on the page. Also called before the first draw, so the window never starts in the wrong ones. */
+export const applyTheme = (theme: Theme = savedTheme()) => {
+  const root = document.documentElement;
+  root.setAttribute("data-theme", theme);
+  root.classList.toggle("light", theme === "light");
+  root.classList.toggle("dark", theme === "dark");
+};
+
+let changes = 0;
+/**
+ * Change all colors in one step. Left alone, every button and border would fade
+ * at its own speed. Where the viewer can, the old picture fades into the new one.
+ */
+const switchColors = (run: () => void) => {
+  const root = document.documentElement;
+  const mine = ++changes;
+  root.classList.add("no-transitions");
+  const done = () => {
+    if (mine === changes) root.classList.remove("no-transitions");
+  };
+  if (canAnimate() && typeof document.startViewTransition === "function") {
+    const t = document.startViewTransition(run);
+    t.ready.catch(() => {}); // skipped, e.g. switched again right away
+    t.finished.then(done, done);
+    return;
+  }
+  run();
+  setTimeout(done, 60);
+};
 
 interface ThemeContextValue {
   theme: Theme;
@@ -16,26 +57,16 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("arkiv_theme");
-      if (saved === "light" || saved === "dark") return saved;
-    }
-    return "dark";
-  });
+  const [theme, setThemeState] = useState<Theme>(savedTheme);
 
   // Apply theme to document element
-  useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute("data-theme", theme);
-    if (theme === "light") {
-      root.classList.add("light");
-      root.classList.remove("dark");
-    } else {
-      root.classList.add("dark");
-      root.classList.remove("light");
+  useLayoutEffect(() => {
+    applyTheme(theme);
+    try {
+      localStorage.setItem("arkiv_theme", theme);
+    } catch {
+      /* no storage */
     }
-    localStorage.setItem("arkiv_theme", theme);
   }, [theme]);
 
   // Sync with initial config from backend/localStorage on mount
@@ -50,7 +81,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
+    switchColors(() => flushSync(() => setThemeState(newTheme)));
     getConfig()
       .then((cfg) => {
         setConfig({ ...cfg, theme: newTheme }).catch(() => {});

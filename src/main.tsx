@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { applyTheme } from "./context/ThemeContext";
 import { canDrawArkiv, viewerUpdateHint } from "./platform";
 import "./index.css";
 
@@ -17,6 +18,7 @@ if (rootElement && !canDrawArkiv()) {
     </div>
   );
 } else if (rootElement) {
+  applyTheme();
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <ErrorBoundary fullScreen label="Arkiv">

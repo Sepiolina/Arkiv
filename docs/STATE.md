@@ -350,6 +350,16 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **Honest about space.** Trashed files still take space on their drive, so after a clean up the page says so and links to the trash (tab renamed *Trash & safe delete*, trash first).
 - **What takes space**: one sentence, one bar, type chips and a list with *Move to the trash…* per file (asks first).
 
+### 2t. Smooth screens
+- **Pages stay open** (`components/KeepAlive.tsx`): once visited, a page is hidden (`visibility` + `content-visibility`, `inert`), not closed, so scroll, filters and choices survive and switching draws nothing new. Not Secure folders and Settings (`NOT_KEPT` in `App.tsx`): nothing decrypted stays around. Clean up's tabs use the same component.
+- **Never stale:** `catalogVersion.ts` counts every backend command that isn't on its "only looks" list. `useCatalogChanged(reload)` runs at once on the page in view; a page in the background reloads once when the user returns, and only if the count moved. New read-only commands should be added to that list. `usePageShown` is for things outside the catalog (drives plugged in).
+- **Keys:** a page's window-level key handler must check `usePageActive()`. While a dialog is open, the app's own keys do nothing.
+- **Movement** lives in `index.css` ("Movement"): opacity and transform only, 110–180 ms, off with "reduce motion". Dialogs use `Overlay`, which also fades out (a lifeless copy; the real dialog is gone at once). No `backdrop-blur` and no `transition-all`: both stutter on slow graphics.
+- **Loading placeholders** appear only after 180 ms (`.late`). Lazy pages are preloaded and then draw without a placeholder (`lazyWithRetry(...).preload`).
+- **Theme** changes in one step with a cross-fade where the viewer can (`switchColors`); set before the first draw.
+- **Window** starts hidden and shows when the page has loaded (`show_main_window`, or after 4 s regardless).
+- **Display:** `text-xs` is 13px, nothing under 11px except the unread badge; typewriter font only for codes, keys and text fields that hold paths; page columns are `max-w-5xl mx-auto p-5` so titles line up.
+
 ## 3. Upcoming Roadmap
 
 - [x] **Background Indexing & Live Progress:** Directory crawling and indexing with live progress reporting (scanned counts, total bytes, phases, and active file paths).

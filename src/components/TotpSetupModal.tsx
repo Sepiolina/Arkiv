@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Overlay } from "./Overlay";
 import { Check, Copy, Download, Eye, EyeOff, KeyRound, Loader2, ShieldCheck, Smartphone, X } from "lucide-react";
 import { errorMessage } from "../api";
 import { copySensitive } from "../security";
@@ -147,11 +148,8 @@ export const TotpSetupModal: React.FC<TotpSetupModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Overlay
       aria-labelledby="totp-setup-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
       onMouseDown={() => {
         if (!recoveryCodes) onClose();
       }}
@@ -167,7 +165,7 @@ export const TotpSetupModal: React.FC<TotpSetupModalProps> = ({
               <h2 id="totp-setup-title" className="text-sm font-semibold text-neutral-100 truncate">
                 {recoveryCodes ? "Save your recovery codes" : title}
               </h2>
-              <p className="text-[11px] text-neutral-400 truncate">{subtitle}</p>
+              <p className="text-[12px] text-neutral-400 truncate">{subtitle}</p>
             </div>
           </div>
           {!recoveryCodes && (
@@ -272,9 +270,9 @@ export const TotpSetupModal: React.FC<TotpSetupModalProps> = ({
                     Authenticator, or Yubico Authenticator).
                   </p>
                   <div className="space-y-1">
-                    <div className="text-[10px] uppercase tracking-wider text-neutral-500">Manual setup key</div>
+                    <div className="text-[11px] uppercase tracking-wider text-neutral-500">Manual setup key</div>
                     <div className="flex items-center gap-1.5">
-                      <code className="flex-1 px-2.5 py-1.5 rounded bg-neutral-900 border border-neutral-800 font-mono text-[11px] text-emerald-300 break-all select-all">
+                      <code className="flex-1 px-2.5 py-1.5 rounded bg-neutral-900 border border-neutral-800 font-mono text-[12px] text-emerald-300 break-all select-all">
                         {formatSecretGroups(setup.secret)}
                       </code>
                       <button
@@ -291,7 +289,7 @@ export const TotpSetupModal: React.FC<TotpSetupModalProps> = ({
                       </button>
                     </div>
                   </div>
-                  <p className="text-[10px] text-neutral-500">
+                  <p className="text-[11px] text-neutral-500">
                     Standard RFC 6238 · {setup.digits} digits · {setup.period}s · 100% offline
                   </p>
                 </div>
@@ -398,6 +396,6 @@ export const TotpSetupModal: React.FC<TotpSetupModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

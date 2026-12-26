@@ -140,9 +140,9 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
           </button>
         )}
       </div>
-      {notice && <p className="text-[11px] text-neutral-500">{notice}</p>}
+      {notice && <p className="text-[12px] text-neutral-500">{notice}</p>}
 
-      <p className="text-[11px] text-neutral-500">Each file goes to the folder of the first rule it matches, top to bottom.</p>
+      <p className="text-[12px] text-neutral-500">Each file goes to the folder of the first rule it matches, top to bottom.</p>
 
       <ol className="space-y-1.5">
         {rules.map((r, i) => {
@@ -173,7 +173,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                       {r.name || `Rule ${i + 1}`} <span className="text-neutral-500">→</span>{" "}
                       <span className="font-mono text-emerald-300/90">{r.folder.trim() || "(destination)"}</span>
                     </span>
-                    {!open && <span className="block text-[11px] text-neutral-500 truncate">{describeRule(r, tags)}</span>}
+                    {!open && <span className="block text-[12px] text-neutral-500 truncate">{describeRule(r, tags)}</span>}
                   </span>
                 </button>
                 <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move rule ${i + 1} up`} className="p-0.5 rounded text-neutral-500 hover:text-neutral-200 disabled:opacity-30">
@@ -197,13 +197,13 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
 
               {open && (
                 <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-neutral-800">
-                  <label className="block text-[11px] text-neutral-400">
+                  <label className="block text-[12px] text-neutral-400">
                     Name
                     <input value={r.name} onChange={(e) => update(i, { name: e.target.value })} className={`${inputCls} mt-1`} />
                   </label>
 
                   <div>
-                    <label className="block text-[11px] text-neutral-400">
+                    <label className="block text-[12px] text-neutral-400">
                       Folder
                       <input
                         value={r.folder}
@@ -218,7 +218,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                           key={p}
                           type="button"
                           onClick={() => update(i, { folder: `${r.folder}{${p}}` })}
-                          className="px-1.5 py-0.5 rounded bg-neutral-800 text-[10px] font-mono text-neutral-400 hover:text-emerald-300"
+                          className="px-1.5 py-0.5 rounded bg-neutral-800 text-[11px] font-mono text-neutral-400 hover:text-emerald-300"
                         >
                           {`{${p}}`}
                         </button>
@@ -226,9 +226,9 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                     </div>
                   </div>
 
-                  <div className="pt-1 text-[11px] font-medium text-neutral-300">Matches files where (all that are set)</div>
+                  <div className="pt-1 text-[12px] font-medium text-neutral-300">Matches files where (all that are set)</div>
 
-                  <label className="block text-[11px] text-neutral-400">
+                  <label className="block text-[12px] text-neutral-400">
                     Name matches (regular expression, any case)
                     <input
                       value={r.namePattern || ""}
@@ -238,7 +238,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                     />
                   </label>
 
-                  <label className="block text-[11px] text-neutral-400">
+                  <label className="block text-[12px] text-neutral-400">
                     Extension is one of
                     <input
                       value={(r.extensions || []).join(", ")}
@@ -255,7 +255,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                     />
                   </label>
 
-                  <div className="text-[11px] text-neutral-400">
+                  <div className="text-[12px] text-neutral-400">
                     Kind is one of
                     <div className="mt-1 flex flex-wrap gap-1">
                       {KINDS.map((k) => {
@@ -266,7 +266,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                             type="button"
                             aria-pressed={on}
                             onClick={() => update(i, { kinds: on ? (r.kinds || []).filter((x) => x !== k) : [...(r.kinds || []), k] })}
-                            className={`px-1.5 py-0.5 rounded text-[11px] border ${on ? "border-emerald-700 bg-emerald-950/50 text-emerald-200" : "border-neutral-700 text-neutral-400 hover:border-neutral-600"}`}
+                            className={`px-1.5 py-0.5 rounded text-[12px] border ${on ? "border-emerald-700 bg-emerald-950/50 text-emerald-200" : "border-neutral-700 text-neutral-400 hover:border-neutral-600"}`}
                           >
                             {KIND_FOLDERS[k]}
                           </button>
@@ -276,31 +276,31 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-[11px] text-neutral-400">
+                    <label className="block text-[12px] text-neutral-400">
                       At least (MB)
                       <input type="number" min={0} step="any" value={toMb(r.minSize)} onChange={(e) => update(i, { minSize: fromMb(e.target.value) })} className={`${inputCls} mt-1`} />
                     </label>
-                    <label className="block text-[11px] text-neutral-400">
+                    <label className="block text-[12px] text-neutral-400">
                       At most (MB)
                       <input type="number" min={0} step="any" value={toMb(r.maxSize)} onChange={(e) => update(i, { maxSize: fromMb(e.target.value) })} className={`${inputCls} mt-1`} />
                     </label>
-                    <label className="block text-[11px] text-neutral-400">
+                    <label className="block text-[12px] text-neutral-400">
                       Modified on or after
                       <input type="date" value={toDateInput(r.modifiedAfter)} onChange={(e) => update(i, { modifiedAfter: fromDateInput(e.target.value) })} className={`${inputCls} mt-1`} />
                     </label>
-                    <label className="block text-[11px] text-neutral-400">
+                    <label className="block text-[12px] text-neutral-400">
                       Modified before
                       <input type="date" value={toDateInput(r.modifiedBefore)} onChange={(e) => update(i, { modifiedBefore: fromDateInput(e.target.value) })} className={`${inputCls} mt-1`} />
                     </label>
                   </div>
 
-                  <div className="text-[11px] text-neutral-400">
+                  <div className="text-[12px] text-neutral-400">
                     Has any of these tags
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       {(r.tagIds || []).map((id) => {
                         const t = tags.find((x) => x.id === id);
                         return (
-                          <span key={id} className="flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded bg-neutral-800 text-[11px] text-neutral-200">
+                          <span key={id} className="flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded bg-neutral-800 text-[12px] text-neutral-200">
                             <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: t?.color || "#10b981" }} />
                             {t?.name || `#${id}`}
                             <button type="button" aria-label={`Remove tag ${t?.name || id}`} onClick={() => update(i, { tagIds: (r.tagIds || []).filter((x) => x !== id) })} className="p-0.5 text-neutral-500 hover:text-red-400">
@@ -314,7 +314,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
                           aria-label="Add a tag condition"
                           value=""
                           onChange={(e) => e.target.value && update(i, { tagIds: [...(r.tagIds || []), Number(e.target.value)] })}
-                          className="px-1.5 py-0.5 rounded bg-neutral-800 border border-neutral-700 text-[11px] text-neutral-300"
+                          className="px-1.5 py-0.5 rounded bg-neutral-800 border border-neutral-700 text-[12px] text-neutral-300"
                         >
                           <option value="">+ tag</option>
                           {unusedTags.map((t) => (
@@ -348,7 +348,7 @@ export const RulesEditor: React.FC<RulesEditorProps> = ({ rules, onRulesChange, 
           />
           <span>
             Collect files no rule matches
-            <span className="block text-[11px] text-neutral-500">Otherwise they stay where they are</span>
+            <span className="block text-[12px] text-neutral-500">Otherwise they stay where they are</span>
           </span>
         </label>
         {unmatchedFolder !== null && (

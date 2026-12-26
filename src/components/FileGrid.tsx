@@ -232,7 +232,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
                       e.preventDefault();
                       onContextMenu?.(file, e);
                     }}
-                    className={`relative flex flex-col rounded-lg border p-2 bg-neutral-900/60 hover:bg-neutral-800/70 transition-all cursor-pointer group ${
+                    className={`relative flex flex-col rounded-lg border p-2 bg-neutral-900/60 hover:bg-neutral-800/70 transition-colors cursor-pointer group ${
                       isSelected
                         ? "border-emerald-500/80 bg-emerald-950/30 ring-1 ring-emerald-500/40"
                         : "border-neutral-800/70"
@@ -323,14 +323,14 @@ export const FileGrid: React.FC<FileGridProps> = ({
                               );
                             })}
                             {file.tagIds.length > 3 && (
-                              <span className="text-[8px] text-neutral-500 font-mono">
+                              <span className="tabular-nums text-[11px] text-neutral-500">
                                 +{file.tagIds.length - 3}
                               </span>
                             )}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono mt-1">
+                      <div className="tabular-nums flex items-center justify-between text-[11px] text-neutral-400 mt-1">
                         <span>{file.kind || "other"}</span>
                         <span>{formatBytes(file.size)}</span>
                       </div>
