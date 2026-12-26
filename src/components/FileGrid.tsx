@@ -8,6 +8,7 @@ import { openLook } from "../quickLook";
 import { FileRow, Tag } from "../types";
 import { ErrorState } from "./ErrorState";
 import { FileThumb } from "./FileThumb";
+import { Marked } from "./Marked";
 import { SkeletonCard, TopProgress } from "./Skeleton";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
@@ -27,7 +28,9 @@ interface FileGridProps {
   onRetryLoadMore?: () => void;
   refreshing?: boolean;
   tags?: Tag[];
-  onOpenFolder?: (path: string) => void;
+  onOpenFolder?: (path: string, file: FileRow) => void;
+  /** Searched text, marked in names. */
+  query?: string;
 }
 
 export const FileGrid: React.FC<FileGridProps> = ({
@@ -45,6 +48,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
   refreshing = false,
   tags = [],
   onOpenFolder,
+  query,
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
@@ -285,7 +289,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
                           className="text-xs font-medium text-neutral-200 truncate"
                           title={file.name}
                         >
-                          {file.name}
+                          <Marked text={file.name} query={query} />
                         </span>
                         {file.tagIds && file.tagIds.length > 0 && tags.length > 0 && (
                           <div className="flex items-center gap-0.5 shrink-0">

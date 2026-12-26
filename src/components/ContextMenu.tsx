@@ -4,12 +4,16 @@ import {
   ExternalLink,
   Folder,
   FolderInput,
+  Gamepad2,
   Info,
   Tag as TagIcon,
   Trash2,
   ZoomIn,
 } from "lucide-react";
+import { addGames, errorMessage } from "../api";
+import { isProgram, keepGames } from "../gamesStore";
 import { openLook } from "../quickLook";
+import { useToast } from "../toast";
 import { FileRow } from "../types";
 
 export interface ContextMenuProps {
@@ -41,6 +45,16 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onOpen,
   onReveal,
 }) => {
+  const toast = useToast();
+  const addToGames = async (file: FileRow) => {
+    try {
+      const [g] = await addGames([{ path: file.absPath || file.relPath }]);
+      keepGames([g]);
+      toast.success(`${g.name} is on the Games page.`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
   const menuRef = useRef<HTMLDivElement>(null);
   const [adjustedPos, setAdjustedPos] = useState({ x: position.x, y: position.y });
 
@@ -177,6 +191,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           >
             <ExternalLink className="w-3.5 h-3.5 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
             <span>Open File</span>
+          </button>
+        )}
+
+        {isProgram(targetFile.name) && !targetFile.offline && !isBulk && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void addToGames(targetFile);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md hover:bg-neutral-800 hover:text-white transition-colors text-left cursor-pointer group"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-neutral-400 group-hover:text-emerald-400 transition-colors" />
+            <span>Add to Games</span>
           </button>
         )}
 

@@ -265,6 +265,30 @@ fn system_picture(path: &Path, size: u32) -> Option<DynamicImage> {
     Some(if w > size || h > size { img.thumbnail(size, size) } else { img })
 }
 
+/// The icon of a program, as large as the system has it. Clear parts stay clear.
+pub(crate) fn program_icon(path: &Path) -> Option<DynamicImage> {
+    let img = system::icon(path, 256)?;
+    // Old programs have a small icon in the corner of a large empty square.
+    let rgba = img.to_rgba8();
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in rgba.enumerate_pixels() {
+        if p[3] > 8 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    (x0 <= x1).then(|| img.crop_imm(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+}
+
+/// The shell takes neither "/" nor the "\\\\?\\" form.
+#[cfg(windows)]
+pub(crate) fn plain_windows_path(path: &Path) -> String {
+    let plain = path.to_string_lossy().replace('/', "\\");
+    match plain.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => plain.strip_prefix(r"\\?\").unwrap_or(&plain).to_string(),
+    }
+}
+
 #[cfg(windows)]
 mod system {
     use super::*;
@@ -277,12 +301,22 @@ mod system {
     };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows::Win32::UI::Shell::{
-        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+        SIIGBF_THUMBNAILONLY,
     };
 
     /// Same picture Explorer shows. On its own thread: the shell wants one, and a
     /// thumbnail add-on that hangs must not hold up Arkiv.
     pub fn picture(path: &Path, size: u32) -> Option<DynamicImage> {
+        // "Thumbnail only": without one we show our own icon, not Explorer's.
+        ask(path, size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, false)
+    }
+
+    pub fn icon(path: &Path, size: u32) -> Option<DynamicImage> {
+        ask(path, size, SIIGBF_ICONONLY, true)
+    }
+
+    fn ask(path: &Path, size: u32, what: SIIGBF, see_through: bool) -> Option<DynamicImage> {
         let path = path.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -291,7 +325,7 @@ mod system {
                 // SAFETY: COM is started and stopped on this thread only.
                 let img = unsafe {
                     let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
-                    let img = from_shell(&path, size);
+                    let img = from_shell(&path, size, what, see_through);
                     if started {
                         CoUninitialize();
                     }
@@ -303,26 +337,18 @@ mod system {
         rx.recv_timeout(SYSTEM_WAIT).ok().flatten()
     }
 
-    unsafe fn from_shell(path: &Path, size: u32) -> Option<DynamicImage> {
-        // The shell takes neither "/" nor the "\\?\" form.
-        let plain = path.to_string_lossy().replace('/', "\\");
-        let plain = match plain.strip_prefix(r"\\?\UNC\") {
-            Some(rest) => format!(r"\\{rest}"),
-            None => plain.strip_prefix(r"\\?\").unwrap_or(&plain).to_string(),
-        };
+    unsafe fn from_shell(path: &Path, size: u32, what: SIIGBF, see_through: bool) -> Option<DynamicImage> {
+        let plain = plain_windows_path(path);
         let wide: Vec<u16> = std::ffi::OsStr::new(&plain).encode_wide().chain(Some(0)).collect();
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
         let side = size as i32;
-        // "Thumbnail only": without one we show our own icon, not Explorer's.
-        let bitmap = factory
-            .GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
-            .ok()?;
-        let img = read_bitmap(bitmap);
+        let bitmap = factory.GetImage(SIZE { cx: side, cy: side }, what).ok()?;
+        let img = read_bitmap(bitmap, see_through);
         let _ = DeleteObject(bitmap.into());
         img
     }
 
-    unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<DynamicImage> {
+    unsafe fn read_bitmap(bitmap: HBITMAP, see_through: bool) -> Option<DynamicImage> {
         let mut info = BITMAP::default();
         let got = GetObjectW(bitmap.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _));
         let (w, h) = (info.bmWidth, info.bmHeight.abs());
@@ -350,6 +376,14 @@ mod system {
         }
         // Colors come multiplied by their opacity; all-zero opacity means "not used".
         let opaque = info.bmBitsPixel != 32 || px.chunks_exact(4).all(|p| p[3] == 0);
+        if see_through {
+            for p in px.chunks_exact_mut(4) {
+                let a = if opaque { 255 } else { p[3] };
+                let full = |c: u8| if a == 0 { 0 } else { (u32::from(c) * 255 / u32::from(a)).min(255) as u8 };
+                (p[0], p[1], p[2], p[3]) = (full(p[2]), full(p[1]), full(p[0]), a);
+            }
+            return image::RgbaImage::from_raw(w as u32, h as u32, px).map(DynamicImage::ImageRgba8);
+        }
         let mut rgb = Vec::with_capacity(px.len() / 4 * 3);
         for p in px.chunks_exact(4) {
             let white = if opaque { 0 } else { 255 - p[3] };
@@ -375,6 +409,13 @@ mod system {
                 }
             }
         }
+        None
+    }
+
+    pub fn icon(_path: &Path, _size: u32) -> Option<DynamicImage> {
+        #[cfg(target_os = "macos")]
+        return picture(_path, _size);
+        #[cfg(not(target_os = "macos"))]
         None
     }
 
@@ -587,6 +628,18 @@ mod tests {
         assert_eq!(preview(&dir.path().join("gone.jpg")), FilePreview::default());
         assert!(may_have_thumb("Trip.MP4") && may_have_thumb("a.pdf") && may_have_thumb("x.jpg"));
         assert!(!may_have_thumb("game.exe") && !may_have_thumb("noext"));
+    }
+
+    /// Every Windows has these two.
+    #[cfg(windows)]
+    #[test]
+    fn windows_gives_program_icons_with_clear_corners() {
+        let dir = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        for p in [dir.join("explorer.exe"), dir.join("System32").join("cmd.exe")] {
+            let img = program_icon(&p).expect("an icon").to_rgba8();
+            assert!(img.width() >= 16 && img.height() >= 16, "{:?}", img.dimensions());
+            assert!(img.pixels().any(|p| p[3] == 255), "something to see");
+        }
     }
 
     /// Proves the way to Explorer's thumbnails works, with a file we can make ourselves.

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { saveStoredFiles } from "../api";
@@ -60,7 +60,7 @@ describe("Search page", () => {
     await user.type(input, "invoice");
 
     await screen.findByText("1 file found");
-    expect(screen.getByText("invoice-2025.pdf")).toBeInTheDocument();
+    expect(screen.getByTitle("invoice-2025.pdf")).toBeInTheDocument();
     expect(screen.queryByText("vacation-video.mp4")).not.toBeInTheDocument();
 
     // Clear (X) button restores all results immediately
@@ -105,5 +105,53 @@ describe("Search page", () => {
     await user.click(within(dialog).getByRole("button", { name: /Delete File/i }));
 
     expect(await screen.findByRole("button", { name: /Undo/i })).toBeInTheDocument();
+  });
+
+  it("puts the best match first, takes words in any order and marks them", async () => {
+    saveStoredFiles([
+      makeFile({ id: 1, name: "a.jpg", size: 1, parentPath: "Trips/Beach 2024" }),
+      makeFile({ id: 2, name: "old beach.jpg", size: 1, parentPath: "2024" }),
+      makeFile({ id: 3, name: "beach.jpg", size: 1, parentPath: "2024" }),
+      makeFile({ id: 4, name: "beach.jpg", size: 1, parentPath: "2023" }),
+    ]);
+    const user = userEvent.setup();
+    const onOpenFolder = vi.fn();
+    wrap(<Search onOpenFolder={onOpenFolder} />);
+    await screen.findByText("4 files found");
+    const input = screen.getByPlaceholderText(/Search file and folder names/i);
+    await user.type(input, "2024 beach");
+    await screen.findByText("3 files found");
+    const names = () => screen.getAllByTitle(/\.jpg$/).map((e) => e.textContent);
+    expect(names()).toEqual(["beach.jpg", "old beach.jpg", "a.jpg"]);
+    expect(document.querySelectorAll("mark").length).toBeGreaterThan(2);
+    // The folder itself is offered too.
+    await user.click(await screen.findByTitle("Open this folder: Trips/Beach 2024"));
+    expect(onOpenFolder).toHaveBeenCalledWith(1, "Trips/Beach 2024");
+  });
+
+  it("says so when it only found something close", async () => {
+    const user = userEvent.setup();
+    wrap(<Search />);
+    const input = screen.getByPlaceholderText(/Search file and folder names/i);
+    await user.type(input, "invocie");
+    expect(await screen.findByText(/Nothing matches “invocie” exactly/)).toBeInTheDocument();
+    expect(screen.getByText("invoice-2025.pdf")).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, "zzzzzz");
+    expect(await screen.findByText(/Nothing found for “zzzzzz”/)).toBeInTheDocument();
+  });
+
+  it("filters by when a file changed, and offers to drop the filters", async () => {
+    const user = userEvent.setup();
+    wrap(<Search />);
+    await screen.findByText("3 files found");
+    await user.selectOptions(screen.getByLabelText("Changed"), "Today");
+    await user.click(await screen.findByRole("button", { name: "Search without filters" }));
+    expect(await screen.findByText("3 files found")).toBeInTheDocument();
+  });
+
+  it("starts with the text it was given", async () => {
+    wrap(<Search preset={{ text: "notes", nonce: 1 }} />);
+    expect(await screen.findByText("1 file found")).toBeInTheDocument();
   });
 });

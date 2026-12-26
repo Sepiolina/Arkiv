@@ -156,11 +156,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             id="titlebar-command-trigger"
             onMouseDown={stopDrag}
             onClick={onOpenCommandPalette}
-            title="Open command palette (Ctrl+K)"
+            title="Find anything (Ctrl+K)"
             className="hidden sm:flex items-center gap-2 h-6 px-3 w-full max-w-xs rounded-md bg-neutral-950/70 hover:bg-neutral-800/80 border border-neutral-800 hover:border-neutral-700 text-[12px] text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
           >
             <Search className="w-3 h-3 shrink-0 text-neutral-500" />
-            <span className="truncate flex-1 text-left">Jump to page or action…</span>
+            <span className="truncate flex-1 text-left">Find files, games, pages…</span>
             <kbd className="px-1.5 py-px rounded bg-neutral-900 border border-neutral-700/80 text-[11px] font-mono text-neutral-500 shrink-0">
               Ctrl K
             </kbd>

@@ -4,6 +4,7 @@ import { usePageActive } from "../components/KeepAlive";
 import {
   Archive,
   Filter,
+  Folder,
   FolderInput,
   LayoutGrid,
   List,
@@ -17,12 +18,14 @@ import {
   createArchive,
   createTag,
   deleteTag,
+  listDrives,
   listTags,
   moveFiles,
   openFile,
   renameFile,
   revealFile,
   search,
+  searchFolders,
   tagFiles,
   trashFiles,
   untagFiles,
@@ -40,11 +43,12 @@ import { GridSkeleton, TableSkeleton } from "../components/Skeleton";
 import { FileDetailModal } from "../components/FileDetailModal";
 import { FileGrid } from "../components/FileGrid";
 import { FileTable } from "../components/FileTable";
+import { Marked } from "../components/Marked";
 import { MoveModal } from "../components/MoveModal";
 import { RenameModal } from "../components/RenameModal";
 import { TagManagerModal } from "../components/TagManagerModal";
 import { TagPicker } from "../components/TagPicker";
-import { FileRow, Filters, Kind, SortKey, Tag as TagType } from "../types";
+import { DriveInfo, FileRow, Filters, FolderHit, Kind, SortKey, Tag as TagType } from "../types";
 
 const KIND_NAMES: Record<string, string> = {
   all: "All",
@@ -58,22 +62,62 @@ const KIND_NAMES: Record<string, string> = {
   other: "Other",
 };
 
-export const Search: React.FC = () => {
+const NO_FILTERS: Filters = {
+  kind: null,
+  ext: null,
+  minSize: null,
+  maxSize: null,
+  modifiedAfter: null,
+  tagId: null,
+  tagIds: [],
+  tagMode: "any",
+  untagged: false,
+  volumeId: null,
+};
+
+const DAY = 86_400_000;
+const AGES: [label: string, days: number][] = [
+  ["Today", 1],
+  ["Past week", 7],
+  ["Past month", 31],
+  ["Past year", 366],
+];
+
+const SORTS: [label: string, key: SortKey, order: "asc" | "desc"][] = [
+  ["Best match", "best", "asc"],
+  ["Name", "name", "asc"],
+  ["Newest", "modified", "desc"],
+  ["Oldest", "modified", "asc"],
+  ["Biggest", "size", "desc"],
+  ["Smallest", "size", "asc"],
+];
+
+const pill = (on: boolean) =>
+  `px-2 py-0.5 rounded text-[12px] font-medium transition-colors cursor-pointer ${
+    on
+      ? "bg-emerald-950 border border-emerald-800 text-emerald-300"
+      : "bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 text-neutral-400"
+  }`;
+const picker = (on: boolean) =>
+  `px-2 py-0.5 rounded border text-[12px] focus:outline-hidden focus:border-emerald-500 cursor-pointer ${
+    on ? "bg-emerald-950 border-emerald-800 text-emerald-300" : "bg-neutral-900 border-neutral-700 text-neutral-300"
+  }`;
+
+export const Search: React.FC<{
+  /** Text to search for, from elsewhere in the app. */
+  preset?: { text: string; nonce: number } | null;
+  onOpenFolder?: (volumeId: number, path: string) => void;
+}> = ({ preset, onOpenFolder }) => {
   const toast = useToast();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(preset?.text ?? "");
   const [totalCount, setTotalCount] = useState<number | null>(null);
-  const [filters, setFilters] = useState<Filters>({
-    kind: null,
-    ext: null,
-    minSize: null,
-    maxSize: null,
-    modifiedAfter: null,
-    tagId: null,
-    tagIds: [],
-    tagMode: "any",
-    untagged: false,
-    volumeId: null,
-  });
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  /** Days back, or 0 for any time. */
+  const [age, setAge] = useState(0);
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [folders, setFolders] = useState<FolderHit[]>([]);
+  /** What the list on screen was searched with, and whether it only comes close. */
+  const [shown, setShown] = useState({ query: "", close: false });
 
   const [files, setFiles] = useState<FileRow[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -83,7 +127,7 @@ export const Search: React.FC = () => {
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
-  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortKey, setSortKey] = useState<SortKey>("best");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -113,6 +157,7 @@ export const Search: React.FC = () => {
 
   useEffect(() => {
     listTags().then(setTags);
+    listDrives().then(setDrives).catch(() => {});
   }, []);
 
   // Ignore responses from searches that were superseded by a newer one.
@@ -134,12 +179,24 @@ export const Search: React.FC = () => {
     }
 
     try {
+      if (reset) {
+        // Folders are a help on the side: the files don't wait for them.
+        const plain = !filters.kind && !filters.untagged && !filters.tagIds?.length && !filters.minSize && !filters.modifiedAfter;
+        const looking = activeQuery.trim() && plain ? searchFolders(activeQuery, filters.volumeId) : Promise.resolve([]);
+        void looking.catch(() => []).then((found) => {
+          if (seq === requestSeq.current) setFolders(found);
+        });
+      }
       const res = await search(activeQuery, filters, sortKey, reset ? null : cursor, sortOrder);
       if (seq !== requestSeq.current) return; // stale
       // The desktop backend returns pages already in the requested order.
-      const order = (rows: FileRow[]) => (isTauri() ? rows : sortFileRows(rows, sortKey, sortOrder));
+      const order = (rows: FileRow[]) => {
+        if (isTauri() || (sortKey === "best" && activeQuery.trim())) return rows;
+        return sortFileRows(rows, sortKey, sortOrder);
+      };
       if (reset) {
         setFiles(order(res.rows));
+        setShown({ query: activeQuery.trim(), close: !!res.close });
         // Files that went away while the user was elsewhere must not stay picked.
         if (returning) {
           const listed = new Set(res.rows.map((f) => f.id));
@@ -197,7 +254,18 @@ export const Search: React.FC = () => {
     if (own && !returning) return;
     void executeSearch(true, undefined, returning);
     void refreshTags();
+    listDrives().then(setDrives).catch(() => {});
   });
+
+  // Asked for from Ctrl+K.
+  useEffect(() => {
+    if (!preset) return;
+    setQuery(preset.text);
+    setSortKey("best");
+    setSortOrder("asc");
+    setAge(0);
+    setFilters(NO_FILTERS);
+  }, [preset]);
 
   const selectedBytes = useMemo(() => {
     if (selectedIds.size === 0) return 0;
@@ -214,6 +282,7 @@ export const Search: React.FC = () => {
       firstOrderRun.current = false;
       return;
     }
+    if (sortKey === "best") return;
     if (isTauri()) executeSearch(true);
     else setFiles((prev) => sortFileRows(prev, sortKey, sortOrder));
   }, [sortOrder]);
@@ -544,28 +613,20 @@ export const Search: React.FC = () => {
     }));
   };
 
-  const hasActiveFilters =
-    query.trim().length > 0 ||
+  const isFiltered =
     filters.kind !== null ||
     filters.minSize !== null ||
+    filters.modifiedAfter !== null ||
+    filters.volumeId !== null ||
     !!filters.untagged ||
     (filters.tagIds?.length ?? 0) > 0;
+  const hasActiveFilters = isFiltered || query.trim().length > 0;
 
   const handleResetFilters = () => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     setQuery("");
-    setFilters({
-      kind: null,
-      ext: null,
-      minSize: null,
-      maxSize: null,
-      modifiedAfter: null,
-      tagId: null,
-      tagIds: [],
-      tagMode: "any",
-      untagged: false,
-      volumeId: null,
-    });
+    setAge(0);
+    setFilters(NO_FILTERS);
   };
 
   const kinds: (Kind | "all")[] = ["all", "image", "video", "audio", "pdf", "doc", "archive", "code", "other"];
@@ -597,7 +658,8 @@ export const Search: React.FC = () => {
                   void executeSearch(true, "");
                 }
               }}
-              placeholder="Search file and folder names…"
+              placeholder="Search file and folder names, in any order…"
+              title={"Words can be in any order.\n\"two words\" stay together, -word leaves files out, *.pdf finds by ending."}
               className="w-full pl-9 pr-9 py-2 rounded-lg bg-neutral-900 border border-neutral-700/80 text-xs text-neutral-100 placeholder-neutral-500 focus:outline-hidden focus:border-emerald-500 transition-colors"
             />
             {query ? (
@@ -659,11 +721,7 @@ export const Search: React.FC = () => {
                     kind: k === "all" ? null : (k as Kind),
                   }))
                 }
-                className={`px-2 py-0.5 rounded text-[12px] font-medium transition-colors ${
-                  isActive
-                    ? "bg-emerald-950 border border-emerald-800 text-emerald-300"
-                    : "bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 text-neutral-400"
-                }`}
+                className={pill(isActive)}
               >
                 {KIND_NAMES[k] ?? k}
               </button>
@@ -680,7 +738,7 @@ export const Search: React.FC = () => {
                 minSize: e.target.value ? Number(e.target.value) : null,
               }))
             }
-            className="px-2 py-0.5 rounded bg-neutral-900 border border-neutral-700 text-[12px] text-neutral-300 focus:outline-hidden focus:border-emerald-500 cursor-pointer"
+            className={picker(filters.minSize !== null)}
           >
             <option value="">Any size</option>
             <option value={1024 * 1024}>≥ 1 MB</option>
@@ -688,6 +746,42 @@ export const Search: React.FC = () => {
             <option value={100 * 1024 * 1024}>≥ 100 MB</option>
             <option value={1024 * 1024 * 1024}>≥ 1 GB</option>
           </select>
+
+          <select
+            aria-label="Changed"
+            value={age}
+            onChange={(e) => {
+              const days = Number(e.target.value);
+              setAge(days);
+              setFilters((prev) => ({ ...prev, modifiedAfter: days ? Date.now() - days * DAY : null }));
+            }}
+            className={picker(age > 0)}
+          >
+            <option value={0}>Any time</option>
+            {AGES.map(([label, days]) => (
+              <option key={days} value={days}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          {drives.length > 1 && (
+            <select
+              aria-label="Drive"
+              value={filters.volumeId ?? ""}
+              onChange={(e) =>
+                setFilters((prev) => ({ ...prev, volumeId: e.target.value ? Number(e.target.value) : null }))
+              }
+              className={`max-w-[11rem] ${picker(filters.volumeId !== null)}`}
+            >
+              <option value="">All drives</option>
+              {drives.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label || d.mountPath}
+                </option>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"
@@ -698,11 +792,7 @@ export const Search: React.FC = () => {
                 untagged: !prev.untagged,
               }))
             }
-            className={`px-2 py-0.5 rounded text-[12px] font-medium transition-colors cursor-pointer ${
-              filters.untagged
-                ? "bg-emerald-950 border border-emerald-800 text-emerald-300"
-                : "bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700 text-neutral-400"
-            }`}
+            className={pill(!!filters.untagged)}
           >
             Untagged
           </button>
@@ -901,11 +991,59 @@ export const Search: React.FC = () => {
         </div>
       )}
 
-      {/* Result count */}
-      {!loading && totalCount !== null && totalCount > 0 && (
-        <div className="px-4 pt-2 text-[12px] text-neutral-500 tabular-nums shrink-0">
-          {totalCount.toLocaleString()} {totalCount === 1 ? "file" : "files"} found
-          {files.length < totalCount && ` · showing ${files.length.toLocaleString()} (scroll for more)`}
+      {/* What was found, and in which order */}
+      {!loadError && totalCount !== null && totalCount > 0 && (
+        <div className="px-4 pt-2 space-y-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-neutral-500 tabular-nums">
+            {shown.close && (
+              <span role="status" className="text-amber-300">
+                Nothing matches “{shown.query}” exactly. These come close.
+              </span>
+            )}
+            <span>
+              {totalCount.toLocaleString()} {totalCount === 1 ? "file" : "files"} found
+              {files.length < totalCount && ` · showing ${files.length.toLocaleString()} (scroll for more)`}
+            </span>
+            <label className="ml-auto flex items-center gap-1.5">
+              <span>Order</span>
+              <select
+                aria-label="Order"
+                value={SORTS.some(([, k, o]) => k === sortKey && o === sortOrder) ? `${sortKey}:${sortOrder}` : ""}
+                onChange={(e) => {
+                  const [key, order] = e.target.value.split(":") as [SortKey, "asc" | "desc"];
+                  setSortKey(key);
+                  setSortOrder(order);
+                }}
+                className={picker(false)}
+              >
+                {!SORTS.some(([, k, o]) => k === sortKey && o === sortOrder) && <option value="">As in the list</option>}
+                {SORTS.map(([label, key, order]) => (
+                  <option key={label} value={`${key}:${order}`}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
+      {folders.length > 0 && onOpenFolder && (
+        <div className="px-4 pt-2 flex items-center gap-1.5 overflow-x-auto shrink-0" aria-label="Folders found">
+          {folders.map((f) => (
+            <button
+              key={`${f.volumeId}:${f.path}`}
+              type="button"
+              onClick={() => onOpenFolder(f.volumeId, f.path)}
+              title={`Open this folder: ${f.path}`}
+              className="flex items-center gap-1.5 shrink-0 max-w-[16rem] px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-[12px] text-neutral-200 transition-colors cursor-pointer"
+            >
+              <Folder className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                <Marked text={f.name} query={shown.query} />
+              </span>
+              <span className="text-neutral-500 tabular-nums">{f.fileCount.toLocaleString()}</span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -931,8 +1069,25 @@ export const Search: React.FC = () => {
           />
         ) : files.length === 0 ? (
           <Empty
-            title="No matching files"
-            description="No files matched your query string and active filters."
+            title={query.trim() ? `Nothing found for “${query.trim()}”` : "No files here"}
+            description={
+              isFiltered
+                ? "Some filters are on. Without them there may be more."
+                : query.trim()
+                  ? "Try fewer or shorter words. The order doesn't matter, and neither do capitals or accents."
+                  : "Add a folder or a drive in the Library first."
+            }
+            action={
+              isFiltered
+                ? {
+                    label: "Search without filters",
+                    onClick: () => {
+                      setAge(0);
+                      setFilters(NO_FILTERS);
+                    },
+                  }
+                : undefined
+            }
           />
         ) : viewMode === "table" ? (
           <FileTable
@@ -955,6 +1110,8 @@ export const Search: React.FC = () => {
               executeSearch(false);
             }}
             refreshing={loading}
+            query={shown.close ? undefined : shown.query}
+            onOpenFolder={(path, file) => onOpenFolder?.(file.volumeId, path)}
             onTrashSingle={(id) => {
               setSelectedIds(new Set([id]));
               setConfirmTrashOpen(true);
@@ -977,6 +1134,7 @@ export const Search: React.FC = () => {
               executeSearch(false);
             }}
             refreshing={loading}
+            query={shown.close ? undefined : shown.query}
           />
         )}
       </div>

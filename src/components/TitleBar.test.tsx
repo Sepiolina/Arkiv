@@ -19,7 +19,7 @@ describe("TitleBar", () => {
     // Browser preview hides native window controls by default.
     expect(screen.queryByRole("group", { name: "Window controls" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Jump to page or action/i }));
+    await user.click(screen.getByRole("button", { name: /Find files, games, pages/i }));
     expect(onOpenPalette).toHaveBeenCalledTimes(1);
 
     const themeBtn = screen.getByRole("button", { name: /Switch to (light|dark) mode/i });

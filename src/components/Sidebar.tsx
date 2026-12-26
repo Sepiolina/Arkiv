@@ -7,6 +7,7 @@ import {
   FolderLock,
   FolderOpen,
   FolderTree,
+  Gamepad2,
   GitCompare,
   HardDrive,
   History,
@@ -55,6 +56,10 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { id: "search", label: "Search", icon: Search, shortcut: "2" },
       { id: "tags", label: "Tags", icon: Tags, shortcut: "3" },
     ],
+  },
+  {
+    label: "Play",
+    items: [{ id: "games", label: "Games", icon: Gamepad2, shortcut: "g" }],
   },
   {
     label: "Tidy up",
@@ -269,7 +274,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     type="button"
                     onClick={onOpenCommandPalette}
                     id="sidebar-command-palette-button"
-                    title="Command palette (Ctrl+K)"
+                    title="Find anything (Ctrl+K)"
                     className="p-1 rounded hover:bg-neutral-800 text-neutral-400 hover:text-emerald-400 transition-colors cursor-pointer"
                   >
                     <Command className="w-3.5 h-3.5" />

@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use arkiv_core as core;
+use arkiv_core::games::{self, Found, Game, GameChange, GamePicture, NewGame};
 use arkiv_core::{
     BatchInfo, BatchRenameResult, CompareResult, Config, DriveInfo, DupPage, FilePage, FileRow,
     Filters, OrganizeOptions, PlanItem, Progress, RenameItem, Report, Root, StorageInfo, Tag, VerifyReport,
@@ -227,6 +228,17 @@ pub fn search(text: String, filters: Option<Filters>, sort: String, cursor: Opti
     })
 }
 
+#[tauri::command(async)]
+pub fn search_folders(text: String, volume_id: Option<i64>) -> CmdResult<Vec<core::FolderHit>> {
+    core::error::catch_panic("searching", || core::search_folders(&text, volume_id, 12))
+}
+
+/// The few best hits, for Ctrl+K.
+#[tauri::command(async)]
+pub fn quick_find(text: String) -> CmdResult<core::QuickFind> {
+    core::error::catch_panic("searching", || core::quick_find(&text))
+}
+
 static DUP_CANCEL: std::sync::OnceLock<
     std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 > = std::sync::OnceLock::new();
@@ -302,6 +314,62 @@ pub fn open_file(file_id: i64) -> CmdResult<()> {
 pub fn reveal_file(file_id: i64) -> CmdResult<()> {
     require_unlocked()?;
     core::reveal_file_in_explorer(file_id)
+}
+
+// ==================== Games ====================
+
+#[tauri::command(async)]
+pub fn list_games() -> CmdResult<Vec<Game>> {
+    require_unlocked()?;
+    games::list_games()
+}
+
+#[tauri::command(async)]
+pub fn add_games(new: Vec<NewGame>) -> CmdResult<Vec<Game>> {
+    require_unlocked()?;
+    games::add_games(&new)
+}
+
+#[tauri::command(async)]
+pub fn update_game(id: i64, change: GameChange) -> CmdResult<Game> {
+    require_unlocked()?;
+    games::update_game(id, &change)
+}
+
+#[tauri::command(async)]
+pub fn remove_game(id: i64) -> CmdResult<()> {
+    require_unlocked()?;
+    games::remove_game(id)
+}
+
+#[tauri::command(async)]
+pub fn play_game(id: i64) -> CmdResult<Game> {
+    require_unlocked()?;
+    games::play_game(id)
+}
+
+#[tauri::command(async)]
+pub fn show_game(id: i64) -> CmdResult<()> {
+    require_unlocked()?;
+    core::query::reveal_path(&games::game_path(id)?)
+}
+
+#[tauri::command(async)]
+pub fn game_picture(id: i64) -> CmdResult<Option<GamePicture>> {
+    require_unlocked()?;
+    core::error::catch_panic("drawing a picture", || games::game_picture(id))
+}
+
+#[tauri::command(async)]
+pub fn set_game_picture(id: i64, path: Option<String>) -> CmdResult<()> {
+    require_unlocked()?;
+    core::error::catch_panic("reading the picture", || games::set_game_picture(id, path.as_deref().map(Path::new)))?
+}
+
+#[tauri::command(async)]
+pub fn find_games() -> CmdResult<Vec<Found>> {
+    require_unlocked()?;
+    core::error::catch_panic("looking for games", games::find_games)?
 }
 
 // ==================== Tags ====================
