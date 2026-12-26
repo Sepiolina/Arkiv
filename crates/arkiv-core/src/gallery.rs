@@ -649,9 +649,12 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::AtomicBool;
 
-    /// Not a hidden one, as `tempdir` makes them: those are left out.
+    /// An everyday folder. The usual temporary ones are hidden, and on Windows
+    /// inside AppData: pictures in there are left out.
     fn folder() -> tempfile::TempDir {
-        tempfile::Builder::new().prefix("gallery").tempdir().unwrap()
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("target");
+        fs::create_dir_all(&target).unwrap();
+        tempfile::Builder::new().prefix("gallery").tempdir_in(target).unwrap()
     }
 
     fn at(t: i64) -> (i32, u32, u32, i64) {
