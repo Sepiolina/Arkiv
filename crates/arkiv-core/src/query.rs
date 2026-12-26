@@ -192,8 +192,8 @@ pub struct Stats {
 
 pub fn determine_kind(ext: &str) -> Kind {
     match ext.to_lowercase().as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" | "heic"
-        | "heif" | "tif" | "tiff" | "raw" | "cr2" | "nef" | "arw" | "dng" => Kind::Image,
+        "jpg" | "jpeg" | "jfif" | "png" | "apng" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico" | "heic"
+        | "heif" | "tif" | "tiff" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "orf" | "rw2" | "raf" => Kind::Image,
         "pdf" => Kind::Pdf,
         "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "ods" | "odp" | "xls" | "xlsx" | "csv"
         | "ppt" | "pptx" | "pages" | "numbers" | "key" | "epub" => Kind::Doc,
@@ -242,7 +242,7 @@ pub fn add_scanned_files_to_catalog(new_files: Vec<FileRow>) {
 }
 
 /// Map volume id -> is its mount currently reachable.
-fn online_volumes() -> HashMap<i64, bool> {
+pub(crate) fn online_volumes() -> HashMap<i64, bool> {
     with_store(|s| {
         s.drives
             .iter()
@@ -258,7 +258,7 @@ fn online_volumes() -> HashMap<i64, bool> {
     })
 }
 
-fn decorate(mut f: FileRow, online: &HashMap<i64, bool>) -> FileRow {
+pub(crate) fn decorate(mut f: FileRow, online: &HashMap<i64, bool>) -> FileRow {
     f.offline = !online.get(&f.volume_id).copied().unwrap_or(false);
     f.has_thumb = crate::preview::may_have_thumb(&f.name);
     f

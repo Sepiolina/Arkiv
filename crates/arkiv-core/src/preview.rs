@@ -80,7 +80,7 @@ fn is_text(ext: &str) -> bool {
 
 /// The file's content is in the cloud (OneDrive and the like). Reading it would
 /// download it, which nobody asked for by looking at a list.
-fn only_in_cloud(_meta: &fs::Metadata) -> bool {
+pub(crate) fn only_in_cloud(_meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

@@ -11,6 +11,7 @@ import {
   GitCompare,
   HardDrive,
   History,
+  Images,
   Keyboard,
   Laptop,
   Lock,
@@ -56,6 +57,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { id: "browse", label: "Library", icon: FolderTree, shortcut: "1" },
       { id: "search", label: "Search", icon: Search, shortcut: "2" },
       { id: "tags", label: "Tags", icon: Tags, shortcut: "3" },
+      { id: "gallery", label: "Gallery", icon: Images, shortcut: "v" },
     ],
   },
   {

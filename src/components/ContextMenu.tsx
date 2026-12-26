@@ -29,6 +29,8 @@ export interface ContextMenuProps {
   onTag: (file: FileRow) => void;
   onOpen?: (file: FileRow) => void;
   onReveal?: (file: FileRow) => void;
+  /** Instead of the usual big look. */
+  onLook?: (file: FileRow) => void;
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -44,6 +46,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onTag,
   onOpen,
   onReveal,
+  onLook,
 }) => {
   const toast = useToast();
   const addToGames = async (file: FileRow) => {
@@ -155,7 +158,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           type="button"
           role="menuitem"
           onClick={() => {
-            openLook([targetFile]);
+            if (onLook) onLook(targetFile);
+            else openLook([targetFile]);
             onClose();
           }}
           className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md hover:bg-neutral-800 hover:text-white transition-colors text-left cursor-pointer group"

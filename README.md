@@ -12,6 +12,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
 - **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
 - **Search that forgives**: Words in any order, best match first, matches marked, and close matches when you mistype. **Ctrl+K** finds files, folders, games and pages from anywhere.
+- **Gallery**: All your photos, GIFs and videos in one place, sorted by the day they were taken.
 - **Games**: Put your games and programs on one page and start them with one click.
 - **Organize a drive**: Sort a whole drive into a few big folders (by type, by date, by tag, or your own groups) in three steps. You see every folder before anything moves, nothing is overwritten, programs and projects stay whole, and one click puts it all back.
 - **Transfer**: Copy terabytes between drives, resumably, with every copy checked, nothing overwritten, and the time left shown.
@@ -32,7 +33,7 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 │   └── arkiv-cli/           # Standalone command-line scanning utility
 ├── src/                     # React frontend (Vite + Tailwind CSS)
 │   ├── components/          # UI components (FileGrid, TagManager, Modals, etc.)
-│   ├── pages/               # Views (Browse, Search, Games, Duplicates, Compare, Settings, …)
+│   ├── pages/               # Views (Browse, Search, Gallery, Games, Duplicates, Compare, Settings, …)
 │   └── api.ts               # Unified API bridge (Tauri IPC + Browser FS fallback)
 ├── src-tauri/               # Tauri v2 desktop application bundle & native commands
 │   ├── Cargo.toml           # Tauri Rust package & workspace manifest
@@ -175,6 +176,16 @@ Type any part of the name or folder; the order of the words, capitals and accent
 | `*.pdf` or `img_??.jpg` | names of that form (`*` any letters, `?` one letter) |
 
 Narrow it down by kind, size, date, drive or tag. **Ctrl+K** does a quick search from any page: Enter starts the game or opens the file.
+
+## Gallery
+
+Press **V** or choose **Gallery** in the sidebar. It shows the pictures and videos of every folder and drive in your catalog, newest first, month by month.
+
+- **Sorted by when a photo was taken**, not by when the file was copied. Arkiv reads the date inside the photo, else a date in its name (`IMG_20240512_…`, `Screenshot 2025-01-10`), else the file's own date. It does this quietly while the Gallery is open, and only once per file.
+- **Pictures:** JPG, PNG, animated PNG, GIF, WebP, BMP, AVIF, TIFF, HEIC and camera raw files. **Videos:** WebM, MP4, MOV and more. What your system can't show large opens in its own app.
+- **All / Photos / Animated / Videos**, a box to find by name or folder, and **By folder** with cover pictures. Icons and the pictures of programs are left out unless you ask for them.
+- **Click a picture** to see it large. Arrow keys go on, the mouse wheel zooms, **Space** starts a slideshow, **F** is full screen, **Del** moves it to the trash, **Esc** closes.
+- **Choose several** with the circle in the corner, Shift+click or Ctrl+A, then tag, move or delete them. Moves and deletes can be undone.
 
 ## Games
 

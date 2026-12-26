@@ -37,12 +37,12 @@ const ANYWHERE: &[&str] = &[
 /// files lying around in them.
 const EVERYDAY: &[&str] = &["downloads", "desktop", "documents", "pictures", "music", "videos", "movies"];
 
-fn is_system_name(row: &FileRow) -> bool {
-    let ext = row.ext.as_deref().unwrap_or("").to_lowercase();
+fn is_system_name(name: &str, ext: Option<&str>) -> bool {
+    let ext = ext.unwrap_or("").to_lowercase();
     SYSTEM_EXTS.contains(&ext.as_str())
         // libfoo.so.1.2
-        || row.name.to_lowercase().contains(".so.")
-        || is_hidden_or_unfinished(&row.name)
+        || name.to_lowercase().contains(".so.")
+        || is_hidden_or_unfinished(name)
 }
 
 /// Judge a folder by its path alone. `abs` is where it is on this computer,
@@ -195,16 +195,20 @@ impl SystemFiles {
     }
 
     pub fn is_system(&mut self, conn: &Connection, row: &FileRow) -> bool {
-        if is_system_name(row) {
+        self.is_system_file(conn, row.volume_id, &row.parent_path, &row.name, row.ext.as_deref(), &row.abs_path)
+    }
+
+    /// Same, without needing a whole row.
+    pub fn is_system_file(&mut self, conn: &Connection, volume: i64, parent: &str, name: &str, ext: Option<&str>, abs: &str) -> bool {
+        if is_system_name(name, ext) {
             return true;
         }
-        let key = (row.volume_id, row.parent_path.clone());
+        let key = (volume, parent.to_string());
         if let Some(v) = self.folders.get(&key) {
             return *v;
         }
-        let abs = row.abs_path.trim_end_matches(row.name.as_str());
-        let v = is_system_path(abs, &row.parent_path)
-            || with_parents(&row.parent_path).any(|p| self.holds_program(conn, row.volume_id, p));
+        let abs = abs.trim_end_matches(name);
+        let v = is_system_path(abs, parent) || with_parents(parent).any(|p| self.holds_program(conn, volume, p));
         self.folders.insert(key, v);
         v
     }

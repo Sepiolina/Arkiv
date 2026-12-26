@@ -25,6 +25,8 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
 chacha20poly1305 = "0.10"
 unicode-normalization = "0.1"
+# When a photo was taken (JPEG, HEIC, TIFF, PNG, WebP)
+kamadak-exif = "0.6"
 
 # Explorer's own thumbnails, for files Arkiv can't draw itself (videos, PDFs, ...),
 # and starting programs from the Games page.
