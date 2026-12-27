@@ -82,7 +82,7 @@
 - **Storage moved from one JSON file to SQLite** (`arkiv_catalog.db`, `crates/arkiv-core/src/persist.rs`). Tables: `files`, `tags`, `file_tags`, `drives`, `roots`, `batches`, `op_log`, `meta`. The in-memory `Store` is unchanged and remains the working set for queries (so `query.rs`, `organize.rs`, etc. needed no changes); `persist.rs` loads it and writes **only changed rows** in one transaction per flush, found by comparing 128-bit row fingerprints with what was last persisted.
 - **Encryption:** SQLCipher via `rusqlite` (`bundled-sqlcipher-vendored-openssl`). Passphrase-based (no key on disk). `store.rs` adds `catalog_status`, `unlock`, `lock_catalog`, `set_passphrase`. Locked catalog: reads see empty data, writes are discarded, Tauri commands that touch the catalog refuse to run.
 - **Migration:** an existing `arkiv_store.json` is imported on first start and kept as `arkiv_store.migrated.json` (shredded when encryption is enabled). Unreadable catalogs are renamed, never overwritten.
-- **UI:** `LockScreen` + `CatalogGate` (app only mounts when readable), `CatalogSecurityPanel` in Settings › Storage.
+- **UI:** `LockScreen` + `CatalogGate` (app only mounts when readable), `CatalogSecurityPanel` in Settings › Security.
 - **Measured at 300,000 files (release, 1 vCPU):** file 102 MB → 58 MB; cold start ~480 ms plain / ~630 ms encrypted (JSON: ~400 ms); save after a 1-file change ~90 ms plain / ~120 ms encrypted (JSON rewrote everything: ~320 ms), dominated by fingerprinting all rows rather than disk I/O; encrypting an existing 300k catalog takes ~1.2 s. Run `ARKIV_PERF_ENCRYPT=1 cargo test --release -p arkiv-core --test perf -- --ignored --nocapture`.
 - **Still in memory / still linear:** the full catalog is loaded into RAM and queries scan it; change detection is O(rows) per save. *(Change detection fixed in §2f.)* Next steps if catalogs reach millions of files: dirty-row tracking at the mutation sites (removes the O(n) save cost) and SQL-side queries for browse/search/duplicates (removes the RAM and scan cost). See `docs/storage-proposal.md`.
 - **Build:** needs a C compiler and Perl (OpenSSL is compiled from source). Not covered by encryption: `arkiv_config.json`, the files themselves. (Thumbnails: see 2u.)
@@ -385,6 +385,12 @@ A simple way to sort a whole drive into group folders, for people who never want
 - **`arkivmedia://localhost/<file id>`** hands the original file to the web view: by id only, only while the catalog is unlocked, only the types in `media_type` (keep `src/media.ts` in step), in pieces of 2 MB when a `Range` is asked for, `no-store`. The CSP allows it for `img-src`, `media-src` and `connect-src`.
 - **Viewer** (`GalleryViewer.tsx`): file itself → video fetched whole (web views that can't stream it) → `preview_file` → small picture. It takes all keys while open, except while a question lies on top (`covered`).
 - The bar for chosen files takes the place of the info line, same height: choosing must not move the pictures.
+### 2x. Settings that can be read
+
+- Five tabs with plain names: General, Storage & USB, Scanning, Security, Archives (`role=tablist`, arrow keys, the last one is remembered in `arkiv_settings_tab`).
+- Every setting is built from `components/SettingsUI.tsx`: `Section`, `Row` (name, one sentence, control on the right), `Switch` (says On or Off next to it; its off track is `neutral-500`, which stays visible on white), `Button`, `PathBox` (the whole path, wrapped, with Open), `Fact`. Text is 13 to 15 px; nothing important is in 11 px or uppercase.
+- Gone, because they misled: the JSON "Backup DB" in the app (it only held the browser preview's data; the app now says the catalog is `arkiv_catalog.db` in the data folder and opens it), "Scan on mount" (saved, never used), the free space of the web view's own storage, the ready-made paths like `D:/ArkivData` that were applied at once, and typing a second "app folder" (choosing a data folder does the same; an old one can still be removed).
+- Messages are toasts, so nothing pushes the page down.
 
 ## 3. Upcoming Roadmap
 

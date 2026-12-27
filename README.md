@@ -10,14 +10,14 @@ Arkiv is a fast, cross-platform file cataloging, integrity verification, and ded
 - **Deduplication Engine**: Identifies identical files across directories and external drives, grouping by hash and file size.
 - **Directory Comparison**: Side-by-side diff between two directory trees (unique to A, unique to B, identical, or modified).
 - **Tag & Category Management**: Hierarchical tagging system with custom colors, batch tagging, and category safety guards.
-- **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from Settings › History.
+- **Safe File Operations**: Organize (by tag / kind / date / extension / size, or your own rule chains: name patterns, types, sizes, dates and tags mapped to folder templates like `Photos/{year}/{month}`), move, rename, batch rename and a safe trash. Every operation is recorded as a batch that can be undone from the History page.
 - **Search that forgives**: Words in any order, best match first, matches marked, and close matches when you mistype. **Ctrl+K** finds files, folders, games and pages from anywhere.
 - **Gallery**: All your photos, GIFs and videos in one place, sorted by the day they were taken.
 - **Games**: Put your games and programs on one page and start them with one click.
 - **Organize a drive**: Sort a whole drive into a few big folders (by type, by date, by tag, or your own groups) in three steps. You see every folder before anything moves, nothing is overwritten, programs and projects stay whole, and one click puts it all back.
 - **Transfer**: Copy terabytes between drives, resumably, with every copy checked, nothing overwritten, and the time left shown.
 - **Encrypted Archives**: `.arkiv` archives (tar → zstd → AES-256-GCM, Argon2id key derivation) with tamper and truncation detection.
-- **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage. An encrypted catalog stays locked until you enter the passphrase at startup.
+- **Persistent, Encrypted Catalog**: Volumes, folders, the file index, tags and history live in a SQLite database. The file index is queried in place rather than loaded into memory (a 300,000-file catalog opens in milliseconds and uses about 40 MB), and every change is committed in its own transaction the moment it is made. You can encrypt the whole catalog at rest with a passphrase (SQLCipher, AES-256) in Settings › Storage & USB. An encrypted catalog stays locked until you enter the passphrase at startup.
 - **Dual Runtime Support**:
   - **Desktop App (Tauri v2)**: Direct native OS file system access with high-speed Rust backend.
   - **Browser Mode**: Full fallback support using the HTML5 File System Access API (`window.showDirectoryPicker`).
@@ -146,7 +146,7 @@ target/release/arkiv-cli.exe
 
 - **New**: choose a location, a password (or generate a strong 5-word passphrase with one click) and optionally a key file, then add files or whole folders. Each file is encrypted, read back and checked before it is stored. You can also remove the unencrypted originals.
 - **Unlock** to browse, find, preview (decrypted in memory only), rename, move, delete, or save decrypted copies.
-- **Offline 2-step verification (RFC 6238 TOTP)**: protect both your encrypted **Catalog** (*Settings › Storage › Catalog encryption*) and individual **Secure folders** (*More actions › Set up 2-step verification*) with any standard authenticator app (Aegis, 2FAS, KeePassXC, Bitwarden, Google Authenticator, Yubico Authenticator). QR codes are generated 100% locally with zero network requests, 8 single-use recovery codes are provided at setup (stored only as salted BLAKE3 hashes), replay protection rejects reused codes, and brute-force rate limiting adds progressive cooldowns after repeated wrong attempts. On Secure folders, the TOTP flag is cryptographically bound into the header's AAD so stripping it from `arkiv-vault.json` invalidates master key unwrapping.
+- **Offline 2-step verification (RFC 6238 TOTP)**: protect both your encrypted **Catalog** (*Settings › Security*) and individual **Secure folders** (*More actions › Set up 2-step verification*) with any standard authenticator app (Aegis, 2FAS, KeePassXC, Bitwarden, Google Authenticator, Yubico Authenticator). QR codes are generated 100% locally with zero network requests, 8 single-use recovery codes are provided at setup (stored only as salted BLAKE3 hashes), replay protection rejects reused codes, and brute-force rate limiting adds progressive cooldowns after repeated wrong attempts. On Secure folders, the TOTP flag is cryptographically bound into the header's AAD so stripping it from `arkiv-vault.json` invalidates master key unwrapping.
 - **Built-in Offline TOTP Authenticator**: every unlocked Secure folder includes a **2FA Codes (TOTP)** tab to store your own accounts (`otpauth://totp/...` URI import or manual Base32 key) encrypted inside the vault with live 30s countdown codes, offline QR export, and 20-second automatic clipboard clearing.
 - **Auto-lock & Quick Lock**: both the encrypted catalog and secure folders auto-lock after a chosen idle time (and optionally when the window is hidden). Press **Ctrl+Shift+L** anywhere to lock everything immediately, or **Ctrl+K** to open the Command Palette.
 
@@ -279,7 +279,7 @@ For a guaranteed-clean SSD, the drive maker's *secure erase* tool also reaches s
 | :--- | :--- |
 | Installed (default) | Windows: `%APPDATA%\Arkiv` · macOS: `~/Library/Application Support/Arkiv` · Linux: `~/.local/share/arkiv` |
 | Portable | A `data` folder next to the app: next to `arkiv.exe`, next to `Arkiv.app` (macOS) or next to the `.AppImage` file (Linux). Enabled from Settings, or by placing an empty `portable.txt` there (ideal for USB sticks). |
-| Custom | Any folder chosen in Settings › Storage. |
+| Custom | Any folder chosen in Settings › Storage & USB. |
 
 Inside the data folder:
 
@@ -291,7 +291,7 @@ Inside the data folder:
 
 ### Using Arkiv on a USB stick or external SSD
 
-1. Copy the app to the drive (Windows: `arkiv.exe`; macOS: `Arkiv.app`; Linux: the `.AppImage`) and put an empty `portable.txt` next to it, or turn on *Portable mode* in Settings › Storage. Catalog, settings and thumbnails then live in a `data` folder beside the app; nothing is left on the computer.
+1. Copy the app to the drive (Windows: `arkiv.exe`; macOS: `Arkiv.app`; Linux: the `.AppImage`) and put an empty `portable.txt` next to it, or turn on *Portable mode* in Settings › Storage & USB. Catalog, settings and thumbnails then live in a `data` folder beside the app; nothing is left on the computer.
 2. Plug the drive into any computer and start Arkiv from it. The sidebar shows **Portable** and where it runs from.
 3. Before removing the drive, click **Unplug** (sidebar) or **Prepare to unplug** (Drives). Arkiv writes everything into `arkiv_catalog.db`, closes it (no `-wal`/`-shm` files left behind) and shows *Safe to unplug*. Quitting the app does the same.
 
@@ -308,7 +308,7 @@ Inside the data folder:
 
 ### Encryption at rest
 
-Settings › Storage › **Catalog encryption** turns it on, changes the passphrase, locks the catalog, or removes encryption.
+Settings › **Security** turns it on, changes the passphrase, locks the catalog, or removes encryption.
 
 - **What is protected:** the catalog database and its journal: every file name, path, tag, hash and the undo history. Cipher: SQLCipher 4 (AES-256-CBC, HMAC-SHA512 per page, PBKDF2-HMAC-SHA512 with 256,000 rounds, random per-database salt). While locked, the app shows a lock screen and the backend refuses to read or change anything.
 - **What is not:** your files themselves and the settings file. (Preview pictures are not kept on disk while encryption is on.) Use *Create archive* with a password for file contents.

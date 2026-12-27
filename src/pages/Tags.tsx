@@ -942,7 +942,7 @@ export const Tags: React.FC<TagsPageProps> = ({ initialTagIds, initialNonce, onO
       <Confirm
         open={confirmTrashOpen}
         title={selectedIds.size > 1 ? `Move ${selectedIds.size} files to trash?` : "Move file to trash?"}
-        description="The files are moved to Arkiv's safe trash on the same drive. You can restore them from Settings › History."
+        description="The files are moved to Arkiv's safe trash on the same drive. You can restore them from History."
         confirmLabel={selectedIds.size > 1 ? `Trash ${selectedIds.size} files` : "Trash file"}
         cancelLabel="Cancel"
         isDestructive
