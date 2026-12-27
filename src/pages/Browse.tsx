@@ -662,7 +662,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
   const handleStartSelectiveScan = async () => {
     const root = roots.find((r) => r.volumeId === selectedVolumeId);
     if (!root) {
-      flash("Add a folder on this drive first (Settings › Drives & folders).", 6000);
+      flash("Add a folder on this drive first on the Drives page.", 6000);
       setSelectiveScanModalOpen(false);
       return;
     }
@@ -1444,7 +1444,7 @@ export const Browse: React.FC<BrowseProps> = ({ jumpTo, onShowTagsEverywhere }) 
       <Confirm
         open={confirmTrashOpen}
         title={selectedIds.size > 1 ? `Move ${selectedIds.size} files to trash?` : "Move this file to trash?"}
-        description="They go to Arkiv's safe trash on the same drive. You can undo right after, or restore them later from Settings › History."
+        description="They go to Arkiv's safe trash on the same drive. You can undo right after, or restore them later from History."
         confirmLabel={selectedIds.size > 1 ? `Trash ${selectedIds.size} files` : "Trash file"}
         cancelLabel="Cancel"
         isDestructive

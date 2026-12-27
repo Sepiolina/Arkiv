@@ -514,7 +514,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-neutral-800 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[12px] text-neutral-500">You can undo this from Settings › History.</span>
+          <span className="text-[12px] text-neutral-500">You can undo this from History.</span>
           <div className="flex gap-2">
             <button
               type="button"

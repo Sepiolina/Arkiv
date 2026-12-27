@@ -787,7 +787,7 @@ export const BatchRenameModal: React.FC<BatchRenameModalProps> = ({
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-neutral-800 flex items-center justify-between bg-neutral-900/90 shrink-0">
           <div className="text-[12px] text-neutral-400">
-            Recorded in operation log · Undo available in Settings
+            Recorded in History, where you can undo it
           </div>
 
           <div className="flex items-center gap-2">
